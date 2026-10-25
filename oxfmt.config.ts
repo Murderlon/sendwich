@@ -3,5 +3,9 @@ import ultracite from "ultracite/oxfmt";
 
 export default defineConfig({
   ...ultracite,
-  ignorePatterns: [...(ultracite.ignorePatterns ?? []), "research/**"],
+  ignorePatterns: [
+    ...(ultracite.ignorePatterns ?? []),
+    ".agent_sources/**",
+    "research/**",
+  ],
 });

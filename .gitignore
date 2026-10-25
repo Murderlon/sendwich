@@ -7,3 +7,6 @@ coverage/
 .env
 .env.local
 .env.*.local
+
+# Shallow source mirrors (populate via pnpm vendor:agent-sources)
+.agent_sources/github.com/

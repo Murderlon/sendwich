@@ -5,3 +5,6 @@ packages:
 
 allowBuilds:
   lefthook: true
+
+catalog:
+  effect: 4.0.0

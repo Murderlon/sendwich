@@ -5,5 +5,5 @@
     "noEmit": true
   },
   "include": ["*.config.ts", "scripts/*.ts", "tools/oxlint/**/*.ts"],
-  "exclude": ["node_modules", "dist", ".turbo"]
+  "exclude": ["node_modules", "dist", ".agent_sources", ".turbo"]
 }

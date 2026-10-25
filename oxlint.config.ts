@@ -5,6 +5,7 @@ export default defineConfig({
   extends: [core],
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
+    ".agent_sources/**",
     "**/dist/**",
     "node_modules/**",
     "research/**",
