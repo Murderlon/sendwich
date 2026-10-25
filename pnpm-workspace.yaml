@@ -1,0 +1,7 @@
+verifyDepsBeforeRun: error
+
+packages:
+  - "packages/*"
+
+allowBuilds:
+  lefthook: true

@@ -1,0 +1,50 @@
+{
+  "name": "puppy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "File uploads for your own server: typed file router, storage adapters, and headless clients for vanilla, React, Vue, and Svelte.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "check": "pnpm run lockfile:check && turbo run typecheck typecheck-scripts && ultracite check && oxfmt --check .",
+    "fix": "ultracite fix && oxfmt .",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "ultracite check && oxfmt --check .",
+    "lockfile:check": "pnpm --config.optimistic-repeat-install=false install --frozen-lockfile --offline --lockfile-only --ignore-scripts",
+    "prepare": "effect-tsgo patch && if git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck typecheck-scripts",
+    "typecheck-scripts": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.55.0",
+    "@oxlint/plugins": "1.88.0",
+    "@types/node": "24.19.2",
+    "lefthook": "2.2.2",
+    "oxfmt": "0.73.0",
+    "oxlint": "1.88.0",
+    "oxlint-tsgolint": "7.0.2004",
+    "turbo": "2.11.9",
+    "typescript": "7.0.2",
+    "ultracite": "8.0.1"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "11.3.0",
+      "onFail": "error"
+    },
+    "runtime": {
+      "name": "node",
+      "version": ">=24.18.0",
+      "onFail": "warn"
+    }
+  },
+  "engines": {
+    "node": ">=24.18.0",
+    "pnpm": ">=11.1.2"
+  },
+  "packageManager": "pnpm@11.3.0"
+}
