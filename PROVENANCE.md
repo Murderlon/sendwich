@@ -9,3 +9,5 @@ puppy bans comments in code (`no-comments/no-comments`). Credit for borrowed cod
 | `scripts/oxlint-plugin-no-comments.ts` | rat-stack | Copied unchanged. |
 | `scripts/oxlint-plugin-effect-tests.ts` | [t3code](https://github.com/pingdotgg/t3code) `oxlint-plugin-t3code/rules/no-manual-effect-runtime-in-tests.ts`, via rat-stack | Adapted. |
 | `scripts/oxlint-plugin-patterns.ts` | rat-stack `rat-stack-patterns` | Kept the four generic Effect lifetime rules. Dropped the Alchemy, Durable Object, contract, flag, and XState cases. Lifetime guidance from [effect-cloudflare-foldkit-template](https://github.com/just-be-dev/effect-cloudflare-foldkit-template) at `04851db` (MIT); `shared-waiters` adapts drovr's `tools/oxlint/drovr-layers/shared-waiters.ts` at `13f075b3`. |
+| `scripts/oxlint-plugin-boundaries.ts` | rat-stack `rat-stack-boundaries` | Rewritten for puppy's entry table. Keeps the import-direction and browser-globals ideas; the zones come from `research/03-api/`. |
+| `AGENTS.md` | rat-stack `AGENTS.md` | Structure kept: stack, commands, where code goes, terms, project law, autonomy and sign-off. Content rewritten for puppy. |

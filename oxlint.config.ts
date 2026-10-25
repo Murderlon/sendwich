@@ -12,6 +12,10 @@ export default defineConfig({
     "tools/oxlint/anti-slop/**",
   ],
   jsPlugins: [
+    {
+      name: "puppy-boundaries",
+      specifier: "./scripts/oxlint-plugin-boundaries.ts",
+    },
     "./scripts/oxlint-plugin-effect-tests.ts",
     "./scripts/oxlint-plugin-no-comments.ts",
     {
@@ -68,6 +72,9 @@ export default defineConfig({
     "jsdoc/require-returns-description": "off",
     "no-comments/no-comments": "error",
     "oxc/no-accumulating-spread": "error",
+    "puppy-boundaries/browser-globals": "error",
+    "puppy-boundaries/known-zone": "error",
+    "puppy-boundaries/zone-imports": "error",
     "puppy-patterns/acquire-release-constructs-in-acquire-body": "error",
     "puppy-patterns/no-module-level-mutable-state": "error",
     "puppy-patterns/no-shared-pending-cache": "error",

@@ -27,4 +27,4 @@ jobs:
       - name: Check
         run: pnpm check
       - name: Test and build
-        run: pnpm turbo run test build
+        run: pnpm test && pnpm build

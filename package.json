@@ -14,7 +14,8 @@
     "lint": "ultracite check && oxfmt --check .",
     "lockfile:check": "pnpm --config.optimistic-repeat-install=false install --frozen-lockfile --offline --lockfile-only --ignore-scripts",
     "prepare": "effect-tsgo patch && if git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi",
-    "test": "turbo run test",
+    "test": "pnpm run test:rules && turbo run test",
+    "test:rules": "node --test scripts/*.test.ts",
     "typecheck": "turbo run typecheck typecheck-scripts",
     "typecheck-scripts": "tsc --noEmit -p tsconfig.json",
     "vendor:agent-sources": "./scripts/vendor-agent-sources.sh"
