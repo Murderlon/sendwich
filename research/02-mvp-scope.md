@@ -1,6 +1,6 @@
 # MVP scope (confirmed 2026-10-25)
 
-Decisions: your handler is the control plane. Bytes go wherever the storage says: through the handler for fs/memory, or straight to a bucket or upload server when the storage implements `presign` (in the MVP interface, no AWS adapter shipped). Processing covers previews plus resize/compress. UI is **headless only**: no prebuilt components in the MVP.
+Decisions: your handler is the control plane. In the MVP, bytes go through the handler into the storage, like Uppy's XHR uploader. Direct-to-bucket uploads come after the MVP, and the protocol keeps room for them. Processing covers previews plus resize/compress. UI is **headless only**: no prebuilt components in the MVP.
 
 ## What common webapps need
 
@@ -19,22 +19,22 @@ Decisions: your handler is the control plane. Bytes go wherever the storage says
 uploadthing needs its ingest server as the rendezvous between browser and callback. puppy replaces it with a small, storage-agnostic protocol on the developer's own handler:
 
 ```
-1. POST /api/puppy?route=avatar      → input + middleware + limits → signed upload tokens (metadata lives in the token, no DB)
+1. POST /api/upload?route=avatar      → input + authorize + limits → signed upload tokens (claims live in the token, no DB)
 2. PUT  <target from step 1>         → bytes into the Storage adapter, size enforced while streaming
-3. onUploadComplete runs, its return value goes back to the client in the PUT response → typed serverData
+3. onUploaded runs, its return value goes back to the client in the PUT response → typed result
 ```
 
-Both targets are in the MVP. For fs/memory storage, the step 2 target is the puppy handler itself. For a storage with `presign` (S3, R2, GCS, MinIO, your own upload server, wired with your own SDK), step 2 goes straight there and the client then calls a `complete` action. Only JSON reaches the handler, so serverless body limits don't apply.
+In the MVP, the step 2 target is always the puppy handler itself. Each target carries a `kind`, so later uploaders add kinds without reshaping the protocol. The first planned one is direct-to-bucket: a storage with `presign` (S3, R2, GCS, MinIO, your own upload server) sends step 2 straight there, and the client then calls a `complete` action, so only JSON reaches the handler and serverless body limits don't apply.
 
 ## Proposed MVP (✅ in, ⏭ later)
 
 **Server**
-- ✅ File router: per-route type/size/count limits, `input` via Standard Schema (zod, valibot, arktype, Effect Schema), auth middleware, typed `onUploadComplete` → `serverData`, `onUploadError`, error formatter
-- ✅ Storage interface + filesystem adapter + memory adapter (tests). `put`, `get`, `delete`, `url`, `head`, optional `presign` for direct uploads
+- ✅ File router: per-route type/size/count limits, `input` and `fileMeta` via Standard Schema (zod, valibot, arktype, Effect Schema), a required `authorize` stage returning signed claims, `key`, typed `onUploaded` → `result`, `onError`, `formatError`
+- ✅ Storage interface + filesystem adapter + memory adapter (tests). `put`, `get`, `delete`, `url`, `head`
 - ✅ Server-side enforcement: byte limits while streaming, declared vs actual size, magic-byte type check
-- ✅ One fetch-style handler + adapters: Next.js (App + Pages), Express, Fastify, Hono, h3/Nuxt, SvelteKit, React Router/Remix, Astro, TanStack Start, SolidStart
+- ✅ One fetch-style `router.fetch` plus three adapters: `puppy/next` (App Router), `puppy/node` (Next Pages, Express, node:http), `puppy/fastify`. Every other framework (SvelteKit, Nuxt/h3, React Router/Remix, Astro, TanStack Start, SolidStart, Hono, Bun, Deno, Workers) calls `router.fetch` directly, documented as recipes in `03-api/02-server-adapters.md`
 - ✅ Server SDK for the same storage: `files.delete`, `files.url`, server-side `upload`
-- ⏭ Shipped S3/R2/GCS adapters (you can write one with `presign` today), multipart for huge files, tus, Companion-style remote sources, URL import
+- ⏭ Direct-to-bucket uploads (`presign` plus `complete`), shipped S3/R2/GCS adapters, multipart for huge files, tus, Companion-style remote sources, URL import
 
 **Client core (vanilla, framework-free)**
 - ✅ Typed client from `typeof router`

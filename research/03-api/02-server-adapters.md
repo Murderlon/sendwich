@@ -8,7 +8,7 @@ The core is one web-standard function:
 uploadRouter.fetch(request: Request, opts: { context: () => Context | Promise<Context> }): Promise<Response>
 ```
 
-- `context` is lazy. It runs only on the authorize POST, not on config GETs, byte PUTs or `complete` calls (those carry a signed token).
+- `context` is lazy. It runs only on the authorize POST, not on config GETs or byte PUTs (those carry a signed token).
 - Same-origin by default. The POST requires a matching `Origin`, and cross-origin needs `cors: { origins: [...] }`.
 
 ## Next.js App Router
@@ -134,21 +134,27 @@ One mount per storage. Core reads `.puppy/receipts/<key>.json` to find the key's
 ```ts
 import { publicAccess } from "puppy/server"
 
-const files = {
+// fetch-native: SvelteKit, Astro, Hono, …
+uploadRouter.serve(request, {
   context: () => ({ user: locals.user }),
   authorize: {
     avatar: publicAccess,
     attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id,   // claims typed per route, no DB lookup
   },                                                                    // route not listed, or key without receipt → 404
-}
-
-// fetch-native: SvelteKit, Astro, Hono, …
-uploadRouter.serve(request, files)
+})
 // Next.js: app/files/[...key]/route.ts
-export const GET = toNextFileHandler(uploadRouter, files)
+export const GET = toNextFileHandler(uploadRouter, {
+  context: async () => ({ user: (await auth())?.user ?? null }),
+  authorize: { avatar: publicAccess, attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id },
+})
 // Express
-app.use("/files", toNodeFileHandler(uploadRouter, files))
+app.use("/files", toNodeFileHandler(uploadRouter, {
+  context: (req) => ({ user: req.user ?? null }),
+  authorize: { avatar: publicAccess, attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id },
+}))
 ```
+
+Pass the options inline. A `const files = { … }` declared first loses its contextual type, so `ctx` and `claims` become implicit `any` and strict mode rejects them (TS7031). Inline is also where each framework's own `context` belongs.
 
 Every served file gets `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. It is sent `Content-Disposition: attachment` unless its type is on the inline allowlist (raster images, audio, video). PDF stays off the default list until its rendering under `sandbox` is tested. Range requests and ETag are supported. `url` on completed files is non-null once the storage declares where it is mounted (`fsStorage({ directory, publicUrl: "/files" })`).
 

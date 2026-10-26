@@ -6,7 +6,7 @@
 // server/uploads.ts
 import { createPuppy, PuppyError, publicAccess } from "puppy/server"
 import { fsStorage } from "puppy/storage/fs"
-import * as v from "valibot"             // any Standard Schema: zod, valibot, arktype (Effect Schema via Schema.standardSchemaV1)
+import * as v from "valibot"             // any Standard Schema: zod, valibot, arktype (Effect Schema via Schema.toStandardSchemaV1)
 
 type Context = { user: User | null }
 

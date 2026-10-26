@@ -32,7 +32,7 @@ Through the handler (fs, memory):
 PUT  /api/upload?route=avatar             → header x-puppy-token. First chunk sniffed (mismatch → invalid_type before put),
                                             exact size enforced, bytes published atomically, onUploaded → { id, key, url, ref, result }
 
-Direct (storage has presign):
+Direct (storage has presign; after the MVP, see decisions.tsv and 06-architecture D6):
 PUT  <presigned url>                      → bytes go straight to the bucket or upload server. The handler never sees them
 POST /api/upload?action=complete          → header x-puppy-token. head(key): size, type and uploadId must match the token,
                                             range-get sniffs the first bytes. Mismatch → object deleted, invalid_type / too_large.

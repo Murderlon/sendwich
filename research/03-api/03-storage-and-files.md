@@ -34,6 +34,8 @@ export const myStorage = defineStorage({
 
 ## Direct uploads: implement `presign` with your own SDK
 
+After the MVP. The MVP uploads through the handler only, and `Storage` ships without `presign` (06-architecture D6). This section is the design for the follow-up.
+
 No AWS adapter ships in the MVP, but any presigned-URL backend is about 10 lines:
 
 ```ts
