@@ -316,7 +316,7 @@ describe("authorize", () => {
         code: "server",
         message:
           'The key "shared/logo.png" already belongs to another upload or object. Include file.id in the key that the route\'s key() returns, so every upload gets its own key.',
-        retryable: true,
+        retryable: false,
       });
       expect(
         yield* Effect.promise(

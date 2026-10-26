@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
 import { errorPolicy, routeParam, tokenHeader } from "#protocol";
 
@@ -226,10 +227,15 @@ const dispatch = (
   );
 };
 
-const errorBody = (error: PuppyError) => ({
+const isCollision = (cause: Cause.Cause<UploadFailure>): boolean =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists(Predicate.isTagged("ReceiptCollision"))
+  );
+
+const errorBody = (error: PuppyError, retryable: boolean) => ({
   code: error.code,
   message: error.message,
-  retryable: errorPolicy[error.code].retryable,
+  retryable,
 });
 
 const errorResponse = (
@@ -250,21 +256,23 @@ const errorResponse = (
 
     const headers = status === 405 ? { ...noStore, allow: methods } : noStore;
 
+    const retryable = errorPolicy[error.code].retryable && !isCollision(cause);
+
     if (errorPolicy[error.code].carries !== "data") {
-      return Response.json(errorBody(error), { headers, status });
+      return Response.json(errorBody(error, retryable), { headers, status });
     }
 
     const data = yield* router.puppy.formatError(error);
 
     return Option.match(data, {
       onNone: () =>
-        Response.json(errorBody(puppyError(Cause.die(error))), {
+        Response.json(errorBody(puppyError(Cause.die(error)), true), {
           headers: noStore,
           status: 500,
         }),
       onSome: (formatted) =>
         Response.json(
-          { ...errorBody(error), data: formatted },
+          { ...errorBody(error, retryable), data: formatted },
           { headers, status }
         ),
     });
