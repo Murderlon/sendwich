@@ -71,7 +71,19 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@standard-schema/spec": "catalog:",
+    "express": "catalog:",
     "fast-check": "catalog:",
+    "fastify": "catalog:",
+    "hono": "catalog:",
+    "next": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "fastify": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "fastify": {
+      "optional": true
+    }
   }
 }

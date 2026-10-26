@@ -1,0 +1,479 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- these integration tests bind real HTTP servers on port zero
+import { createServer } from "node:http";
+
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import fastify from "fastify";
+import type { FastifyRequest } from "fastify";
+import { Hono } from "hono";
+import { createClient } from "puppy/client";
+import { puppyFastify } from "puppy/fastify";
+import { toNextFileHandler, toNextHandler } from "puppy/next";
+import { toNodeFileHandler, toNodeHandler } from "puppy/node";
+import { publicAccess } from "puppy/server";
+
+import { expressServer } from "./express.js";
+import {
+  fetchWeb,
+  listen,
+  holdUntilAbort,
+  makeRouter,
+  nodeListener,
+  png,
+  run,
+  session,
+  withSession,
+} from "./fixtures.js";
+
+const authorize = {
+  avatar: ({
+    ctx,
+    claims,
+  }: {
+    ctx: { user: string | null };
+    claims: { user: string };
+  }) => ctx.user === claims.user,
+};
+
+const startExpress = (
+  router: ReturnType<typeof makeRouter>,
+  contexts: string[]
+) =>
+  listen(() =>
+    expressServer(
+      toNodeHandler(router, {
+        context: (request) => {
+          contexts.push("upload");
+
+          return session(request.headers.cookie);
+        },
+      }),
+      toNodeFileHandler(router, {
+        authorize,
+        context: (request) => {
+          contexts.push("serve");
+
+          return session(request.headers.cookie);
+        },
+      })
+    )
+  );
+
+const startNext = (
+  router: ReturnType<typeof makeRouter>,
+  contexts: string[]
+) => {
+  const handlers = toNextHandler(router, {
+    context: () => {
+      contexts.push("upload");
+
+      return { user: "alice" };
+    },
+  });
+
+  const serve = toNextFileHandler(router, {
+    authorize,
+    context: () => {
+      contexts.push("serve");
+
+      return { user: "alice" };
+    },
+  });
+
+  return listen(() =>
+    createServer(
+      nodeListener(
+        toNodeHandler(
+          {
+            ...router,
+            // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+            fetch: (request) => {
+              if (new URL(request.url).pathname.startsWith("/files/")) {
+                return serve(request);
+              }
+
+              switch (request.method) {
+                case "POST": {
+                  return handlers.POST(request);
+                }
+
+                case "PUT": {
+                  return handlers.PUT(request);
+                }
+
+                default: {
+                  return handlers.GET(request);
+                }
+              }
+            },
+          },
+          { context: () => ({ user: "unused" }) }
+        )
+      )
+    )
+  );
+};
+
+const startFastify = (
+  router: ReturnType<typeof makeRouter>,
+  contexts: string[]
+) =>
+  Effect.gen(function* startFastifyServer() {
+    const app = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const instance = fastify({ bodyLimit: 1 });
+        instance.register(puppyFastify, {
+          context: (request: FastifyRequest) => {
+            contexts.push("upload");
+
+            return session(request.headers.cookie);
+          },
+          prefix: "/api/upload",
+          router,
+          serve: {
+            authorize,
+            context: (request: FastifyRequest) => {
+              contexts.push("serve");
+
+              return session(request.headers.cookie);
+            },
+            prefix: "/files",
+          },
+        });
+        instance.post("/ordinary", (_request, reply) =>
+          reply.send({ ordinary: true })
+        );
+
+        return instance;
+      }),
+      // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+      (instance) => run(() => instance.close())
+    );
+
+    // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+    const url = yield* run(() => app.listen({ host: "127.0.0.1", port: 0 }));
+
+    return { url };
+  });
+
+const startHono = (
+  router: ReturnType<typeof makeRouter>,
+  contexts: string[]
+) => {
+  const app = new Hono();
+  // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+  app.all("/api/upload", (c) =>
+    router.fetch(c.req.raw, {
+      context: () => {
+        contexts.push("upload");
+
+        return session(c.req.header("cookie"));
+      },
+    })
+  );
+  // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+  app.all("/files/*", (c) =>
+    router.serve(c.req.raw, {
+      authorize,
+      context: () => {
+        contexts.push("serve");
+
+        return session(c.req.header("cookie"));
+      },
+    })
+  );
+
+  return listen(() =>
+    createServer(
+      nodeListener(
+        toNodeHandler(
+          {
+            ...router,
+            // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+            fetch: (request) => Promise.resolve(app.fetch(request)),
+          },
+          { context: () => ({ user: "unused" }) }
+        )
+      )
+    )
+  );
+};
+
+const adapters = [
+  {
+    mount: "/files",
+    name: "Express mounted at /api/upload and /files",
+    start: startExpress,
+  },
+  {
+    mount: "/files",
+    name: "Next App Router handlers with real Requests",
+    start: startNext,
+  },
+  {
+    mount: "/api/upload/files",
+    name: "Fastify with a raw parser below its bodyLimit",
+    start: startFastify,
+  },
+  {
+    mount: "/files",
+    name: "Hono calling router.fetch without an adapter",
+    start: startHono,
+  },
+];
+
+describe("framework adapters", () => {
+  for (const { name, start, mount } of adapters) {
+    it.effect(
+      `${name} uploads through the P07 client and serves the exact PNG with safe headers`,
+      () =>
+        Effect.gen(function* uploadAndServe() {
+          const contexts: string[] = [];
+          const router = makeRouter(mount);
+          const { url } = yield* start(router, contexts);
+          expect(contexts).toStrictEqual([]);
+
+          const upload = createClient<typeof router>({
+            fetch: withSession,
+            url: `${url}/api/upload`,
+          });
+
+          const result = yield* run(upload.avatar.upload, [
+            new File([png], "avatar.png", { type: "image/png" }),
+          ]);
+
+          expect(result.error).toBeNull();
+          expect(result.failed).toStrictEqual([]);
+          expect(result.completed).toHaveLength(1);
+          expect(result.completed[0]?.result).toStrictEqual({ owner: "alice" });
+          expect(contexts).toStrictEqual(["upload"]);
+          const [file] = result.completed;
+          expect(file).toBeDefined();
+
+          const response = yield* run(
+            withSession,
+            new Request(`${url}${file?.url ?? "/missing"}`)
+          );
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get("content-type")).toBe("image/png");
+          expect(response.headers.get("content-disposition")).toBe("inline");
+          expect(response.headers.get("x-content-type-options")).toBe(
+            "nosniff"
+          );
+          expect(response.headers.get("content-security-policy")).toBe(
+            "default-src 'none'; sandbox"
+          );
+          expect(
+            // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+            new Uint8Array(yield* run(() => response.arrayBuffer()))
+          ).toStrictEqual(png);
+          expect(contexts).toStrictEqual(["upload", "serve"]);
+
+          if (name.startsWith("Fastify")) {
+            const ordinary = yield* run(
+              fetchWeb,
+              new Request(`${url}/ordinary`, {
+                body: JSON.stringify({ hello: "world" }),
+                headers: { "content-type": "application/json" },
+                method: "POST",
+              })
+            );
+
+            expect(ordinary.status).toBe(413);
+          }
+        })
+    );
+  }
+
+  it.effect(
+    "names Next Pages Router bodyParser: false when middleware already parsed the body",
+    () =>
+      Effect.gen(function* parsedBody() {
+        const router = makeRouter();
+
+        const { url } = yield* listen(() =>
+          expressServer(
+            toNodeHandler(router, { context: () => ({ user: "alice" }) }),
+            toNodeFileHandler(router, {
+              authorize: { avatar: publicAccess },
+              context: () => ({ user: null }),
+            }),
+            true
+          )
+        );
+
+        const upload = createClient<typeof router>({
+          url: `${url}/api/upload`,
+        });
+
+        const result = yield* run(upload.avatar.upload, [
+          new File([png], "avatar.png", { type: "image/png" }),
+        ]);
+
+        expect(result.error).toMatchObject({
+          code: "bad_input",
+          retryable: false,
+        });
+        expect(result.error?.message).toContain(
+          "export const config = { api: { bodyParser: false } }"
+        );
+      })
+  );
+
+  it.effect(
+    "denies unauthenticated framework context in Express, Fastify and Next",
+    () =>
+      Effect.gen(function* requireSession() {
+        for (const start of [startExpress, startFastify]) {
+          const router = makeRouter(
+            start === startFastify ? "/api/upload/files" : "/files"
+          );
+
+          const { url } = yield* start(router, []);
+
+          const upload = createClient<typeof router>({
+            url: `${url}/api/upload`,
+          });
+
+          const result = yield* run(upload.avatar.upload, [
+            new File([png], "avatar.png", { type: "image/png" }),
+          ]);
+
+          expect(result.error).toMatchObject({
+            code: "forbidden",
+            message: "Sign in to upload an avatar.",
+          });
+        }
+
+        const router = makeRouter();
+
+        const handlers = toNextHandler(router, {
+          context: () => ({ user: null }),
+        });
+
+        const upload = createClient<typeof router>({
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          fetch: (request) =>
+            request.method === "GET"
+              ? handlers.GET(request)
+              : handlers.POST(request),
+          url: "http://localhost/api/upload",
+        });
+
+        const result = yield* run(upload.avatar.upload, [
+          new File([png], "avatar.png", { type: "image/png" }),
+        ]);
+
+        expect(result.error).toMatchObject({
+          code: "forbidden",
+          message: "Sign in to upload an avatar.",
+        });
+      })
+  );
+
+  it.effect(
+    "validates file mounts at adapter construction without resolving context",
+    () =>
+      Effect.gen(function* validateMounts() {
+        const router = makeRouter(null);
+
+        const context = () => {
+          throw new Error(
+            `Context must not run at construction for ${Object.keys(router.files).join(", ")}.`
+          );
+        };
+
+        expect(() =>
+          toNodeFileHandler(router, {
+            authorize: { avatar: publicAccess },
+            context,
+          })
+        ).toThrow(/mount/u);
+        expect(() =>
+          toNextFileHandler(router, {
+            authorize: { avatar: publicAccess },
+            context,
+          })
+        ).toThrow(/mount/u);
+
+        const app = yield* Effect.acquireRelease(
+          Effect.sync(() => fastify()),
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          (instance) => run(() => instance.close())
+        );
+
+        app.register(puppyFastify, {
+          context,
+          router,
+          serve: {
+            authorize: { avatar: publicAccess },
+            context,
+            prefix: "/files",
+          },
+        });
+        const exit = yield* Effect.exit(Effect.tryPromise(() => app.ready()));
+        expect(exit._tag).toBe("Failure");
+      })
+  );
+  it.effect(
+    "passes Node and Fastify disconnects to the web Request signal",
+    () =>
+      Effect.gen(function* disconnectSignals() {
+        for (const start of [startExpress, startFastify]) {
+          const ready = yield* Deferred.make<Request>();
+          const aborted = yield* Deferred.make<boolean>();
+
+          const router = makeRouter(
+            start === startFastify ? "/api/upload/files" : "/files"
+          );
+
+          const { url } = yield* start(
+            { ...router, fetch: holdUntilAbort(ready, aborted) },
+            []
+          );
+
+          const controller = new AbortController();
+
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          const pending = yield* Effect.promise(() =>
+            fetchWeb(
+              new Request(`${url}/api/upload`, { signal: controller.signal })
+            )
+          ).pipe(Effect.exit, Effect.forkChild);
+
+          yield* Deferred.await(ready);
+          controller.abort();
+          expect(yield* Deferred.await(aborted)).toBe(true);
+          yield* Fiber.join(pending);
+        }
+      })
+  );
+
+  it.effect("preserves Next's Request and its abort signal", () =>
+    Effect.gen(function* nextSignal() {
+      const ready = yield* Deferred.make<Request>();
+      const aborted = yield* Deferred.make<boolean>();
+      const router = makeRouter();
+
+      const handler = toNextHandler(
+        { ...router, fetch: holdUntilAbort(ready, aborted) },
+        { context: () => ({ user: "alice" }) }
+      );
+
+      const controller = new AbortController();
+
+      const request = new Request("http://localhost/api/upload", {
+        signal: controller.signal,
+      });
+
+      const pending = yield* run(handler.GET, request).pipe(Effect.forkChild);
+      expect(yield* Deferred.await(ready)).toBe(request);
+      controller.abort();
+      expect(yield* Deferred.await(aborted)).toBe(true);
+      expect((yield* Fiber.join(pending)).status).toBe(499);
+    })
+  );
+});
