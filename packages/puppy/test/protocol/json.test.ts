@@ -116,3 +116,29 @@ it("rejects an array getter and never runs a custom iterator", () => {
     [],
   ]);
 });
+
+it("rejects an object getter without running it", () => {
+  const ran: string[] = [];
+
+  const claims = Object.defineProperty({}, "userId", {
+    enumerable: true,
+    get: () => {
+      ran.push("getter");
+
+      throw new Error("getter ran");
+    },
+  });
+
+  expect([isJson(claims), ran]).toEqual([false, []]);
+});
+
+it("rejects data on a custom prototype whose toJSON rewrites it", () => {
+  const prototype = { toJSON: () => ({ userId: "other" }) };
+
+  const rewriting = { userId: "u5" };
+
+  Object.setPrototypeOf(prototype, null);
+  Object.setPrototypeOf(rewriting, prototype);
+
+  expect(isJson(rewriting)).toBe(false);
+});

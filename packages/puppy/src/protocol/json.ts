@@ -32,41 +32,69 @@ export type JsonSafe<T> = T extends string | number | boolean | null
 
 const maxJsonDepth = 64;
 
-const isLeaf = (json: Json): json is null | boolean | number | string =>
-  json === null || !Predicate.isObjectOrArray(json);
+const isLeaf = (value: unknown): value is null | boolean | number | string =>
+  value === null ||
+  Predicate.isString(value) ||
+  Predicate.isBoolean(value) ||
+  (Predicate.isNumber(value) && Number.isFinite(value));
 
-const isList = (node: JsonList | JsonRecord): node is JsonList =>
-  Array.isArray(node);
+const plainPrototypes: ReadonlySet<unknown> = new Set([
+  Object.prototype,
+  globalThis.Array.prototype,
+  null,
+]);
 
-const holdsPlainData = (node: JsonList | JsonRecord): boolean => {
-  const keys = Reflect.ownKeys(node);
+const isListKey = (list: readonly unknown[], key: string): boolean =>
+  key === "length" ||
+  (String(Number(key)) === key && Number(key) < list.length);
 
-  const plainKeys = isList(node)
-    ? Object.getPrototypeOf(node) === globalThis.Array.prototype &&
-      keys.length === node.length + 1
-    : keys.every((key) => Predicate.isString(key) && key !== "__proto__");
+const isPlainNode = (value: unknown, depth: number): value is Json => {
+  if (isLeaf(value)) {
+    return true;
+  }
 
-  return (
-    plainKeys &&
-    keys.every((key) =>
-      Predicate.hasProperty(Object.getOwnPropertyDescriptor(node, key), "value")
-    )
-  );
+  if (!Predicate.isObjectOrArray(value) || depth >= maxJsonDepth) {
+    return false;
+  }
+
+  const prototype: unknown = Object.getPrototypeOf(value);
+
+  if (
+    !plainPrototypes.has(prototype) ||
+    Array.isArray(value) !== (prototype === globalThis.Array.prototype)
+  ) {
+    return false;
+  }
+
+  const keys = Reflect.ownKeys(value);
+
+  if (Array.isArray(value) && keys.length !== value.length + 1) {
+    return false;
+  }
+
+  return keys.every((key) => {
+    if (!Predicate.isString(key) || key === "__proto__") {
+      return false;
+    }
+
+    if (Array.isArray(value) && !isListKey(value, key)) {
+      return false;
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+    return (
+      Predicate.hasProperty(descriptor, "value") &&
+      (key === "length" || isPlainNode(descriptor.value, depth + 1))
+    );
+  });
 };
 
-const isPlainTree = (json: Json, depth: number): boolean =>
-  isLeaf(json) ||
-  (depth < maxJsonDepth &&
-    holdsPlainData(json) &&
-    (isList(json) ? json : Object.values(json)).every((child) =>
-      isPlainTree(child, depth + 1)
-    ));
+const isPlainJson = (value: unknown): value is Json => isPlainNode(value, 0);
 
-export const json = Schema.Json.check(
-  Schema.makeFilter((value: Json) => isPlainTree(value, 0), {
-    expected: `JSON nested at most ${maxJsonDepth} levels, with no accessors, symbol keys or "__proto__" keys`,
-  })
-) satisfies Schema.Codec<Json>;
+export const json = Schema.declare(isPlainJson, {
+  expected: `JSON nested at most ${maxJsonDepth} levels, with plain objects and arrays and no accessors, symbol keys or "__proto__" keys`,
+}) satisfies Schema.Codec<Json>;
 
 export const isJson = Schema.is(json);
 
