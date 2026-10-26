@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Latch from "effect/Latch";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { defineStorage } from "puppy/server";
 import type { PutOptions, Storage } from "puppy/server";
@@ -55,6 +56,7 @@ export const objectKey = (key: string) => !key.startsWith(".puppy/");
 export interface Hold {
   readonly arrived: Effect.Effect<void>;
   readonly release: Effect.Effect<void>;
+  readonly written: Effect.Effect<void>;
 }
 
 export interface Probe {
@@ -64,6 +66,7 @@ export interface Probe {
   readonly crashAfter: (match: (key: string) => boolean) => void;
   readonly crashBefore: (match: (key: string) => boolean) => void;
   readonly hold: (match: (key: string) => boolean) => Hold;
+  readonly clearFaults: () => void;
 }
 
 type Fault =
@@ -76,6 +79,7 @@ type Fault =
       readonly match: (key: string) => boolean;
       readonly arrived: Latch.Latch;
       readonly release: Latch.Latch;
+      readonly written: Latch.Latch;
     };
 
 export const probeStorage = (inner: Storage): Probe => {
@@ -124,7 +128,9 @@ export const probeStorage = (inner: Storage): Probe => {
         yield* fault.arrived.open;
         yield* fault.release.await;
 
-        return yield* write(key, body, options);
+        return yield* write(key, body, options).pipe(
+          Effect.ensuring(fault.written.open)
+        );
       }
 
       yield* write(key, body, options);
@@ -133,6 +139,9 @@ export const probeStorage = (inner: Storage): Probe => {
     });
 
   return {
+    clearFaults: () => {
+      faults.length = 0;
+    },
     crashAfter: (match) => {
       faults.push({ kind: "after", match });
     },
@@ -142,10 +151,15 @@ export const probeStorage = (inner: Storage): Probe => {
     hold: (match) => {
       const arrived = Latch.makeUnsafe();
       const release = Latch.makeUnsafe();
+      const written = Latch.makeUnsafe();
 
-      faults.push({ arrived, kind: "hold", match, release });
+      faults.push({ arrived, kind: "hold", match, release, written });
 
-      return { arrived: arrived.await, release: Effect.asVoid(release.open) };
+      return {
+        arrived: arrived.await,
+        release: Effect.asVoid(release.open),
+        written: written.await,
+      };
     },
     puts,
     storage: defineStorage({
@@ -190,3 +204,60 @@ export const send = <Ctx>(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
     () => router.fetch(request, { context })
   ).pipe(Effect.flatMap(readResponse));
+
+export const storeObject = (
+  storage: Storage,
+  key: string,
+  uploadId: string,
+  bytes: Uint8Array = png
+): Effect.Effect<void> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
+    () =>
+      storage.put(key, Stream.toReadableStream(Stream.make(bytes)), {
+        ifAbsent: true,
+        signal: new AbortController().signal,
+        size: bytes.byteLength,
+        type: "image/png",
+        uploadId,
+      })
+  );
+
+export const headOf = (storage: Storage, key: string) =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
+    () => storage.head(key)
+  );
+
+export const removeObject = (storage: Storage, key: string) =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
+    () => storage.delete(key)
+  );
+
+export const readJson = <A>(
+  storage: Storage,
+  key: string,
+  schema: Schema.Codec<A, unknown>
+): Effect.Effect<A | null> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
+    () => storage.get(key)
+  ).pipe(
+    Effect.flatMap((object) =>
+      object === null
+        ? Effect.succeed(null)
+        : Stream.fromReadableStream({
+            evaluate: () => object.body,
+            onError: (cause) =>
+              new Error("the object could not be read", { cause }),
+          }).pipe(
+            Stream.mkUint8Array,
+            Effect.map((bytes) => new TextDecoder().decode(bytes)),
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(Schema.fromJsonString(schema))
+            ),
+            Effect.orDie
+          )
+    )
+  );
