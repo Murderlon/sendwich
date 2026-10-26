@@ -1,0 +1,341 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import { createClient } from "puppy/client";
+import type { Progress } from "puppy/client";
+import { createPuppy, PuppyError } from "puppy/server";
+import { memoryStorage } from "puppy/storage/memory";
+import { expectTypeOf, vi } from "vitest";
+
+const secret = "a-test-secret-of-at-least-32-bytes";
+
+const endpoint = "http://localhost/api/upload";
+
+const png = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+
+const jpeg = Uint8Array.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+]);
+
+const pngFile = (name = "me.png", bytes: Uint8Array = png) =>
+  new File([new Uint8Array(bytes)], name, { type: "image/png" });
+
+interface Context {
+  readonly user: string | null;
+}
+
+const build = () => {
+  const p = createPuppy<Context>()({
+    formatError: ({ error }) => ({ message: error.message, signedIn: false }),
+    secret,
+    storage: memoryStorage({ mount: "/files" }),
+  });
+
+  return p.router({
+    avatar: p
+      .route({ accept: ["image/png"], maxSize: "1KB" })
+      .authorize(({ ctx }) => {
+        if (ctx.user === null) {
+          throw new PuppyError("forbidden", "Sign in to change your avatar");
+        }
+
+        return { userId: ctx.user };
+      })
+      .onUploaded(({ claims, file }) => ({
+        avatarKey: file.key,
+        userId: claims.userId,
+      })),
+    ticket: p
+      .route({
+        accept: ["image/png"],
+        input: Schema.toStandardSchemaV1(
+          Schema.Struct({ ticketId: Schema.String })
+        ),
+        maxFiles: 10,
+      })
+      .authorize(({ input }) => ({ ticketId: input.ticketId }))
+      .onUploaded(({ claims }) => ({ ticketId: claims.ticketId })),
+  });
+};
+
+const run = <Args extends readonly unknown[], A>(
+  call: (...args: Args) => Promise<A>,
+  ...args: Args
+): Effect.Effect<A> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the client's Promise to Effect
+    () => call(...args)
+  );
+
+const setup = (user: string | null = "u1") => {
+  const router = build();
+  const requests: string[] = [];
+
+  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the injected fetch only hands router.fetch's Promise to the client
+  const fetch = (request: Request) =>
+    router.fetch(request, { context: () => ({ user }) }).then((response) => {
+      requests.push(
+        `${request.method} ${new URL(request.url).search} ${response.status}`
+      );
+
+      return response;
+    });
+
+  return {
+    fetch,
+    requests,
+    router,
+    upload: createClient<typeof router>({ fetch, url: endpoint }),
+  };
+};
+
+describe("upload.<route>.upload", () => {
+  it.effect(
+    "uploads a file and resolves with the typed result, revalidating the config by ETag",
+    () =>
+      Effect.gen(function* uploadOnce() {
+        const { requests, upload } = setup();
+        const progress: Progress[] = [];
+
+        const first = yield* run(upload.avatar.upload, [pngFile()], {
+          onProgress: (event) => {
+            progress.push(event);
+          },
+        });
+
+        expectTypeOf(first.completed[0]?.result).toEqualTypeOf<
+          { avatarKey: string; userId: string } | undefined
+        >();
+
+        expect(first.error).toBeNull();
+        expect(first.failed).toStrictEqual([]);
+        expect(first.rejections).toStrictEqual([]);
+        expect(first.completed).toHaveLength(1);
+        expect(first.completed[0]).toMatchObject({
+          meta: {},
+          name: "me.png",
+          preview: null,
+          relativePath: null,
+          size: 12,
+          status: "complete",
+          type: "image/png",
+          url: `/files/${first.completed[0]?.key ?? ""}`,
+        });
+        expect(first.completed[0]?.result).toStrictEqual({
+          avatarKey: first.completed[0]?.key,
+          userId: "u1",
+        });
+        expect(first.completed[0]?.ref).toMatch(/^ref\./u);
+        expect(progress.at(-1)).toMatchObject({
+          loaded: 12,
+          percent: 100,
+          total: 12,
+        });
+
+        const second = yield* run(upload.avatar.upload, [pngFile()]);
+
+        expect(second.completed).toHaveLength(1);
+        expect(requests).toStrictEqual([
+          "GET  200",
+          "POST ?route=avatar 200",
+          "PUT ?route=avatar 200",
+          "GET  304",
+          "POST ?route=avatar 200",
+          "PUT ?route=avatar 200",
+        ]);
+      })
+  );
+
+  it.effect(
+    "rejects a file over the route limit with reason size before any POST or PUT",
+    () =>
+      Effect.gen(function* uploadTooLarge() {
+        const { requests, upload } = setup();
+        const big = pngFile("big.png", new Uint8Array(1001).fill(1));
+
+        const result = yield* run(upload.avatar.upload, [big]);
+
+        expect(result).toStrictEqual({
+          completed: [],
+          error: null,
+          failed: [],
+          rejections: [
+            {
+              file: big,
+              id: "file-0",
+              maxSize: 1000,
+              message: "big.png is 1001 bytes, over the limit of 1000 bytes.",
+              reason: "size",
+              size: 1001,
+            },
+          ],
+        });
+        expect(requests).toStrictEqual(["GET  200"]);
+      })
+  );
+
+  it.effect(
+    "puts a forbidden authorize in the batch error with formatError data",
+    () =>
+      Effect.gen(function* uploadSignedOut() {
+        const { requests, upload } = setup(null);
+
+        const result = yield* run(upload.avatar.upload, [pngFile()]);
+
+        expect(result).toStrictEqual({
+          completed: [],
+          error: {
+            code: "forbidden",
+            data: { message: "Sign in to change your avatar", signedIn: false },
+            message: "Sign in to change your avatar",
+            retryable: false,
+          },
+          failed: [],
+          rejections: [],
+        });
+        expect(requests).toStrictEqual(["GET  200", "POST ?route=avatar 403"]);
+      })
+  );
+
+  it.effect("fails only the file whose bytes are not its declared type", () =>
+    Effect.gen(function* uploadMixed() {
+      const { upload } = setup();
+
+      const result = yield* run(
+        upload.ticket.upload,
+        [pngFile("ok.png"), pngFile("fake.png", jpeg)],
+        {
+          input: { ticketId: "t-7" },
+        }
+      );
+
+      expect(result.error).toBeNull();
+      expect(result.completed.map((file) => file.result)).toStrictEqual([
+        { ticketId: "t-7" },
+      ]);
+      expect(result.failed).toMatchObject([
+        {
+          attempts: 1,
+          error: { code: "invalid_type", retryable: false },
+          name: "fake.png",
+          status: "failed",
+        },
+      ]);
+    })
+  );
+
+  it.effect(
+    "rejects with the caller's AbortError when the signal aborts mid-PUT",
+    () =>
+      Effect.gen(function* uploadAborted() {
+        const { fetch, router } = setup();
+        const controller = new AbortController();
+
+        const upload = createClient<typeof router>({
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+          fetch: (request) => {
+            if (request.method === "PUT") {
+              controller.abort();
+            }
+
+            return fetch(request);
+          },
+          url: endpoint,
+        });
+
+        const exit = yield* Effect.exit(
+          run(upload.avatar.upload, [pngFile()], { signal: controller.signal })
+        );
+
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+          name: "AbortError",
+        });
+      })
+  );
+
+  it.effect(
+    "reports upload progress through XMLHttpRequest when the platform has one",
+    () =>
+      Effect.gen(function* uploadWithXhr() {
+        const { fetch, router } = setup();
+        const progress: number[] = [];
+
+        class FakeXhr {
+          status = 0;
+          responseText = "";
+          readonly listeners = new Map<string, (loaded: number) => void>();
+          readonly headers = new Headers();
+          readonly upload = {
+            addEventListener: (
+              type: "progress",
+              listener: (event: { readonly loaded: number }) => void
+            ) => {
+              this.listeners.set(type, (loaded) => {
+                listener({ loaded });
+              });
+            },
+          };
+          url = "";
+
+          addEventListener(type: string, listener: () => void) {
+            this.listeners.set(type, listener);
+          }
+
+          open(_method: string, url: string) {
+            this.url = url;
+          }
+
+          setRequestHeader(name: string, value: string) {
+            this.headers.set(name, value);
+          }
+
+          send(body: Blob) {
+            const request = new Request(this.url, {
+              body,
+              headers: this.headers,
+              method: "PUT",
+            });
+
+            void fetch(request)
+              .then(
+                // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the fake hands the body's Promise to the chain like a browser's XHR
+                (response) => {
+                  this.status = response.status;
+
+                  return response.text();
+                }
+              )
+              .then((text) => {
+                this.responseText = text;
+                this.listeners.get("progress")?.(body.size);
+                this.listeners.get("load")?.(0);
+              });
+          }
+
+          abort() {
+            this.listeners.clear();
+          }
+        }
+
+        vi.stubGlobal("XMLHttpRequest", FakeXhr);
+        vi.stubGlobal("fetch", fetch);
+
+        const result = yield* run(
+          createClient<typeof router>({ url: endpoint }).avatar.upload,
+          [pngFile()],
+          {
+            onProgress: ({ percent }) => {
+              progress.push(percent);
+            },
+          }
+        ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
+
+        expect(result.completed).toHaveLength(1);
+        expect(progress).toStrictEqual([100]);
+      })
+  );
+});
