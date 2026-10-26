@@ -7,4 +7,8 @@ allowBuilds:
   lefthook: true
 
 catalog:
+  "@effect/vitest": 4.0.0
+  "@standard-schema/spec": 1.1.0
   effect: 4.0.0
+  fast-check: 4.10.2
+  vitest: 5.0.5

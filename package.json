@@ -1,5 +1,5 @@
 {
-  "name": "puppy",
+  "name": "puppy-workspace",
   "version": "0.0.0",
   "private": true,
   "description": "File uploads for your own server: typed file router, storage adapters, and headless clients for vanilla, React, Vue, and Svelte.",
