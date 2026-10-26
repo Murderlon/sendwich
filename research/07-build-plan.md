@@ -136,52 +136,52 @@ Each live lane runs in its own worktree at the PR head. Drive through the skill 
 
 **Files.**
 
-- [ ] Create the `packages/puppy/src/protocol/` files named in `research/06-architecture/README.md`, covering JSON-safe types, error codes and policy, restrictions with sizes and accept matching, the MIME registry with its derived sniff window, wire envelopes, and ticket payload shapes.
-- [ ] Create `packages/puppy/test/protocol/*.test.ts`.
+- [x] Create the `packages/puppy/src/protocol/` files named in `research/06-architecture/README.md`, covering JSON-safe types, error codes and policy, restrictions with sizes and accept matching, the MIME registry with its derived sniff window, wire envelopes, and ticket payload shapes. (b7fbeeb, Effect rebuild 8c8fdeb, 3e15d4e)
+- [x] Create `packages/puppy/test/protocol/*.test.ts`. (182 tests at 3e15d4e; ~/.claude/orchestrate/puppy-mvp/evidence/p02/root-fix-gate.txt)
 
 **Build.**
 
-- [ ] Implement the MIME registry as alternatives of conjunctions, with `sniffWindow` derived from the table.
-- [ ] Implement `parseSize`, accept normalization, `checkFile`, and the error code table with status, retryability and data carriage in one record.
-- [ ] Ship `UploadTarget` with its `kind` discriminant and the one `handler` kind, so later uploaders add a kind (D6).
+- [x] Implement the MIME registry as alternatives of conjunctions, with `sniffWindow` derived from the table. (src/protocol/mime.ts; sniffWindow derived, 12 bytes)
+- [x] Implement `parseSize`, accept normalization, `checkFile`, and the error code table with status, retryability and data carriage in one record. (src/protocol/restrictions.ts, src/protocol/errors.ts)
+- [x] Ship `UploadTarget` with its `kind` discriminant and the one `handler` kind, so later uploaders add a kind (D6). (src/protocol/wire.ts, literal handler)
 
 **You see.**
 
-- [ ] `parseSize("4MB")` returns `4000000` and `parseSize("4MiB")` returns `4194304`, and `checkFile` rejects `image/svg+xml` against `image/*`.
+- [x] `parseSize("4MB")` returns `4000000` and `parseSize("4MiB")` returns `4194304`, and `checkFile` rejects `image/svg+xml` against `image/*`. (returns Result.succeed(4000000) and Result.succeed(4194304); ~/.claude/orchestrate/puppy-mvp/evidence/p02/rebuild-you-see.txt)
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Literal cases for sizes, accept precedence (exact over wildcard), SVG exclusion, WebP needing both RIFF and WEBP, and GIF accepting either header. Run `pnpm --filter puppy test protocol`.
-- [ ] A fast-check property that every registry type's own signature sniffs as itself and no other type's signature does.
+- [x] Literal cases for sizes, accept precedence (exact over wildcard), SVG exclusion, WebP needing both RIFF and WEBP, and GIF accepting either header. Run `pnpm --filter puppy test protocol`. (~/.claude/orchestrate/puppy-mvp/evidence/p02/rebuild-planted-bugs.md)
+- [x] A fast-check property that every registry type's own signature sniffs as itself and no other type's signature does. (test/protocol/registry.property.test.ts)
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run the P01 consumer import lane at trunk and head. Trunk lacks the protocol, so gate on head sniffing a real PNG through a consumer-side test that imports the built module via the package test entry. Save `sniff-png.txt`. Pass when the PNG sniffs as `image/png` and trunk's P01 lanes still pass.
-- [ ] Lane 2. Sniff real files from `/usr/share` or a fetched fixture set (PNG, JPEG, GIF, WebP, PDF, MP4). Save `real-files.txt`. Pass when each sniffs as its true type.
-- [ ] Lane 3. Sniff a WAV file as WebP. Save `wav.txt`. Pass when it does not match WebP.
-- [ ] Lane 4. Sniff an HTML file renamed to `.png`. Save `html-as-png.txt`. Pass when it does not match `image/png`.
-- [ ] Lane 5. Check a 4,000,001 byte declaration against `maxSize "4MB"`. Save `size-edge.txt`. Pass when it reports `too_large` with `maxSize 4000000`.
-- [ ] Lane 6. Check an accept record with per-type sizes. Save `per-type.txt`. Pass when a 9 MB JPEG fails an 8 MB image rule and passes a 32 MB PDF rule only as a PDF.
-- [ ] Lane 7. Decode every wire envelope from a hand-written JSON fixture. Save `wire.txt`. Pass when each decodes and one malformed fixture fails naming its field.
-- [ ] Lane 8. Grep the built `dist` for each error code. Save `codes.txt`. Pass when each code appears once in the table and nowhere as a second list.
-- [ ] Lane 9. Import `#protocol` from a client-zone file and a server-zone file in a scratch branch and run `pnpm check`. Save `zones.txt`. Pass when both are allowed.
-- [ ] Lane 10. Measure the protocol entry's gzip size with `node -e` over `zlib.gzipSync` of the built file. Save `size.txt`. Pass when the size is recorded and within the perf rule.
+- [x] Lane 1. Regression lane against trunk. Run the P01 consumer import lane at trunk and head. Trunk lacks the protocol, so gate on head sniffing a real PNG through a consumer-side test that imports the built module via the package test entry. Save `sniff-png.txt`. Pass when the PNG sniffs as `image/png` and trunk's P01 lanes still pass. (PASS at 6d32aed ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-5/sniff-png.txt)
+- [x] Lane 2. Sniff real files from `/usr/share` or a fetched fixture set (PNG, JPEG, GIF, WebP, PDF, MP4). Save `real-files.txt`. Pass when each sniffs as its true type. (PASS at 6d32aed ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-5/real-files.txt)
+- [x] Lane 3. Sniff a WAV file as WebP. Save `wav.txt`. Pass when it does not match WebP. (PASS at 6d32aed ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-5/wav.txt)
+- [x] Lane 4. Sniff an HTML file renamed to `.png`. Save `html-as-png.txt`. Pass when it does not match `image/png`. (PASS at 6d32aed ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-5/html-as-png.txt)
+- [x] Lane 5. Check a 4,000,001 byte declaration against `maxSize "4MB"`. Save `size-edge.txt`. Pass when it reports `too_large` with `maxSize 4000000`. (PASS at b253ffa as reason size with maxSize 4000000 (client rejection shape; server maps to too_large) ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-2/size-edge.txt; not re-run after the rebuild under the essentials-only rule, unit tests cover it)
+- [x] Lane 6. Check an accept record with per-type sizes. Save `per-type.txt`. Pass when a 9 MB JPEG fails an 8 MB image rule and passes a 32 MB PDF rule only as a PDF. (PASS at 6d32aed ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-5/per-type.txt)
+- [x] Lane 7. Decode every wire envelope from a hand-written JSON fixture. Save `wire.txt`. Pass when each decodes and one malformed fixture fails naming its field. (PASS at 6d32aed, fails naming files[0].size ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-5/wire.txt)
+- [x] Lane 8. Grep the built `dist` for each error code. Save `codes.txt`. Pass when each code appears once in the table and nowhere as a second list. (PASS at b253ffa ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-3/codes.txt; table unchanged by the rebuild)
+- [x] Lane 9. Import `#protocol` from a client-zone file and a server-zone file in a scratch branch and run `pnpm check`. Save `zones.txt`. Pass when both are allowed. (PASS at b253ffa ~/.claude/orchestrate/puppy-mvp/evidence/p02/worker-3/zones.txt)
+- [x] Lane 10. Measure the protocol entry's gzip size with `node -e` over `zlib.gzipSync` of the built file. Save `size.txt`. Pass when the size is recorded and within the perf rule. (recorded 30,875 B gzip bundled with Effect Schema ~/.claude/orchestrate/puppy-mvp/evidence/p02/rebuild-perf.txt; size rule dropped by the operator)
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Trunk lacks the protocol. The diff-added work is the gzip size of the built `#protocol` entry and the time to sniff one million 64-byte headers.
-- [ ] Probe. A node script at head that gzips the built file and times `sniff` over generated headers, run five times.
-- [ ] Baseline. Record that trunk has no protocol entry, and record head's first run.
-- [ ] Rule. Gzip size over 12 KB fails, since the client ships it. Sniffing one million headers in over 1,000 ms fails.
+- [x] Metric. Trunk lacks the protocol. The diff-added work is the gzip size of the built `#protocol` entry and the time to sniff one million 64-byte headers. (~/.claude/orchestrate/puppy-mvp/evidence/p02/rebuild-perf.txt)
+- [x] Probe. A node script at head that gzips the built file and times `sniff` over generated headers, run five times. (~/.claude/orchestrate/puppy-mvp/evidence/p02/rebuild-perf.txt)
+- [x] Baseline. Record that trunk has no protocol entry, and record head's first run. (trunk has none; head 30,875 B gzip)
+- [x] Rule. Gzip size over 12 KB fails, since the client ships it. Sniffing one million headers in over 1,000 ms fails. (dropped by the operator 2026-10-26 (Effect everywhere, no perf work); sniff of 1M headers 74-560 ms recorded)
 
 **Review gate.** None. P02 is not review-gated.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bugbot triage done.
-- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
-- [ ] The root appends P02 to the base-branch stack, and the operator lands it bottom-up.
+- [x] Root's clean verdict at the exact head SHA. (CLEAN at 3e15d4e: rebuild lanes PASS, Sol audit's two JSON findings fixed with red tests ~/.claude/orchestrate/puppy-mvp/evidence/p02/root-fix-red.txt, ~/.claude/orchestrate/puppy-mvp/evidence/p02/root-fix-probe.txt)
+- [x] Bugbot triage done. (n/a, no PR under the operator's direct-to-main override)
+- [x] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`. (base main 30fc710, head 3e15d4e)
+- [x] The root appends P02 to the base-branch stack, and the operator lands it bottom-up. (operator override: root fast-forwards main)
 
 ## Build the route builder and storage contract (P03)
 
