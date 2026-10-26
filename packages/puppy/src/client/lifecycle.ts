@@ -1,0 +1,569 @@
+import * as Array from "effect/Array";
+import { absurd } from "effect/Function";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+
+import type {
+  CompletedResponse,
+  FileRejection,
+  Json,
+  RestrictionConfig,
+} from "#protocol";
+import { checkFile, lookupType } from "#protocol";
+
+import type {
+  FileBase,
+  Messages,
+  Progress,
+  Rejection,
+  UploadError,
+  UploadFile,
+  UploaderSnapshot,
+} from "./types.js";
+
+export type Meta = Readonly<Record<string, Json>>;
+
+export type View = UploadFile<Json, Meta, Json>;
+
+export type Snapshot = UploaderSnapshot<Json, Meta, Json>;
+
+type Status = View["status"];
+
+export interface Grant {
+  readonly token: string;
+  readonly url: URL;
+}
+
+export interface Tracked {
+  readonly view: View;
+  readonly file: File;
+  readonly grant: Grant | null;
+  readonly started: number;
+}
+
+export interface State {
+  readonly files: readonly Tracked[];
+  readonly rejections: readonly Rejection[];
+  readonly error: UploadError<Json> | null;
+}
+
+export interface Incoming {
+  readonly id: string;
+  readonly file: File;
+  readonly meta: Meta;
+}
+
+export interface Started {
+  readonly id: string;
+  readonly file: File;
+  readonly grant: Grant;
+}
+
+export const initial: State = { error: null, files: [], rejections: [] };
+
+const zero: Progress = {
+  bytesPerSecond: 0,
+  eta: null,
+  loaded: 0,
+  percent: 0,
+  total: 0,
+};
+
+export const defaultMessages: Messages = {
+  count: ({ file, maxFiles }) =>
+    `${file.name} was left out. This upload takes at most ${maxFiles} ${maxFiles === 1 ? "file" : "files"}.`,
+  size: ({ file, maxSize, size }) =>
+    `${file.name} is ${size} bytes, over the limit of ${maxSize} bytes.`,
+  type: ({ accept, file }) =>
+    `${file.name} is not an accepted type. Accepted types: ${accept.join(", ")}.`,
+};
+
+const active: ReadonlySet<Status> = new Set([
+  "preparing",
+  "queued",
+  "uploading",
+]);
+
+const isActive = (view: View) => active.has(view.status);
+
+const relativePathOf = (file: File): string | null =>
+  Predicate.hasProperty(file, "webkitRelativePath") &&
+  Predicate.isString(file.webkitRelativePath) &&
+  file.webkitRelativePath !== ""
+    ? file.webkitRelativePath
+    : null;
+
+const baseOf = ({
+  id,
+  meta,
+  name,
+  preview,
+  relativePath,
+  size,
+  type,
+}: View): FileBase<Meta> => ({
+  id,
+  meta,
+  name,
+  preview,
+  relativePath,
+  size,
+  type,
+});
+
+const rejectionOf = (
+  config: RestrictionConfig,
+  messages: Messages,
+  { file, id }: Incoming,
+  rejection: FileRejection
+): Rejection => {
+  if (rejection.reason === "size") {
+    const size = {
+      file,
+      id,
+      maxSize: rejection.maxSize,
+      reason: "size" as const,
+      size: file.size,
+    };
+
+    return { ...size, message: messages.size(size) };
+  }
+
+  const type = {
+    accept: config.accept.map((rule) => rule.pattern),
+    file,
+    id,
+    reason: "type" as const,
+  };
+
+  return { ...type, message: messages.type(type) };
+};
+
+const edit = (
+  state: State,
+  matches: (tracked: Tracked) => boolean,
+  to: (tracked: Tracked) => Tracked
+): State => {
+  const files = state.files.map((tracked) =>
+    matches(tracked) ? to(tracked) : tracked
+  );
+
+  return files.some((tracked, index) => tracked !== state.files[index])
+    ? { ...state, files }
+    : state;
+};
+
+const among =
+  (ids: ReadonlySet<string> | null, statuses: readonly Status[]) =>
+  ({ view }: Tracked) =>
+    (ids === null || ids.has(view.id)) && statuses.includes(view.status);
+
+const moveTo =
+  (status: "idle" | "preparing" | "queued" | "canceled") =>
+  (tracked: Tracked): Tracked => ({
+    ...tracked,
+    grant: null,
+    view: { ...baseOf(tracked.view), status },
+  });
+
+export const admit = (
+  state: State,
+  config: RestrictionConfig,
+  messages: Messages,
+  incoming: readonly Incoming[],
+  checkNow: boolean
+): State => {
+  const [passed, refused] = checkNow
+    ? Array.partition(incoming, (entry) =>
+        Result.mapError(checkFile(config, entry.file), (rejection) =>
+          rejectionOf(config, messages, entry, rejection)
+        ).pipe(Result.map(() => entry))
+      )
+    : [incoming, []];
+
+  const slots =
+    config.maxFiles === 1
+      ? 1
+      : Math.max(0, config.maxFiles - state.files.length);
+
+  const accepted = passed.slice(0, slots);
+
+  const overflow = passed.slice(slots).map(({ file, id }): Rejection => {
+    const count = {
+      file,
+      id,
+      maxFiles: config.maxFiles,
+      reason: "count" as const,
+    };
+
+    return { ...count, message: messages.count(count) };
+  });
+
+  const replace = config.maxFiles === 1 && accepted.length > 0;
+
+  return {
+    error: state.error,
+    files: [
+      ...(replace ? [] : state.files),
+      ...accepted.map(({ file, id, meta }): Tracked => ({
+        file,
+        grant: null,
+        started: 0,
+        view: {
+          id,
+          meta,
+          name: file.name,
+          preview: null,
+          relativePath: relativePathOf(file),
+          size: file.size,
+          status: checkNow ? "idle" : "preparing",
+          type: file.type,
+        },
+      })),
+    ],
+    rejections: [...refused, ...overflow],
+  };
+};
+
+export const prepared = (
+  state: State,
+  config: RestrictionConfig,
+  messages: Messages,
+  id: string,
+  file: File
+): State =>
+  Option.match(
+    Array.findFirst(state.files, among(new Set([id]), ["preparing"])),
+    {
+      onNone: () => state,
+      onSome: (target) =>
+        Result.match(checkFile(config, file), {
+          onFailure: (rejection) => ({
+            ...state,
+            files: state.files.filter((tracked) => tracked !== target),
+            rejections: [
+              ...state.rejections,
+              rejectionOf(config, messages, { file, id, meta: {} }, rejection),
+            ],
+          }),
+          onSuccess: () =>
+            edit(
+              state,
+              (tracked) => tracked === target,
+              (tracked) => ({
+                ...tracked,
+                file,
+                view: {
+                  ...baseOf(tracked.view),
+                  name: file.name,
+                  size: file.size,
+                  status: "idle",
+                  type: file.type,
+                },
+              })
+            ),
+        }),
+    }
+  );
+
+export const queue = (state: State, ids: ReadonlySet<string>): State => {
+  const next = edit(
+    state,
+    ({ view }) =>
+      ids.has(view.id) &&
+      (view.status === "idle" ||
+        (view.status === "failed" && view.error.code !== "transform")),
+    moveTo("queued")
+  );
+
+  return next === state ? state : { ...next, error: null };
+};
+
+export const unqueue = (state: State, ids: ReadonlySet<string>): State =>
+  edit(
+    state,
+    (tracked) => among(ids, ["queued"])(tracked) && tracked.grant === null,
+    moveTo("idle")
+  );
+
+export const refuseBatch = (
+  state: State,
+  ids: ReadonlySet<string>,
+  error: UploadError<Json>
+): State => ({ ...unqueue(state, ids), error });
+
+export const granted = (
+  state: State,
+  grants: ReadonlyMap<string, Grant>
+): State =>
+  edit(
+    state,
+    (tracked) =>
+      among(new Set(grants.keys()), ["queued"])(tracked) &&
+      tracked.grant === null,
+    (tracked) => ({ ...tracked, grant: grants.get(tracked.view.id) ?? null })
+  );
+
+const progressOf = (
+  loaded: number,
+  total: number,
+  elapsed: number
+): Progress => {
+  const bytesPerSecond =
+    elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0;
+
+  return {
+    bytesPerSecond,
+    eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
+    loaded,
+    percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
+    total,
+  };
+};
+
+export const pump = (
+  state: State,
+  concurrency: number,
+  now: number
+): readonly [State, readonly Started[]] => {
+  const uploading = state.files.filter(
+    ({ view }) => view.status === "uploading"
+  ).length;
+
+  const starting = new Set(
+    state.files
+      .filter(({ grant, view }) => view.status === "queued" && grant !== null)
+      .slice(0, Math.max(0, concurrency - uploading))
+  );
+
+  return [
+    edit(
+      state,
+      (tracked) => starting.has(tracked),
+      (tracked) => ({
+        ...tracked,
+        started: now,
+        view: {
+          ...baseOf(tracked.view),
+          progress: progressOf(0, tracked.view.size, 0),
+          status: "uploading",
+        },
+      })
+    ),
+    [...starting].flatMap(({ file, grant, view }) =>
+      grant === null ? [] : [{ file, grant, id: view.id }]
+    ),
+  ];
+};
+
+export const progressed = (
+  state: State,
+  loaded: ReadonlyMap<string, number>,
+  now: number
+): State =>
+  edit(
+    state,
+    ({ view }) =>
+      view.status === "uploading" &&
+      (loaded.get(view.id) ?? 0) !== view.progress.loaded,
+    (tracked) => ({
+      ...tracked,
+      view: {
+        ...baseOf(tracked.view),
+        progress: progressOf(
+          loaded.get(tracked.view.id) ?? 0,
+          tracked.view.size,
+          now - tracked.started
+        ),
+        status: "uploading",
+      },
+    })
+  );
+
+export const complete = (
+  state: State,
+  id: string,
+  done: CompletedResponse
+): State =>
+  edit(state, among(new Set([id]), ["uploading"]), (tracked) => ({
+    ...tracked,
+    grant: null,
+    view: {
+      ...baseOf(tracked.view),
+      key: done.key,
+      ref: done.ref,
+      result: done.result,
+      status: "complete",
+      url: done.url,
+    },
+  }));
+
+export const fail = (
+  state: State,
+  id: string,
+  error: UploadError<Json>,
+  attempts: number
+): State =>
+  edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
+    ...tracked,
+    grant: null,
+    view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
+  }));
+
+export const cancel = (state: State, ids: ReadonlySet<string> | null): State =>
+  edit(
+    state,
+    among(ids, ["preparing", "queued", "uploading"]),
+    moveTo("canceled")
+  );
+
+export const remove = (state: State, id: string): State =>
+  state.files.some(({ view }) => view.id === id)
+    ? { ...state, files: state.files.filter(({ view }) => view.id !== id) }
+    : state;
+
+export const setMeta = (state: State, id: string, meta: Partial<Meta>): State =>
+  edit(
+    state,
+    ({ view }) => view.id === id,
+    (tracked) => ({
+      ...tracked,
+      view: { ...tracked.view, meta: { ...tracked.view.meta, ...meta } },
+    })
+  );
+
+export const dismissRejection = (state: State, id: string): State =>
+  state.rejections.some((rejection) => rejection.id === id)
+    ? {
+        ...state,
+        rejections: state.rejections.filter((rejection) => rejection.id !== id),
+      }
+    : state;
+
+export const clearRejections = (state: State): State =>
+  state.rejections.length === 0 ? state : { ...state, rejections: [] };
+
+export const failBatch = (state: State, error: UploadError<Json>): State => ({
+  ...state,
+  error,
+});
+
+export const clearError = (state: State): State =>
+  state.error === null ? state : { ...state, error: null };
+
+interface Share {
+  readonly loaded: number;
+  readonly rate: number;
+  readonly total: number;
+}
+
+const counted = (view: View): Share => {
+  switch (view.status) {
+    case "queued": {
+      return { loaded: 0, rate: 0, total: view.size };
+    }
+
+    case "uploading": {
+      return {
+        loaded: view.progress.loaded,
+        rate: view.progress.bytesPerSecond,
+        total: view.size,
+      };
+    }
+
+    case "complete": {
+      return { loaded: view.size, rate: 0, total: view.size };
+    }
+
+    case "idle":
+    case "preparing":
+    case "failed":
+    case "canceled": {
+      return { loaded: 0, rate: 0, total: 0 };
+    }
+
+    default: {
+      return absurd(view);
+    }
+  }
+};
+
+const aggregate = (views: readonly View[]): Progress => {
+  let loaded = 0;
+  let total = 0;
+  let rate = 0;
+
+  for (const view of views) {
+    const part = counted(view);
+
+    loaded += part.loaded;
+    total += part.total;
+    rate += part.rate;
+  }
+
+  return total === 0
+    ? zero
+    : {
+        bytesPerSecond: rate,
+        eta: rate > 0 ? (total - loaded) / rate : null,
+        loaded,
+        percent: Math.floor((loaded * 100) / total),
+        total,
+      };
+};
+
+const sameProgress = (left: Progress, right: Progress) =>
+  left.loaded === right.loaded &&
+  left.total === right.total &&
+  left.bytesPerSecond === right.bytesPerSecond &&
+  left.eta === right.eta;
+
+const statusOf = (views: readonly View[]): Snapshot["status"] => {
+  if (views.some(isActive)) {
+    return "busy";
+  }
+
+  return views.length === 0 || views.some((view) => view.status === "idle")
+    ? "idle"
+    : "done";
+};
+
+export const snapshotOf = (
+  state: State,
+  previous: Snapshot | null
+): Snapshot => {
+  const files = state.files.map(({ view }) => view);
+  const progress = aggregate(files);
+
+  return {
+    error: state.error,
+    files,
+    progress:
+      previous !== null && sameProgress(previous.progress, progress)
+        ? previous.progress
+        : progress,
+    refs: files.flatMap((view) =>
+      view.status === "complete" ? [view.ref] : []
+    ),
+    rejections: state.rejections,
+    status: statusOf(files),
+  };
+};
+
+export const asFile = (previous: File, output: File | Blob): File => {
+  if (output instanceof File) {
+    return output;
+  }
+
+  const stem = previous.name.replace(/\.[^.]*$/u, "");
+
+  return new File(
+    [output],
+    Option.match(lookupType(output.type), {
+      onNone: () => previous.name,
+      onSome: (known) => `${stem}${known.ext}`,
+    }),
+    { type: output.type }
+  );
+};

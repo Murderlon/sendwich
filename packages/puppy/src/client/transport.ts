@@ -100,13 +100,15 @@ const countedBody = ({ file, onLoaded }: Put) => {
 };
 
 const fetchPut = (fetcher: Fetch) => (put: Put) =>
-  send(fetcher)(
-    new Request(put.url, {
-      body: countedBody(put),
-      duplex: "half",
-      headers: { [tokenHeader]: put.token },
-      method: "PUT",
-    })
+  Effect.suspend(() =>
+    send(fetcher)(
+      new Request(put.url, {
+        body: countedBody(put),
+        duplex: "half",
+        headers: { [tokenHeader]: put.token },
+        method: "PUT",
+      })
+    )
   );
 
 const xhrPut =

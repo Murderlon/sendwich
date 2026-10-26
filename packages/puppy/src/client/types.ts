@@ -1,6 +1,6 @@
 import type { DefaultErrorData, RouteContract } from "puppy/server";
 
-import type { ErrorHint } from "#protocol";
+import type { ErrorHint, RestrictionConfig } from "#protocol";
 
 export interface Progress {
   readonly loaded: number;
@@ -49,6 +49,15 @@ export interface FileBase<Meta> {
   readonly preview: string | null;
 }
 
+export interface WaitingFile<Meta> extends FileBase<Meta> {
+  readonly status: "idle" | "preparing" | "queued" | "canceled";
+}
+
+export interface UploadingFile<Meta> extends FileBase<Meta> {
+  readonly status: "uploading";
+  readonly progress: Progress;
+}
+
 export interface CompletedFile<Result, Meta> extends FileBase<Meta> {
   readonly status: "complete";
   readonly key: string;
@@ -87,6 +96,27 @@ export type Rejection =
       readonly message: string;
     };
 
+export type UploadFile<Result, Meta, Data> =
+  | WaitingFile<Meta>
+  | UploadingFile<Meta>
+  | CompletedFile<Result, Meta>
+  | FailedFile<Meta, Data>;
+
+export type Messages = {
+  readonly [Reason in Rejection["reason"]]: (
+    rejection: Omit<Extract<Rejection, { readonly reason: Reason }>, "message">
+  ) => string;
+};
+
+export interface UploaderSnapshot<Result, Meta, Data> {
+  readonly files: readonly UploadFile<Result, Meta, Data>[];
+  readonly rejections: readonly Rejection[];
+  readonly error: UploadError<Data> | null;
+  readonly status: "idle" | "busy" | "done";
+  readonly progress: Progress;
+  readonly refs: readonly string[];
+}
+
 export interface UploadResult<Result, Meta, Data> {
   readonly completed: readonly CompletedFile<Result, Meta>[];
   readonly failed: readonly FailedFile<Meta, Data>[];
@@ -111,6 +141,52 @@ export type UploadOptions<T extends RouteContract> = BatchOptions<MetaOf<T>> &
 
 export type UploadFiles = Iterable<File>;
 
+export type Transform = (
+  file: File,
+  context: { readonly signal: AbortSignal }
+) => File | Blob | Promise<File | Blob>;
+
+type InputOption<T extends RouteContract> = undefined extends T["inputIn"]
+  ? { readonly input?: T["inputIn"] | (() => T["inputIn"]) }
+  : { readonly input: T["inputIn"] | (() => T["inputIn"]) };
+
+export type UploaderOptions<T extends RouteContract, Data> = InputOption<T> & {
+  readonly config?: RestrictionConfig;
+  readonly autoUpload?: boolean;
+  readonly concurrency?: number;
+  readonly retry?: {
+    readonly attempts?: number;
+    readonly backoff?: "exponential";
+  };
+  readonly transform?: Transform | readonly Transform[];
+  readonly onBeforeAdd?: (file: File) => File | false;
+  readonly onBeforeUpload?: (batch: {
+    readonly files: readonly UploadFile<T["result"], MetaOf<T>, Data>[];
+    readonly input: T["inputIn"];
+    readonly signal: AbortSignal;
+  }) => false | undefined | Promise<false | undefined>;
+  readonly onFileComplete?: (
+    file: CompletedFile<T["result"], MetaOf<T>>
+  ) => void;
+};
+
+export interface Uploader<Result, Meta, Data> {
+  readonly subscribe: (
+    listener: (snapshot: UploaderSnapshot<Result, Meta, Data>) => void
+  ) => () => void;
+  readonly getSnapshot: () => UploaderSnapshot<Result, Meta, Data>;
+  readonly add: (files: UploadFiles) => void;
+  readonly setMeta: (id: string, meta: Partial<Meta>) => void;
+  readonly remove: (id: string) => void;
+  readonly retry: (id?: string) => void;
+  readonly cancel: (id?: string) => void;
+  readonly dismissRejection: (id: string) => void;
+  readonly clearRejections: () => void;
+  readonly upload: () => Promise<UploadResult<Result, Meta, Data>>;
+  readonly reset: () => void;
+  readonly destroy: () => void;
+}
+
 export interface RouteClient<T extends RouteContract, Data> {
   readonly upload: (
     files: UploadFiles,
@@ -118,6 +194,11 @@ export interface RouteClient<T extends RouteContract, Data> {
       ? [options?: UploadOptions<T>]
       : [options: UploadOptions<T>]
   ) => Promise<UploadResult<T["result"], MetaOf<T>, Data>>;
+  readonly uploader: (
+    ...options: undefined extends T["inputIn"]
+      ? [options?: UploaderOptions<T, Data>]
+      : [options: UploaderOptions<T, Data>]
+  ) => Uploader<T["result"], MetaOf<T>, Data>;
 }
 
 export interface RouterTypes {
@@ -138,5 +219,6 @@ export type Client<R extends RouterTypes> = {
 
 export interface ClientOptions {
   readonly url?: string;
+  readonly messages?: Partial<Messages>;
   readonly fetch?: (request: Request) => Promise<Response>;
 }

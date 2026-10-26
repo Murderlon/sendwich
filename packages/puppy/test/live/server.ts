@@ -381,6 +381,22 @@ const sessionOf = (request: IncomingMessage): string | null =>
   /(?:^|;\s*)session=(?<session>[^;]+)/u.exec(request.headers.cookie ?? "")
     ?.groups?.session ?? null;
 
+let dropsLeft = Number(option("drop-puts", "0"));
+
+let putsInFlight = 0;
+
+const dropped = (incoming: IncomingMessage) => {
+  if (incoming.method !== "PUT" || dropsLeft === 0) {
+    return false;
+  }
+
+  dropsLeft -= 1;
+  say(`fault dropped PUT ${incoming.url ?? "/"} (${dropsLeft} drops left)`);
+  incoming.socket.destroy();
+
+  return true;
+};
+
 const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
   Effect.gen(function* serve() {
     const method = incoming.method ?? "GET";
@@ -427,6 +443,11 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
         pathname
       )?.groups;
 
+    if (method === "PUT") {
+      putsInFlight += 1;
+      say(`puts in flight ${putsInFlight}`);
+    }
+
     const response =
       form?.action === undefined || form.route === undefined
         ? yield* Effect.promise(
@@ -447,13 +468,19 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
       () => response.text()
     );
 
+    if (method === "PUT") {
+      putsInFlight -= 1;
+    }
+
     say(`response ${method} ${incoming.url ?? "/"} ${response.status}`);
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(text);
   });
 
 const server = createServer((incoming, outgoing) => {
-  Effect.runFork(handle(incoming, outgoing));
+  if (!dropped(incoming)) {
+    Effect.runFork(handle(incoming, outgoing));
+  }
 });
 
 server.listen(Number(option("port", "0")), "127.0.0.1", () => {

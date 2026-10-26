@@ -1,0 +1,821 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import { TestClock } from "effect/testing";
+import { createClient } from "puppy/client";
+import type { Uploader, UploaderSnapshot } from "puppy/client";
+import { createPuppy, PuppyError, routeConfig } from "puppy/server";
+import { memoryStorage } from "puppy/storage/memory";
+import { expectTypeOf } from "vitest";
+
+import type { UploadFailure } from "../../src/client/failure.js";
+import { defaultMessages } from "../../src/client/lifecycle.js";
+import type { StoreOptions } from "../../src/client/store.js";
+import { openUploader } from "../../src/client/store.js";
+import type { Put, Reply } from "../../src/client/transport.js";
+import { Transport, transportFor } from "../../src/client/transport.js";
+
+const secret = "a-test-secret-of-at-least-32-bytes";
+
+const endpoint = "http://localhost/api/upload";
+
+const png = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+
+const jpeg = Uint8Array.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+]);
+
+const pngFile = (name: string, bytes: Uint8Array = png) =>
+  new File([new Uint8Array(bytes)], name, { type: "image/png" });
+
+interface Context {
+  readonly user: string | null;
+}
+
+const build = (uploaded: string[]) => {
+  const p = createPuppy<Context>()({ secret, storage: memoryStorage() });
+
+  return p.router({
+    avatar: p
+      .route({ accept: ["image/png"], maxSize: "1KB" })
+      .authorize(() => ({}))
+      .onUploaded(({ file }) => {
+        uploaded.push(file.name);
+
+        return { name: file.name };
+      }),
+    gallery: p
+      .route({
+        accept: ["image/png"],
+        fileMeta: Schema.toStandardSchemaV1(
+          Schema.Struct({ caption: Schema.optional(Schema.String) })
+        ),
+        maxFiles: 3,
+        maxSize: "1KB",
+      })
+      .authorize(({ ctx }) => {
+        if (ctx.user === null) {
+          throw new PuppyError("forbidden", "Sign in to add photos");
+        }
+
+        return {};
+      })
+      .onUploaded(({ file }) => {
+        uploaded.push(file.name);
+
+        return { caption: file.meta.caption ?? null };
+      }),
+  });
+};
+
+type Intercept = (
+  request: Request,
+  forward: (request: Request) => Promise<Response>
+) => Promise<Response>;
+
+// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the default intercept only hands the router's Promise on
+const passThrough: Intercept = (request, forward) => forward(request);
+
+const setup = (user: string | null = "u1", intercept = passThrough) => {
+  const uploaded: string[] = [];
+  const router = build(uploaded);
+  const requests: string[] = [];
+
+  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the injected fetch only hands router.fetch's Promise to the client
+  const forward = (request: Request) =>
+    router.fetch(request, { context: () => ({ user }) }).then((response) => {
+      requests.push(`${request.method} ${response.status}`);
+
+      return response;
+    });
+
+  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the injected fetch only hands the intercept's Promise to the client
+  const fetch = (request: Request) => intercept(request, forward);
+
+  return {
+    fetch,
+    requests,
+    router,
+    upload: createClient<typeof router>({
+      fetch,
+      messages: {
+        size: ({ file, maxSize }) =>
+          `${file.name} is too big. Pick a photo under ${maxSize / 1000} KB.`,
+      },
+      url: endpoint,
+    }),
+    uploaded,
+  };
+};
+
+const run = <A>(call: () => Promise<A>): Effect.Effect<A> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the uploader's Promise to Effect
+    () => call()
+  );
+
+const until = <R, M, D>(
+  uploader: Uploader<R, M, D>,
+  ready: (snapshot: UploaderSnapshot<R, M, D>) => boolean
+) =>
+  Effect.gen(function* waitForSnapshot() {
+    const reached = yield* Deferred.make<UploaderSnapshot<R, M, D>>();
+
+    const check = (snapshot: UploaderSnapshot<R, M, D>) => {
+      if (ready(snapshot)) {
+        Deferred.doneUnsafe(reached, Effect.succeed(snapshot));
+      }
+    };
+
+    const stop = uploader.subscribe(check);
+
+    check(uploader.getSnapshot());
+
+    return yield* Deferred.await(reached).pipe(
+      Effect.ensuring(Effect.sync(stop))
+    );
+  });
+
+const poll = (ready: () => boolean) =>
+  Effect.repeat(Effect.yieldNow, { until: () => ready() });
+
+// oxlint-disable promise/avoid-new -- a PUT that stays in flight until the client aborts it needs a Promise settled by the abort signal
+// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the held PUT is a bare Promise
+const heldUntilAborted = (signal: AbortSignal): Promise<Response> =>
+  // @effect-diagnostics-next-line newPromise:off -- the held PUT settles only from the request's abort signal
+  new Promise((_resolve, reject) => {
+    signal.addEventListener(
+      "abort",
+      () => {
+        reject(new Error("The client aborted the PUT"));
+      },
+      { once: true }
+    );
+  });
+// oxlint-enable promise/avoid-new
+
+const storeOptions = (route: string): StoreOptions => ({
+  attempts: 3,
+  autoUpload: false,
+  cache: Ref.makeUnsafe(Option.none()),
+  concurrency: 3,
+  config: undefined,
+  ids: Ref.makeUnsafe(0),
+  input: undefined,
+  messages: defaultMessages,
+  metaOf: () => ({}),
+  route,
+  transforms: [],
+  url: endpoint,
+});
+
+describe("upload.<route>.uploader", () => {
+  it.effect(
+    "walks three files through idle, queued, uploading and complete while status reads busy then done",
+    () =>
+      Effect.gen(function* uploadThree() {
+        const { requests, upload } = setup();
+        const uploader = upload.gallery.uploader();
+        const transitions = new Map<string, string[]>();
+        const statuses: string[] = [];
+
+        uploader.subscribe(({ files, status }) => {
+          if (statuses.at(-1) !== status) {
+            statuses.push(status);
+          }
+
+          for (const file of files) {
+            const seen = transitions.get(file.name) ?? [];
+
+            if (seen.at(-1) !== file.status) {
+              transitions.set(file.name, [...seen, file.status]);
+            }
+          }
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png"), pngFile("c.png")]);
+
+        const added = yield* until(uploader, ({ files }) => files.length === 3);
+
+        expect(uploader.getSnapshot()).toBe(added);
+
+        const result = yield* run(uploader.upload);
+
+        expectTypeOf(result.completed[0]?.result).toEqualTypeOf<
+          { caption: string | null } | undefined
+        >();
+
+        const lifecycle = ["idle", "queued", "uploading", "complete"];
+
+        expect(Object.fromEntries(transitions)).toStrictEqual({
+          "a.png": lifecycle,
+          "b.png": lifecycle,
+          "c.png": lifecycle,
+        });
+        expect(statuses).toStrictEqual(["idle", "busy", "done"]);
+        expect(result.completed.map((file) => file.result)).toStrictEqual([
+          { caption: null },
+          { caption: null },
+          { caption: null },
+        ]);
+        expect(uploader.getSnapshot().refs).toStrictEqual(
+          result.completed.map((file) => file.ref)
+        );
+        expect(uploader.getSnapshot().progress).toMatchObject({
+          loaded: 36,
+          percent: 100,
+          total: 36,
+        });
+        expect(requests).toStrictEqual([
+          "GET 200",
+          "POST 200",
+          "PUT 200",
+          "PUT 200",
+          "PUT 200",
+        ]);
+      })
+  );
+
+  it.effect(
+    "uploads files added just before upload() while the config is still loading",
+    () =>
+      Effect.gen(function* addThenUpload() {
+        const { upload } = setup();
+        const uploader = upload.gallery.uploader();
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+
+        const result = yield* run(uploader.upload);
+
+        expect(result.completed.map((file) => file.name)).toStrictEqual([
+          "a.png",
+          "b.png",
+        ]);
+      })
+  );
+
+  it.effect(
+    "replaces the previous rejections on each add and carries the custom size message",
+    () =>
+      Effect.gen(function* rejectFiles() {
+        const { upload } = setup();
+        const uploader = upload.gallery.uploader();
+        const big = pngFile("big.png", new Uint8Array(1001).fill(1));
+        const pdf = new File([png], "notes.pdf", { type: "application/pdf" });
+
+        uploader.add([big, pdf]);
+
+        const first = yield* until(
+          uploader,
+          ({ rejections }) => rejections.length === 2
+        );
+
+        expect(first.rejections).toStrictEqual([
+          {
+            file: big,
+            id: "file-0",
+            maxSize: 1000,
+            message: "big.png is too big. Pick a photo under 1 KB.",
+            reason: "size",
+            size: 1001,
+          },
+          {
+            accept: ["image/png"],
+            file: pdf,
+            id: "file-1",
+            message:
+              "notes.pdf is not an accepted type. Accepted types: image/png.",
+            reason: "type",
+          },
+        ]);
+
+        const four = [1, 2, 3, 4].map((n) => pngFile(`${n}.png`));
+
+        uploader.add(four);
+
+        const second = yield* until(
+          uploader,
+          ({ files }) => files.length === 3
+        );
+
+        expect(second.files.map((file) => file.name)).toStrictEqual([
+          "1.png",
+          "2.png",
+          "3.png",
+        ]);
+        expect(second.rejections).toStrictEqual([
+          {
+            file: four[3],
+            id: "file-5",
+            maxFiles: 3,
+            message: "4.png was left out. This upload takes at most 3 files.",
+            reason: "count",
+          },
+        ]);
+
+        uploader.dismissRejection("file-5");
+        expect(uploader.getSnapshot().rejections).toStrictEqual([]);
+
+        uploader.add([big, pdf]);
+        yield* until(uploader, ({ rejections }) => rejections.length === 2);
+        uploader.clearRejections();
+        expect(uploader.getSnapshot().rejections).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
+    "replaces the current file when maxFiles is 1, with no count rejection",
+    () =>
+      Effect.gen(function* replaceAvatar() {
+        const { upload } = setup();
+        const avatar = upload.avatar.uploader({ autoUpload: true });
+
+        avatar.add([pngFile("first.png")]);
+
+        yield* until(avatar, ({ status }) => status === "done");
+
+        avatar.add([pngFile("second.png")]);
+
+        const replaced = yield* until(
+          avatar,
+          ({ files, status }) =>
+            files[0]?.name === "second.png" && status === "done"
+        );
+
+        expect(
+          replaced.files.map(({ name, status }) => ({ name, status }))
+        ).toStrictEqual([{ name: "second.png", status: "complete" }]);
+        expect(replaced.rejections).toStrictEqual([]);
+        expect(replaced.refs).toHaveLength(1);
+      })
+  );
+
+  it.effect(
+    "tells the developer to export PUT when the host answers the PUT with a bare 405",
+    () =>
+      Effect.gen(function* missingPut() {
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with a Promise like fetch
+        const { requests, upload } = setup("u1", (request, forward) =>
+          request.method === "PUT"
+            ? Promise.resolve(
+                new Response("Method Not Allowed", { status: 405 })
+              )
+            : forward(request)
+        );
+
+        const uploader = upload.gallery.uploader();
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const result = yield* run(uploader.upload);
+
+        expect(result.failed).toMatchObject([
+          {
+            attempts: 1,
+            error: {
+              code: "server",
+              message:
+                "The upload endpoint answered the PUT with 405 without a puppy error body, so the PUT never reached puppy. Export PUT from the route handler, as in export const { GET, POST, PUT } = toNextHandler(uploadRouter), and make sure the host routes PUT requests to puppy.",
+              retryable: false,
+            },
+            name: "a.png",
+          },
+        ]);
+        expect(requests).toStrictEqual(["GET 200", "POST 200"]);
+      })
+  );
+
+  it.effect(
+    "fails a file the server refuses as invalid_type without retrying",
+    () =>
+      Effect.gen(function* refuseFake() {
+        const { requests, upload } = setup();
+        const uploader = upload.gallery.uploader();
+
+        uploader.add([pngFile("fake.png", jpeg)]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const result = yield* run(uploader.upload);
+
+        expect(result.failed).toMatchObject([
+          {
+            attempts: 1,
+            error: { code: "invalid_type", retryable: false },
+            name: "fake.png",
+            status: "failed",
+          },
+        ]);
+        expect(requests).toStrictEqual(["GET 200", "POST 200", "PUT 415"]);
+      })
+  );
+
+  it.effect(
+    "retries a PUT that lost the network after the backoff and completes",
+    () =>
+      Effect.gen(function* retryDropped() {
+        let dropped = false;
+
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+        const { fetch, requests } = setup("u1", (request, forward) => {
+          if (request.method === "PUT" && !dropped) {
+            dropped = true;
+            requests.push("PUT network");
+
+            return Promise.reject(new TypeError("fetch failed"));
+          }
+
+          return forward(request);
+        });
+
+        const uploader = yield* openUploader(storeOptions("gallery")).pipe(
+          Effect.provideService(Transport, transportFor(fetch))
+        );
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const done = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => dropped);
+
+        expect(uploader.getSnapshot().files[0]?.status).toBe("uploading");
+
+        yield* Effect.repeat(TestClock.adjust("250 millis"), {
+          until: () => uploader.getSnapshot().status === "done",
+        });
+
+        const result = yield* Fiber.join(done);
+
+        expect(result.completed.map((file) => file.name)).toStrictEqual([
+          "a.png",
+        ]);
+        expect(requests).toStrictEqual([
+          "GET 200",
+          "POST 200",
+          "PUT network",
+          "PUT 200",
+        ]);
+      })
+  );
+
+  it.effect("cancels one file mid-upload and aborts its PUT", () =>
+    Effect.gen(function* cancelOne() {
+      const signals: AbortSignal[] = [];
+
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+      const { upload, uploaded } = setup("u1", (request, forward) => {
+        if (request.method === "PUT" && signals.length === 0) {
+          signals.push(request.signal);
+
+          return heldUntilAborted(request.signal);
+        }
+
+        return forward(request);
+      });
+
+      const uploader = upload.gallery.uploader({ concurrency: 1 });
+
+      uploader.add([pngFile("held.png"), pngFile("next.png")]);
+      yield* until(uploader, ({ files }) => files.length === 2);
+
+      const done = yield* Effect.forkChild(run(uploader.upload));
+
+      yield* poll(() => signals.length === 1);
+      uploader.cancel(uploader.getSnapshot().files[0]?.id);
+
+      const result = yield* Fiber.join(done);
+
+      expect(
+        uploader
+          .getSnapshot()
+          .files.map(({ name, status }) => ({ name, status }))
+      ).toStrictEqual([
+        { name: "held.png", status: "canceled" },
+        { name: "next.png", status: "complete" },
+      ]);
+      expect(result.completed.map((file) => file.name)).toStrictEqual([
+        "next.png",
+      ]);
+      expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
+      expect(uploaded).toStrictEqual(["next.png"]);
+    })
+  );
+
+  it.effect(
+    "destroy aborts in-flight PUTs, rejects upload() with AbortError and stops emitting",
+    () =>
+      Effect.gen(function* destroyMidUpload() {
+        const signals: AbortSignal[] = [];
+
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+        const { upload } = setup("u1", (request, forward) => {
+          if (request.method === "PUT") {
+            signals.push(request.signal);
+
+            return heldUntilAborted(request.signal);
+          }
+
+          return forward(request);
+        });
+
+        const uploader = upload.gallery.uploader();
+        let emissions = 0;
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* until(uploader, ({ files }) => files.length === 2);
+
+        const done = yield* Effect.forkChild(Effect.exit(run(uploader.upload)));
+
+        yield* poll(() => signals.length === 2);
+        uploader.subscribe(() => {
+          emissions += 1;
+        });
+
+        uploader.destroy();
+        uploader.add([pngFile("late.png")]);
+        uploader.cancel();
+
+        const exit = yield* Fiber.join(done);
+
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+          name: "AbortError",
+        });
+        expect(signals.map((signal) => signal.aborted)).toStrictEqual([
+          true,
+          true,
+        ]);
+        expect(emissions).toBe(0);
+        expect(uploader.getSnapshot().files).toHaveLength(2);
+      })
+  );
+
+  it.effect("emits progress at most once per 100 ms window", () =>
+    Effect.gen(function* throttleProgress() {
+      const puts: Put[] = [];
+      const done = yield* Deferred.make<Reply, UploadFailure>();
+
+      const uploader = yield* openUploader(storeOptions("gallery")).pipe(
+        Effect.provideService(Transport, {
+          put: (put) =>
+            Effect.sync(() => puts.push(put)).pipe(
+              Effect.andThen(Deferred.await(done))
+            ),
+          send: (request) =>
+            Effect.succeed({
+              etag: null,
+              status: 200,
+              text: JSON.stringify(
+                request.method === "GET"
+                  ? {
+                      gallery: {
+                        accept: [{ maxSize: 10_000, pattern: "image/png" }],
+                        inputRequired: false,
+                        maxFiles: 1,
+                      },
+                    }
+                  : {
+                      files: [
+                        {
+                          id: "server-1",
+                          target: {
+                            kind: "handler",
+                            method: "PUT",
+                            url: endpoint,
+                          },
+                          token: "token",
+                        },
+                      ],
+                    }
+              ),
+            }),
+        })
+      );
+
+      const loaded: number[] = [];
+
+      uploader.subscribe(({ files }) => {
+        const [file] = files;
+
+        if (
+          file?.status === "uploading" &&
+          loaded.at(-1) !== file.progress.loaded
+        ) {
+          loaded.push(file.progress.loaded);
+        }
+      });
+
+      uploader.add([pngFile("big.png", new Uint8Array(2000))]);
+      yield* Effect.forkChild(run(uploader.upload));
+      yield* poll(() => puts.length === 1);
+
+      const report = (from: number) => {
+        for (let bytes = from; bytes <= from + 900; bytes += 100) {
+          puts[0]?.onLoaded(bytes);
+        }
+      };
+
+      report(100);
+      expect(loaded).toStrictEqual([0, 100]);
+
+      yield* TestClock.adjust("100 millis");
+      report(1100);
+      expect(loaded).toStrictEqual([0, 100, 1000]);
+
+      yield* TestClock.adjust("100 millis");
+      yield* TestClock.adjust("100 millis");
+      expect(loaded).toStrictEqual([0, 100, 1000, 2000]);
+      expect(uploader.getSnapshot().progress).toMatchObject({
+        loaded: 2000,
+        percent: 100,
+        total: 2000,
+      });
+    })
+  );
+
+  it.effect(
+    "checks type and size on the transformed file and fails a throwing transform with code transform",
+    () =>
+      Effect.gen(function* transformFiles() {
+        const { upload } = setup();
+        const photo = new File([jpeg], "photo.jpg", { type: "image/jpeg" });
+        const statuses: string[] = [];
+
+        const avatar = upload.avatar.uploader({
+          transform: () => new Blob([png], { type: "image/png" }),
+        });
+
+        avatar.subscribe(({ files }) => {
+          const status = files[0]?.status ?? "none";
+
+          if (statuses.at(-1) !== status) {
+            statuses.push(status);
+          }
+        });
+
+        avatar.add([photo]);
+        yield* until(avatar, ({ files }) => files[0]?.status === "idle");
+
+        const result = yield* run(avatar.upload);
+
+        expect(statuses).toStrictEqual([
+          "preparing",
+          "idle",
+          "queued",
+          "uploading",
+          "complete",
+        ]);
+        expect(result.completed).toMatchObject([
+          {
+            name: "photo.png",
+            result: { name: "photo.png" },
+            size: 12,
+            type: "image/png",
+          },
+        ]);
+
+        const broken = upload.avatar.uploader({
+          transform: () => {
+            throw new Error("canvas is not available");
+          },
+        });
+
+        broken.add([photo]);
+
+        const failed = yield* until(
+          broken,
+          ({ files }) => files[0]?.status === "failed"
+        );
+
+        expect(failed.files[0]).toMatchObject({
+          attempts: 0,
+          error: {
+            code: "transform",
+            message:
+              "photo.jpg could not be prepared for upload: canvas is not available",
+            retryable: false,
+          },
+          name: "photo.jpg",
+        });
+      })
+  );
+
+  it.effect(
+    "runs onBeforeAdd, onBeforeUpload and onFileComplete, and sends setMeta with authorize",
+    () =>
+      Effect.gen(function* runHooks() {
+        const { upload } = setup();
+        const completed: string[] = [];
+
+        const uploader = upload.gallery.uploader({
+          onBeforeAdd: (file) => (file.name.startsWith(".") ? false : file),
+          onBeforeUpload: ({ files }) => (files.length > 1 ? false : undefined),
+          onFileComplete: (file) => {
+            completed.push(`${file.name} ${JSON.stringify(file.result)}`);
+          },
+        });
+
+        uploader.add([
+          pngFile(".hidden.png"),
+          pngFile("a.png"),
+          pngFile("b.png"),
+        ]);
+
+        const added = yield* until(uploader, ({ files }) => files.length === 2);
+        const [first, second] = added.files;
+
+        const declined = yield* run(uploader.upload);
+
+        expect(declined).toStrictEqual({
+          completed: [],
+          error: null,
+          failed: [],
+          rejections: [],
+        });
+        expect(
+          uploader.getSnapshot().files.map((file) => file.status)
+        ).toStrictEqual(["idle", "idle"]);
+
+        uploader.remove(second?.id ?? "");
+        uploader.setMeta(first?.id ?? "", { caption: "Invoice" });
+
+        const result = yield* run(uploader.upload);
+
+        expect(result.completed.map((file) => file.meta)).toStrictEqual([
+          { caption: "Invoice" },
+        ]);
+        expect(completed).toStrictEqual(['a.png {"caption":"Invoice"}']);
+      })
+  );
+
+  it.effect(
+    "returns files to idle with the batch error when authorize refuses",
+    () =>
+      Effect.gen(function* refuseBatch() {
+        const { upload } = setup(null);
+        const uploader = upload.gallery.uploader();
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const result = yield* run(uploader.upload);
+
+        const error = {
+          code: "forbidden",
+          data: { message: "Sign in to add photos" },
+          message: "Sign in to add photos",
+          retryable: false,
+        };
+
+        expect(result).toStrictEqual({
+          completed: [],
+          error,
+          failed: [],
+          rejections: [],
+        });
+        expect(uploader.getSnapshot()).toMatchObject({
+          error,
+          files: [{ name: "a.png", status: "idle" }],
+          status: "idle",
+        });
+
+        uploader.reset();
+
+        expect(uploader.getSnapshot()).toMatchObject({
+          error: null,
+          files: [],
+          refs: [],
+          rejections: [],
+          status: "idle",
+        });
+      })
+  );
+
+  it.effect("uses the config passed from routeConfig without fetching it", () =>
+    Effect.gen(function* useServerConfig() {
+      const { requests, router, upload } = setup();
+
+      const uploader = upload.gallery.uploader({
+        config: routeConfig(router).gallery,
+      });
+
+      uploader.add([pngFile("a.png")]);
+
+      expect(
+        uploader.getSnapshot().files.map((file) => file.status)
+      ).toStrictEqual(["idle"]);
+
+      yield* run(uploader.upload);
+
+      expect(requests).toStrictEqual(["POST 200", "PUT 200"]);
+    })
+  );
+});

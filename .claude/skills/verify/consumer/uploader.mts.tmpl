@@ -1,0 +1,121 @@
+import { readFileSync } from "node:fs";
+import { basename, extname } from "node:path";
+import { parseArgs } from "node:util";
+
+import { createClient } from "puppy/client";
+
+import type { HarnessRouter } from "./router.mts";
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    "cancel-ms": { type: "string" },
+    concurrency: { default: "3", type: "string" },
+    "destroy-ms": { type: "string" },
+    "size-message": { type: "string" },
+    route: { default: "attachments", type: "string" },
+    url: { type: "string" },
+  },
+});
+
+const types: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+};
+
+const files = positionals.map(
+  (path) =>
+    new File([readFileSync(path)], basename(path), {
+      type: types[extname(path)] ?? "application/octet-stream",
+    })
+);
+
+const sizeMessage = values["size-message"];
+
+const upload = createClient<HarnessRouter>({
+  messages:
+    sizeMessage === undefined
+      ? {}
+      : { size: ({ file, maxSize }) => `${sizeMessage} (${file.name}, ${maxSize} bytes)` },
+  url: values.url,
+});
+
+type RouteName = keyof NonNullable<HarnessRouter["$types"]>["routes"];
+
+const uploader = upload[values.route as RouteName].uploader({
+  concurrency: Number(values.concurrency),
+});
+
+const started = Date.now();
+const seen = new Map<string, string>();
+let status = "";
+let emissions = 0;
+
+const stamp = () => `${String(Date.now() - started).padStart(6)} ms`;
+
+uploader.subscribe((snapshot) => {
+  emissions += 1;
+
+  for (const file of snapshot.files) {
+    if (seen.get(file.id) !== file.status) {
+      seen.set(file.id, file.status);
+      console.log(`${stamp()} ${file.name} ${file.status}`);
+    }
+  }
+
+  for (const rejection of snapshot.rejections) {
+    if (!seen.has(rejection.id)) {
+      seen.set(rejection.id, "rejected");
+      console.log(`${stamp()} ${rejection.file.name} rejected ${rejection.reason}: ${rejection.message}`);
+    }
+  }
+
+  if (snapshot.status !== status) {
+    status = snapshot.status;
+    console.log(`${stamp()} status ${status}`);
+  }
+});
+
+uploader.add(files);
+
+if (values["cancel-ms"] !== undefined) {
+  setTimeout(() => {
+    const target = uploader.getSnapshot().files.find((file) => file.status === "uploading");
+
+    console.log(`${stamp()} cancel ${target?.name ?? "nothing uploading"}`);
+    uploader.cancel(target?.id);
+  }, Number(values["cancel-ms"]));
+}
+
+if (values["destroy-ms"] !== undefined) {
+  setTimeout(() => {
+    console.log(`${stamp()} destroy (${emissions} emissions so far)`);
+    uploader.destroy();
+    setTimeout(() => {
+      console.log(`${stamp()} emissions after destroy: ${emissions}`);
+    }, 500);
+  }, Number(values["destroy-ms"]));
+}
+
+try {
+  const result = await uploader.upload();
+
+  console.log(
+    JSON.stringify(
+      {
+        completed: result.completed.map(({ name, ref, result: value }) => ({ name, ref, result: value })),
+        emissions,
+        error: result.error,
+        failed: result.failed.map(({ attempts, error, name }) => ({ attempts, error, name })),
+        rejections: result.rejections.map(({ message, reason }) => ({ message, reason })),
+      },
+      null,
+      2
+    )
+  );
+} catch (error) {
+  console.log(`${stamp()} upload() rejected: ${(error as Error).name}: ${(error as Error).message}`);
+}
+
+uploader.destroy();

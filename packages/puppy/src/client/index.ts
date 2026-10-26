@@ -2,19 +2,26 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import type { Json } from "#protocol";
 
+import type { Meta, View } from "./lifecycle.js";
+import { defaultMessages } from "./lifecycle.js";
+import type { CachedConfig } from "./requests.js";
+import { withSignal } from "./requests.js";
+import type { Outcome, StoreOptions } from "./store.js";
+import { openStore, openUploader } from "./store.js";
 import { Transport, transportFor } from "./transport.js";
 import type {
   Client,
   ClientOptions,
+  CompletedFile,
   Progress,
   RouterTypes,
+  Transform,
   UploadFiles,
 } from "./types.js";
-import type { CachedConfig, Outcome } from "./upload.js";
-import { uploadBatch, withSignal } from "./upload.js";
 
 export type {
   Client,
@@ -22,51 +29,144 @@ export type {
   CompletedFile,
   FailedFile,
   FileBase,
+  Messages,
   Progress,
   Rejection,
   RouteClient,
   RouterTypes,
+  Transform,
   UploadError,
+  UploadFile,
   UploadFiles,
   UploadOptions,
   UploadResult,
+  Uploader,
+  UploaderOptions,
+  UploaderSnapshot,
+  UploadingFile,
+  WaitingFile,
 } from "./types.js";
 
 interface LooseOptions {
-  readonly input?: unknown;
-  readonly meta?: (file: File) => Json;
+  readonly input?: Json;
+  readonly meta?: (file: File) => Meta;
   readonly onProgress?: (progress: Progress) => void;
   readonly signal?: AbortSignal;
 }
 
+interface LooseUploaderOptions {
+  readonly config?: unknown;
+  readonly input?: Json | (() => Json | undefined);
+  readonly autoUpload?: boolean;
+  readonly concurrency?: number;
+  readonly retry?: { readonly attempts?: number };
+  readonly transform?: Transform | readonly Transform[];
+  readonly onBeforeAdd?: (file: File) => File | false;
+  readonly onBeforeUpload?: (batch: {
+    readonly files: readonly View[];
+    readonly input: Json | undefined;
+    readonly signal: AbortSignal;
+  }) => false | undefined | Promise<false | undefined>;
+  readonly onFileComplete?: (file: CompletedFile<unknown, Meta>) => void;
+}
+
 const reserved = (name: string) => name === "then" || name.startsWith("$");
+
+const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+const limits = Schema.decodeUnknownSync(
+  Schema.Struct({ attempts: atLeastOne, concurrency: atLeastOne })
+);
+
+const noMeta = () => ({});
+
+const progressReporter = (onProgress: (progress: Progress) => void) => {
+  let reported = 0;
+
+  return ({ progress }: { readonly progress: Progress }) => {
+    if (progress.loaded !== reported) {
+      reported = progress.loaded;
+      onProgress(progress);
+    }
+  };
+};
 
 export const createClient = <R extends RouterTypes>(
   options: ClientOptions = {}
 ): Client<R> => {
   const cache = Ref.makeUnsafe(Option.none<CachedConfig>());
   const ids = Ref.makeUnsafe(0);
+  const messages = { ...defaultMessages, ...options.messages };
+  const url = options.url ?? "/api/upload";
 
   const routeClient = (route: string) => ({
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromise's Promise to the caller
     upload: (files: UploadFiles, batch: LooseOptions = {}): Promise<Outcome> =>
       Effect.runPromise(
         withSignal(
-          uploadBatch({
-            cache,
-            files: [...files],
-            ids,
-            input: batch.input,
-            meta: batch.meta,
-            onProgress: batch.onProgress,
-            route,
-            url: options.url ?? "/api/upload",
-          }).pipe(
+          Effect.scoped(
+            Effect.gen(function* uploadOnce() {
+              const store = yield* openStore({
+                attempts: 1,
+                autoUpload: false,
+                cache,
+                concurrency: 3,
+                config: undefined,
+                ids,
+                input: batch.input,
+                messages,
+                metaOf: batch.meta ?? noMeta,
+                route,
+                transforms: [],
+                url,
+              });
+
+              if (batch.onProgress !== undefined) {
+                store.listeners.add(progressReporter(batch.onProgress));
+              }
+
+              yield* store.add([...files]);
+
+              return yield* store.upload;
+            })
+          ).pipe(
+            Effect.orDie,
             Effect.provideService(Transport, transportFor(options.fetch))
           ),
           batch.signal
         )
       ),
+    uploader: (uploader: LooseUploaderOptions = {}) => {
+      const { attempts, concurrency } = limits({
+        attempts: uploader.retry?.attempts ?? 3,
+        concurrency: uploader.concurrency ?? 3,
+      });
+
+      const store: StoreOptions = {
+        attempts,
+        autoUpload: uploader.autoUpload ?? false,
+        cache,
+        concurrency,
+        config: uploader.config,
+        ids,
+        input: uploader.input,
+        messages,
+        metaOf: noMeta,
+        onBeforeAdd: uploader.onBeforeAdd,
+        onBeforeUpload: uploader.onBeforeUpload,
+        onFileComplete: uploader.onFileComplete,
+        route,
+        transforms:
+          uploader.transform === undefined ? [] : [uploader.transform].flat(),
+        url,
+      };
+
+      return Effect.runSync(
+        openUploader(store).pipe(
+          Effect.provideService(Transport, transportFor(options.fetch))
+        )
+      );
+    },
   });
 
   // SAFETY: the proxy answers every route name in R with routeClient, and Client<R> is the typed view of routeClient's loose options and results.

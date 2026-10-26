@@ -398,7 +398,7 @@ describe("upload.<route>.upload", () => {
               )
               .then((text) => {
                 this.responseText = text;
-                this.listeners.get("progress")?.(body.size);
+                this.listeners.get("progress")?.(body.size / 2);
                 this.listeners.get("load")?.(0);
               });
           }
@@ -422,7 +422,7 @@ describe("upload.<route>.upload", () => {
         ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
 
         expect(result.completed).toHaveLength(1);
-        expect(progress).toStrictEqual([100]);
+        expect(progress).toStrictEqual([50, 100]);
       })
   );
 });
