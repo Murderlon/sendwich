@@ -29,7 +29,7 @@ export type Verdict =
   | { readonly status: "stored"; readonly bytes: Bytes }
   | { readonly status: "rejected"; readonly code: RejectionCode };
 
-export interface CheckedBody {
+interface CheckedBody {
   readonly body: ReadableStream<Uint8Array>;
   readonly fault: Effect.Effect<Option.Option<BodyFault>>;
 }
@@ -86,7 +86,7 @@ const openReader = (body: ReadableStream<Uint8Array> | null) =>
       ).pipe(Effect.ignore)
   );
 
-export const checkedBody = Effect.fnUntraced(function* checkBody(
+const checkedBody = Effect.fnUntraced(function* checkBody(
   file: TokenFile,
   body: ReadableStream<Uint8Array> | null
 ): Effect.fn.Return<CheckedBody, TypeMismatch | ShortBody, Scope.Scope> {

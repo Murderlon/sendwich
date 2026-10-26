@@ -67,7 +67,7 @@ const authorized = Schema.decodeUnknownEffect(
 );
 
 const withResult = Schema.Struct({
-  result: Schema.Struct({ call: Schema.Number }),
+  result: Schema.Struct({ call: Schema.Finite }),
 });
 
 const resultOf = Schema.decodeUnknownEffect(withResult);
@@ -169,10 +169,9 @@ const harness = () => {
 
   const grant = (route: Route) =>
     authorize(route).pipe(
-      Effect.flatMap((answer) =>
-        Predicate.isNumber(answer)
-          ? Effect.die(`authorize answered ${answer}`)
-          : Effect.succeed(answer)
+      Effect.filterOrElse(
+        (answer): answer is Grant => !Predicate.isNumber(answer),
+        (answer) => Effect.die(`authorize answered ${answer}`)
       )
     );
 

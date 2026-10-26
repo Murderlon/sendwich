@@ -14,6 +14,7 @@ import type { CoreRoute, CoreRouter } from "./route.js";
 import { authorizeBatch } from "./route.js";
 import type { CoreServices } from "./services.js";
 import { invokeUser } from "./services.js";
+import type { Grant } from "./tickets.js";
 import { openToken } from "./tickets.js";
 
 export type Action =
@@ -143,7 +144,7 @@ const preflight = (router: CoreRouter, request: Request) =>
 
 const reportError = (
   route: CoreRoute,
-  owner: ReturnType<typeof grantOf>,
+  owner: Grant,
   cause: Cause.Cause<UploadFailure>
 ): Effect.Effect<void> =>
   Cause.hasInterruptsOnly(cause)
