@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import { describe, expect, it } from "vitest";
 
@@ -23,7 +24,7 @@ const bytes = (...parts: readonly (string | readonly number[])[]): Uint8Array =>
   );
 
 const sniffed = (head: Uint8Array, size = head.length): string | null =>
-  sniff(head, size)?.type ?? null;
+  Option.getOrNull(Option.map(sniff(head, size), (known) => known.type));
 
 const riffSize = [0x24, 0x08, 0x00, 0x00];
 
@@ -42,17 +43,45 @@ describe("sniff", () => {
     ["AVIF sequence", bytes([0, 0, 0, 0x1c], "ftypavis"), "image/avif"],
     ["MP4 isom", bytes([0, 0, 0, 0x18], "ftypisom", [0, 0, 2, 0]), "video/mp4"],
     ["MP4 mp42", bytes([0, 0, 0, 0x18], "ftypmp42", [0, 0, 0, 0]), "video/mp4"],
+    [
+      "QuickTime qt",
+      bytes([0, 0, 0, 0x14], "ftypqt  ", [0, 0, 2, 0]),
+      "video/mp4",
+    ],
+    ["M4V", bytes([0, 0, 0, 0x1c], "ftypM4V ", [0, 0, 0, 1]), "video/mp4"],
+    ["MP4 iso3", bytes([0, 0, 0, 0x18], "ftypiso3", [0, 0, 0, 0]), "video/mp4"],
+    [
+      "Sony XAVC",
+      bytes([0, 0, 0, 0x18], "ftypXAVC", [0, 0, 0, 0]),
+      "video/mp4",
+    ],
+    ["WAV", bytes("RIFF", riffSize, "WAVEfmt "), "audio/wav"],
+    [
+      "MP3 with ID3v2.3",
+      bytes("ID3", [0x03, 0x00, 0x00, 0, 0, 0x10, 0]),
+      "audio/mpeg",
+    ],
+    [
+      "MP3 with ID3v2.4",
+      bytes("ID3", [0x04, 0x00, 0x00, 0, 0, 0x10, 0]),
+      "audio/mpeg",
+    ],
     ["PDF", bytes("%PDF-1.7\n%", [0xe2, 0xe3, 0xcf, 0xd3]), "application/pdf"],
   ])("identifies a %s header", (_, head, type) => {
     expect(sniffed(head)).toBe(type);
   });
 
   it.each([
-    ["a WAV header", bytes("RIFF", riffSize, "WAVEfmt "), null],
+    ["WAVE without RIFF", bytes("RIFX", riffSize, "WAVEfmt "), null],
+    ["an AVI header", bytes("RIFF", riffSize, "AVI LIST"), null],
     ["WEBP without RIFF", bytes("RIFX", riffSize, "WEBPVP8 "), null],
     ["RIFF cut before WEBP", bytes("RIFF", riffSize), null],
     ["an unknown GIF version", bytes("GIF88a"), "text/plain"],
-    ["a QuickTime brand", bytes([0, 0, 0, 0x14], "ftypqt  "), null],
+    ["an unlisted ftyp brand", bytes([0, 0, 0, 0x14], "ftypcrx "), null],
+    ["an MP4 brand without ftyp", bytes([0, 0, 0, 0x18], "moovisom"), null],
+    ["an AVIF brand without ftyp", bytes([0, 0, 0, 0x18], "moovavif"), null],
+    ["an MP3 frame without ID3", bytes([0xff, 0xfb, 0x90, 0x64, 0, 0]), null],
+    ["ID3 as plain words", bytes("ID3 tags"), "text/plain"],
     [
       "HTML renamed to .png",
       bytes("<!DOCTYPE html><html><body>hi</body></html>"),
@@ -61,6 +90,20 @@ describe("sniff", () => {
   ])("does not take %s for its neighbor", (_, head, type) => {
     expect(sniffed(head)).toBe(type);
   });
+
+  it.each([
+    ["GIF89a", "GIF89a", "image/gif"],
+    ["PDF", "%PDF-1.4 hi", "application/pdf"],
+    ["WebP", "RIFFabcdWEBPVP8 ", "image/webp"],
+    ["WAV", "RIFFabcdWAVEfmt ", "audio/wav"],
+    ["AVIF", "    ftypavif", "image/avif"],
+    ["MP4", "    ftypisom", "video/mp4"],
+  ])(
+    "prefers the %s signature over text when every byte is printable",
+    (_, source, type) => {
+      expect(sniffed(ascii(source))).toBe(type);
+    }
+  );
 
   it.each([
     ["a bare root", '<svg xmlns="http://www.w3.org/2000/svg"></svg>'],
@@ -113,6 +156,9 @@ describe("sniff", () => {
     ["tabs, CR, LF and form feed", bytes("a\tb\r\nc\fd")],
     ["two, three and four byte characters", bytes("naïve café 日本 😀")],
     ["a byte order mark", bytes([0xef, 0xbb, 0xbf], "text")],
+    ["an ANSI escape", bytes("a", [0x1b], "[0m")],
+    ["DEL", bytes("ab", [0x7f], "cd")],
+    ["a C1 control", bytes("ab", [0xc2, 0x85], "cd")],
   ])("identifies UTF-8 text with %s", (_, head) => {
     expect(sniffed(head)).toBe("text/plain");
   });
@@ -120,7 +166,9 @@ describe("sniff", () => {
   it.each([
     ["NUL", bytes("ab", [0x00], "cd")],
     ["a C0 control", bytes("ab", [0x01], "cd")],
-    ["DEL", bytes("ab", [0x7f], "cd")],
+    ["a vertical tab", bytes("ab", [0x0b], "cd")],
+    ["SUB", bytes("ab", [0x1a], "cd")],
+    ["a file separator", bytes("ab", [0x1c], "cd")],
     ["an overlong slash", bytes([0xc0, 0xaf])],
     ["an overlong three-byte form", bytes([0xe0, 0x80, 0xaf])],
     ["a UTF-16 surrogate", bytes([0xed, 0xa0, 0x80])],
@@ -135,6 +183,17 @@ describe("sniff", () => {
     const head = ascii("日本").subarray(0, 4);
 
     expect([sniffed(head, 6), sniffed(head, 4)]).toEqual(["text/plain", null]);
+  });
+
+  it("sniffs each head on its own, so a character cut in one head does not leak into the next", () => {
+    const cut = ascii("日本").subarray(0, 4);
+
+    expect([
+      sniffed(cut, 6),
+      sniffed(bytes([0xef, 0xbb, 0xbf], "<svg>")),
+      sniffed(cut, 6),
+      sniffed(ascii("plain")),
+    ]).toEqual(["text/plain", "image/svg+xml", "text/plain", "text/plain"]);
   });
 
   it("checks text over the window only, so a character straddling it still passes", () => {
@@ -171,6 +230,8 @@ describe("registry", () => {
         ["image/webp", 12],
         ["image/avif", 12],
         ["video/mp4", 12],
+        ["audio/wav", 12],
+        ["audio/mpeg", 12],
         ["application/pdf", 12],
         ["image/svg+xml", 4096],
         ["text/plain", 4096],
@@ -178,7 +239,7 @@ describe("registry", () => {
     );
   });
 
-  it("serves raster and video inline and everything else as an attachment", () => {
+  it("serves raster, video and audio inline and everything else as an attachment", () => {
     expect(
       knownTypes.map((known) => [known.type, servesInline(known)])
     ).toEqual([
@@ -188,6 +249,8 @@ describe("registry", () => {
       ["image/webp", true],
       ["image/avif", true],
       ["video/mp4", true],
+      ["audio/wav", true],
+      ["audio/mpeg", true],
       ["application/pdf", false],
       ["image/svg+xml", false],
       ["text/plain", false],
@@ -197,7 +260,8 @@ describe("registry", () => {
   it("looks up declared types after normalizing case and parameters, without aliases", () => {
     expect(
       ["Image/PNG; q=1", " text/plain;charset=utf-8 ", "image/jpg", ""].map(
-        (type) => lookupType(type)?.ext ?? null
+        (type) =>
+          Option.getOrNull(Option.map(lookupType(type), (known) => known.ext))
       )
     ).toEqual([".png", ".txt", null, null]);
   });

@@ -1,9 +1,14 @@
-import type { Decoder, Json } from "./json.js";
-import { anyJson, count, fields, literal, optional, text } from "./json.js";
-import type { UploadTarget, WireFile } from "./wire.js";
-import { uploadTargetKind, wireFile } from "./wire.js";
+import * as Schema from "effect/Schema";
 
-export interface TokenFile extends WireFile {
+import type { Json } from "./json.js";
+import { json, nonNegativeInt } from "./json.js";
+import type { KnownTypeName } from "./mime.js";
+import { knownTypeName } from "./mime.js";
+import type { UploadTarget, WireFile } from "./wire.js";
+import { uploadTarget, wireFileFields } from "./wire.js";
+
+export interface TokenFile extends Omit<WireFile, "type"> {
+  readonly type: KnownTypeName;
   readonly ext: string;
 }
 
@@ -16,7 +21,7 @@ export interface TokenPayload {
   readonly key: string;
   readonly file: TokenFile;
   readonly claims: Json;
-  readonly input?: Json | undefined;
+  readonly input?: Json;
   readonly issuedAt: number;
   readonly expiresAt: number;
   readonly target: UploadTarget["kind"];
@@ -33,33 +38,32 @@ export interface RefPayload {
   readonly expiresAt: number;
 }
 
-const tokenFile: Decoder<TokenFile> = (value, field) => ({
-  ...wireFile(value, field),
-  ext: fields((read) => read("ext", text))(value, field),
-});
+export const tokenPayload = Schema.Struct({
+  claims: json,
+  expiresAt: nonNegativeInt,
+  file: Schema.Struct({
+    ...wireFileFields,
+    ext: Schema.String,
+    type: knownTypeName,
+  }),
+  id: Schema.String,
+  input: Schema.optionalKey(json),
+  issuedAt: nonNegativeInt,
+  key: Schema.String,
+  purpose: Schema.Literal("upload"),
+  route: Schema.String,
+  storageId: Schema.String,
+  target: uploadTarget.fields.kind,
+  version: Schema.Literal(1),
+}) satisfies Schema.Codec<TokenPayload>;
 
-export const tokenPayload: Decoder<TokenPayload> = fields((read) => ({
-  claims: read("claims", anyJson),
-  expiresAt: read("expiresAt", count),
-  file: read("file", tokenFile),
-  id: read("id", text),
-  input: read("input", optional(anyJson)),
-  issuedAt: read("issuedAt", count),
-  key: read("key", text),
-  purpose: read("purpose", literal("upload")),
-  route: read("route", text),
-  storageId: read("storageId", text),
-  target: read("target", uploadTargetKind),
-  version: read("version", literal(1)),
-}));
-
-export const refPayload: Decoder<RefPayload> = fields((read) => ({
-  claims: read("claims", anyJson),
-  expiresAt: read("expiresAt", count),
-  id: read("id", text),
-  key: read("key", text),
-  purpose: read("purpose", literal("ref")),
-  route: read("route", text),
-  storageId: read("storageId", text),
-  version: read("version", literal(1)),
-}));
+export const refPayload = Schema.Struct({
+  claims: json,
+  expiresAt: nonNegativeInt,
+  id: Schema.String,
+  key: Schema.String,
+  purpose: Schema.Literal("ref"),
+  route: Schema.String,
+  storageId: Schema.String,
+  version: Schema.Literal(1),
+}) satisfies Schema.Codec<RefPayload>;

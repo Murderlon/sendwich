@@ -1,11 +1,71 @@
-export * from "./errors.js";
+export type {
+  DataErrorCode,
+  DefaultErrorData,
+  ErrorCode,
+  ErrorHint,
+  HintErrorCode,
+  PlainErrorCode,
+  ServerErrorCode,
+} from "./errors.js";
 
-export * from "./json.js";
+export { errorPolicy } from "./errors.js";
 
-export * from "./mime.js";
+export type { Json, JsonSafe } from "./json.js";
 
-export * from "./restrictions.js";
+export { DecodeError, decodeJson, isJson } from "./json.js";
 
-export * from "./tickets.js";
+export type {
+  KnownType,
+  KnownTypeName,
+  Magic,
+  MediaClass,
+  Signature,
+} from "./mime.js";
 
-export * from "./wire.js";
+export {
+  knownTypes,
+  lookupType,
+  servesInline,
+  sniff,
+  sniffLength,
+  sniffWindow,
+  textSniffWindow,
+} from "./mime.js";
+
+export type {
+  Accept,
+  AcceptRule,
+  AcceptedFile,
+  FileRejection,
+  RestrictionConfig,
+  RouteRestrictions,
+  Size,
+  SizeUnit,
+} from "./restrictions.js";
+
+export { checkFile, normalizeRestrictions, parseSize } from "./restrictions.js";
+
+export type { RefPayload, TokenFile, TokenPayload } from "./tickets.js";
+
+export { refPayload, tokenPayload } from "./tickets.js";
+
+export type {
+  AuthorizeRequest,
+  AuthorizeResponse,
+  AuthorizedFile,
+  CompletedResponse,
+  RouteConfigJson,
+  UploadTarget,
+  WireError,
+  WireFile,
+} from "./wire.js";
+
+export {
+  authorizeRequest,
+  authorizeResponse,
+  completedResponse,
+  routeConfigJson,
+  routeParam,
+  tokenHeader,
+  wireError,
+} from "./wire.js";

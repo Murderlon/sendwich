@@ -1,3 +1,7 @@
+import * as Array from "effect/Array";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
 export const classPolicy = {
   audio: { inline: true, wildcard: true },
   document: { inline: false, wildcard: true },
@@ -29,8 +33,6 @@ export interface KnownType {
 
 const encoder = new TextEncoder();
 
-const decoder = new TextDecoder();
-
 const ascii = (value: string): number[] => [...encoder.encode(value)];
 
 const at = (offset: number, bytes: readonly number[]): Magic => ({
@@ -39,9 +41,12 @@ const at = (offset: number, bytes: readonly number[]): Magic => ({
 });
 
 const mp4Brands = [
+  "M4V ",
+  "XAVC",
   "avc1",
   "dash",
   "iso2",
+  "iso3",
   "iso4",
   "iso5",
   "iso6",
@@ -49,6 +54,7 @@ const mp4Brands = [
   "mmp4",
   "mp41",
   "mp42",
+  "qt  ",
 ];
 
 export const knownTypes = [
@@ -107,6 +113,24 @@ export const knownTypes = [
     type: "video/mp4",
   },
   {
+    class: "audio",
+    ext: ".wav",
+    signature: {
+      anyOf: [[at(0, ascii("RIFF")), at(8, ascii("WAVE"))]],
+      kind: "magic",
+    },
+    type: "audio/wav",
+  },
+  {
+    class: "audio",
+    ext: ".mp3",
+    signature: {
+      anyOf: [2, 3, 4].map((major) => [at(0, [...ascii("ID3"), major])]),
+      kind: "magic",
+    },
+    type: "audio/mpeg",
+  },
+  {
     class: "document",
     ext: ".pdf",
     signature: { anyOf: [[at(0, ascii("%PDF-"))]], kind: "magic" },
@@ -127,6 +151,10 @@ export const knownTypes = [
 ] as const satisfies readonly KnownType[];
 
 export type KnownTypeName = (typeof knownTypes)[number]["type"];
+
+export const knownTypeName = Schema.Literals(
+  knownTypes.map((known) => known.type)
+);
 
 const magicTypes = knownTypes.flatMap((known) =>
   known.signature.kind === "magic"
@@ -178,51 +206,36 @@ const textTypes = knownTypes
     (left, right) => Number(left.root === null) - Number(right.root === null)
   );
 
-const utf8Leads = [
-  { from: 0xc2, high: 0xbf, low: 0x80, pending: 1, to: 0xdf },
-  { from: 0xe0, high: 0xbf, low: 0xa0, pending: 2, to: 0xe0 },
-  { from: 0xe1, high: 0xbf, low: 0x80, pending: 2, to: 0xec },
-  { from: 0xed, high: 0x9f, low: 0x80, pending: 2, to: 0xed },
-  { from: 0xee, high: 0xbf, low: 0x80, pending: 2, to: 0xef },
-  { from: 0xf0, high: 0xbf, low: 0x90, pending: 3, to: 0xf0 },
-  { from: 0xf1, high: 0xbf, low: 0x80, pending: 3, to: 0xf3 },
-  { from: 0xf4, high: 0x8f, low: 0x80, pending: 3, to: 0xf4 },
-];
+const textControls = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x1b]);
 
-const textControls = new Set([0x09, 0x0a, 0x0c, 0x0d]);
-
-const isUtf8Text = (head: Uint8Array, truncated: boolean): boolean => {
-  let pending = 0;
-  let low = 0x80;
-  let high = 0xbf;
-
-  for (const byte of head) {
-    if (pending > 0) {
-      if (byte < low || byte > high) {
-        return false;
-      }
-
-      pending -= 1;
-      low = 0x80;
-      high = 0xbf;
-    } else if (byte < 0x80) {
-      if (byte < 0x20 ? !textControls.has(byte) : byte === 0x7f) {
-        return false;
-      }
-    } else {
-      const lead = utf8Leads.find(
-        (candidate) => byte >= candidate.from && byte <= candidate.to
-      );
-
-      if (lead === undefined) {
-        return false;
-      }
-
-      ({ high, low, pending } = lead);
+const hasBinaryByte = (window: Uint8Array): boolean => {
+  for (const byte of window) {
+    if (byte < 0x20 && !textControls.has(byte)) {
+      return true;
     }
   }
 
-  return pending === 0 || truncated;
+  return false;
+};
+
+const wholeText = new TextDecoder("utf-8", { fatal: true });
+
+const decodeWhole = Option.liftThrowable((window: Uint8Array) =>
+  wholeText.decode(window)
+);
+
+const decodeCut = Option.liftThrowable((window: Uint8Array) =>
+  new TextDecoder("utf-8", { fatal: true }).decode(window, { stream: true })
+);
+
+const textOf = (head: Uint8Array, size: number): Option.Option<string> => {
+  const window = head.subarray(0, textSniffWindow);
+
+  if (hasBinaryByte(window)) {
+    return Option.none();
+  }
+
+  return window.length < size ? decodeCut(window) : decodeWhole(window);
 };
 
 const matches = (pattern: readonly Magic[], head: Uint8Array): boolean =>
@@ -232,28 +245,23 @@ const matches = (pattern: readonly Magic[], head: Uint8Array): boolean =>
       bytes.every((byte, index) => head[offset + index] === byte)
   );
 
-export const sniff = (head: Uint8Array, size: number): KnownType | null => {
-  const magic = magicTypes.find(({ anyOf }) =>
+export const sniff = (
+  head: Uint8Array,
+  size: number
+): Option.Option<KnownType> =>
+  Array.findFirst(magicTypes, ({ anyOf }) =>
     anyOf.some((pattern) => matches(pattern, head))
+  ).pipe(
+    Option.orElse(() =>
+      Option.flatMap(textOf(head, size), (source) =>
+        Array.findFirst(
+          textTypes,
+          ({ root }) => root === null || root.test(source)
+        )
+      )
+    ),
+    Option.map(({ known }): KnownType => known)
   );
-
-  if (magic !== undefined) {
-    return magic.known;
-  }
-
-  const textHead = head.subarray(0, textSniffWindow);
-
-  if (!isUtf8Text(textHead, textHead.length < size)) {
-    return null;
-  }
-
-  const source = decoder.decode(textHead);
-
-  return (
-    textTypes.find(({ root }) => root === null || root.test(source))?.known ??
-    null
-  );
-};
 
 export const sniffLength = (known: KnownType): number =>
   known.signature.kind === "magic" ? sniffWindow : textSniffWindow;
@@ -264,8 +272,11 @@ export const servesInline = (known: KnownType): boolean =>
 export const normalizeType = (type: string): string =>
   (type.split(";", 1)[0] ?? "").trim().toLowerCase();
 
-export const lookupType = (type: string): KnownType | null => {
+export const lookupType = (type: string): Option.Option<KnownType> => {
   const normalized = normalizeType(type);
 
-  return knownTypes.find((known) => known.type === normalized) ?? null;
+  return Array.findFirst(
+    knownTypes,
+    (known: KnownType) => known.type === normalized
+  );
 };

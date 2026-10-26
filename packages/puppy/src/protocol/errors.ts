@@ -1,3 +1,5 @@
+import * as Record from "effect/Record";
+
 interface ErrorPolicy {
   readonly status: number | null;
   readonly retryable: boolean;
@@ -30,6 +32,11 @@ export type DataErrorCode = CodeWhere<{ carries: "data" }>;
 
 export type HintErrorCode = CodeWhere<{ carries: "hint" }>;
 
+export type PlainErrorCode = Exclude<
+  ServerErrorCode,
+  DataErrorCode | HintErrorCode
+>;
+
 export const errorHints = ["BODY_SIZE_LIMIT", "PLATFORM_LIMIT"] as const;
 
 export type ErrorHint = (typeof errorHints)[number];
@@ -38,11 +45,18 @@ export interface DefaultErrorData {
   readonly message: string;
 }
 
-export const isServerErrorCode = (code: ErrorCode): code is ServerErrorCode =>
-  errorPolicy[code].status !== null;
+const serverCodes = Record.keys(errorPolicy).filter(
+  (code): code is ServerErrorCode => errorPolicy[code].status !== null
+);
 
-export const isDataErrorCode = (code: ErrorCode): code is DataErrorCode =>
-  errorPolicy[code].carries === "data";
+export const dataErrorCodes = serverCodes.filter(
+  (code): code is DataErrorCode => errorPolicy[code].carries === "data"
+);
 
-export const isHintErrorCode = (code: ErrorCode): code is HintErrorCode =>
-  errorPolicy[code].carries === "hint";
+export const hintErrorCodes = serverCodes.filter(
+  (code): code is HintErrorCode => errorPolicy[code].carries === "hint"
+);
+
+export const plainErrorCodes = serverCodes.filter(
+  (code): code is PlainErrorCode => errorPolicy[code].carries === "none"
+);

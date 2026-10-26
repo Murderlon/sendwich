@@ -24,6 +24,18 @@ const sparse: number[] = [];
 
 sparse[2] = 1;
 
+const hiddenNaN = Object.assign([Number.NaN], {
+  [Symbol.iterator]: () => [1][Symbol.iterator](),
+});
+
+const hiddenCycle: object[] = [];
+
+hiddenCycle.push(hiddenCycle);
+
+Object.assign(hiddenCycle, {
+  [Symbol.iterator]: () => [][Symbol.iterator](),
+});
+
 const deep = (levels: number): Nest => {
   let value: Nest = {};
 
@@ -69,8 +81,38 @@ it.each([
     Object.defineProperty({}, "x", { enumerable: true, get: () => 1 }),
   ],
   ["a symbol key", { [Symbol("k")]: 1 }],
+  ["an array whose iterator hides NaN", hiddenNaN],
+  ["an array whose iterator hides a cycle", hiddenCycle],
+  [
+    "an array built with a class prototype",
+    Reflect.construct(Array, [1, 2], Point),
+  ],
+  ["an array with a named key", Object.assign([1], { extra: 2 })],
   ["a __proto__ own key", JSON.parse('{"__proto__":{"admin":true}}')],
   ["65 levels", deep(65)],
 ])("rejects %s", (_, value) => {
   expect(isJson(value)).toBe(false);
+});
+
+it("rejects an array getter and never runs a custom iterator", () => {
+  const iterated: string[] = [];
+
+  const getter = Object.defineProperty([], 0, {
+    enumerable: true,
+    get: () => 1,
+  });
+
+  const withIterator = Object.assign([Number.NaN], {
+    [Symbol.iterator]: () => {
+      iterated.push("iterator");
+
+      return [1][Symbol.iterator]();
+    },
+  });
+
+  expect([isJson(getter), isJson(withIterator), iterated]).toEqual([
+    false,
+    false,
+    [],
+  ]);
 });

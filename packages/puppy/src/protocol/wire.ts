@@ -1,32 +1,21 @@
+import * as Schema from "effect/Schema";
+
 import type {
   DataErrorCode,
   ErrorHint,
   HintErrorCode,
-  ServerErrorCode,
+  PlainErrorCode,
 } from "./errors.js";
 import {
+  dataErrorCodes,
   errorHints,
-  errorPolicy,
-  isDataErrorCode,
-  isHintErrorCode,
-  isServerErrorCode,
+  hintErrorCodes,
+  plainErrorCodes,
 } from "./errors.js";
-import type { Decoder, Json } from "./json.js";
-import {
-  anyJson,
-  count,
-  dictionary,
-  fail,
-  fields,
-  flag,
-  hasKey,
-  list,
-  literal,
-  nullable,
-  optional,
-  text,
-} from "./json.js";
-import type { AcceptRule, RestrictionConfig } from "./restrictions.js";
+import type { Json } from "./json.js";
+import { json, nonNegativeInt } from "./json.js";
+import type { RestrictionConfig } from "./restrictions.js";
+import { restrictionConfig } from "./restrictions.js";
 
 export const routeParam = "route";
 
@@ -41,7 +30,7 @@ export interface WireFile {
 }
 
 export interface AuthorizeRequest {
-  readonly input?: Json | undefined;
+  readonly input?: Json;
   readonly files: readonly WireFile[];
 }
 
@@ -71,122 +60,80 @@ export interface CompletedResponse<Result = Json> {
 
 export type RouteConfigJson = Readonly<Record<string, RestrictionConfig>>;
 
-interface WireErrorOf<Code extends ServerErrorCode> {
+interface WireErrorOf<Code> {
   readonly code: Code;
   readonly message: string;
   readonly retryable: boolean;
 }
 
 export type WireError<Data = Json> =
-  | (WireErrorOf<Extract<ServerErrorCode, DataErrorCode>> & {
-      readonly data: Data;
-    })
-  | (WireErrorOf<Extract<ServerErrorCode, HintErrorCode>> & {
-      readonly hint?: ErrorHint | undefined;
-    })
-  | WireErrorOf<Exclude<ServerErrorCode, DataErrorCode | HintErrorCode>>;
+  | (WireErrorOf<DataErrorCode> & { readonly data: Data })
+  | (WireErrorOf<HintErrorCode> & { readonly hint?: ErrorHint })
+  | WireErrorOf<PlainErrorCode>;
 
-export const wireFile: Decoder<WireFile> = fields((read) => ({
-  meta: read("meta", anyJson),
-  name: read("name", text),
-  relativePath: read("relativePath", nullable(text)),
-  size: read("size", count),
-  type: read("type", text),
-}));
-
-export const authorizeRequest: Decoder<AuthorizeRequest> = fields((read) => ({
-  files: read("files", list(wireFile, 1)),
-  input: read("input", optional(anyJson)),
-}));
-
-const uploadTargets = {
-  handler: fields((read) => ({
-    kind: "handler",
-    method: read("method", literal("PUT")),
-    url: read("url", text),
-  })),
-} satisfies {
-  readonly [Kind in UploadTarget["kind"]]: Decoder<
-    Extract<UploadTarget, { readonly kind: Kind }>
-  >;
+export const wireFileFields = {
+  meta: json,
+  name: Schema.String,
+  relativePath: Schema.NullOr(Schema.String),
+  size: nonNegativeInt,
+  type: Schema.String,
 };
 
-export const uploadTargetKind: Decoder<UploadTarget["kind"]> = (
-  value,
-  field
-) => {
-  const kind = text(value, field);
+export const wireFile = Schema.Struct(
+  wireFileFields
+) satisfies Schema.Codec<WireFile>;
 
-  return hasKey(uploadTargets, kind)
-    ? kind
-    : fail(field, `one of ${Object.keys(uploadTargets).join(", ")}`);
-};
+export const authorizeRequest = Schema.Struct({
+  files: Schema.Array(wireFile).check(Schema.isMinLength(1)),
+  input: Schema.optionalKey(json),
+}) satisfies Schema.Codec<AuthorizeRequest>;
 
-export const uploadTarget: Decoder<UploadTarget> = (value, field) =>
-  uploadTargets[fields((read) => read("kind", uploadTargetKind))(value, field)](
-    value,
-    field
-  );
+export const uploadTarget = Schema.Struct({
+  kind: Schema.Literal("handler"),
+  method: Schema.Literal("PUT"),
+  url: Schema.String,
+}) satisfies Schema.Codec<UploadTarget>;
 
-export const authorizeResponse: Decoder<AuthorizeResponse> = fields((read) => ({
-  files: read(
-    "files",
-    list(
-      fields((file) => ({
-        id: file("id", text),
-        target: file("target", uploadTarget),
-        token: file("token", text),
-      }))
-    )
+export const authorizeResponse = Schema.Struct({
+  files: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      target: uploadTarget,
+      token: Schema.String,
+    })
   ),
-}));
+}) satisfies Schema.Codec<AuthorizeResponse>;
 
-export const completedResponse: Decoder<CompletedResponse> = fields((read) => ({
-  id: read("id", text),
-  key: read("key", text),
-  ref: read("ref", text),
-  result: read("result", anyJson),
-  url: read("url", nullable(text)),
-}));
+export const completedResponse = Schema.Struct({
+  id: Schema.String,
+  key: Schema.String,
+  ref: Schema.String,
+  result: json,
+  url: Schema.NullOr(Schema.String),
+}) satisfies Schema.Codec<CompletedResponse>;
 
-const acceptRule: Decoder<AcceptRule> = fields((read) => ({
-  maxSize: read("maxSize", count),
-  pattern: read("pattern", text),
-}));
+export const routeConfigJson = Schema.Record(
+  Schema.String,
+  restrictionConfig
+) satisfies Schema.Codec<RouteConfigJson>;
 
-export const routeConfigJson: Decoder<RouteConfigJson> = dictionary(
-  fields((read) => ({
-    accept: read("accept", list(acceptRule, 1)),
-    inputRequired: read("inputRequired", flag),
-    maxFiles: read("maxFiles", count),
-  }))
-);
-
-const serverErrorCode: Decoder<ServerErrorCode> = (value, field) => {
-  const code = text(value, field);
-
-  return hasKey(errorPolicy, code) && isServerErrorCode(code)
-    ? code
-    : fail(field, "a puppy error code");
-};
-
-export const wireError: Decoder<WireError> = fields((read): WireError => {
-  const code = read("code", serverErrorCode);
-  const message = read("message", text);
-  const retryable = read("retryable", flag);
-
-  if (isDataErrorCode(code)) {
-    return { code, data: read("data", anyJson), message, retryable };
-  }
-
-  if (isHintErrorCode(code)) {
-    return {
-      code,
-      hint: read("hint", optional(literal(...errorHints))),
-      message,
-      retryable,
-    };
-  }
-
-  return { code, message, retryable };
+const errorFields = <Code extends string>(code: Code) => ({
+  code: Schema.Literal(code),
+  message: Schema.String,
+  retryable: Schema.Boolean,
 });
+
+export const wireError = Schema.Union([
+  ...dataErrorCodes.map((code) =>
+    Schema.Struct({ ...errorFields(code), data: json })
+  ),
+  ...hintErrorCodes.map((code) =>
+    Schema.Struct({
+      ...errorFields(code),
+      hint: Schema.optionalKey(Schema.Literals(errorHints)),
+    })
+  ),
+  ...plainErrorCodes.map((code) => Schema.Struct(errorFields(code))),
+]).annotate({
+  expected: "an error with a puppy error code",
+}) satisfies Schema.Codec<WireError>;

@@ -1,6 +1,7 @@
+import * as Result from "effect/Result";
 import { describe, expect, it } from "vitest";
 
-import type { Decoder } from "#protocol";
+import type { DecodeError } from "#protocol";
 import {
   authorizeRequest,
   authorizeResponse,
@@ -17,136 +18,130 @@ import fixtures from "./fixtures/envelopes.json" with { type: "json" };
 const envelope = (name: keyof typeof fixtures): string =>
   JSON.stringify(fixtures[name]);
 
+const decoders = {
+  authorizeRequest: decodeJson(authorizeRequest),
+  authorizeResponse: decodeJson(authorizeResponse),
+  completedResponse: decodeJson(completedResponse),
+  refPayload: decodeJson(refPayload),
+  routeConfigJson: decodeJson(routeConfigJson),
+  tokenPayload: decodeJson(tokenPayload),
+  wireError: decodeJson(wireError),
+};
+
+const failure = (result: Result.Result<object, DecodeError>) =>
+  result.pipe(Result.mapError(({ field, message }) => ({ field, message })));
+
+const tokenTypes =
+  '"image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/avif" | "video/mp4" | "audio/wav" | "audio/mpeg" | "application/pdf" | "image/svg+xml" | "text/plain"';
+
 describe("wire envelopes", () => {
   it("decodes every envelope in the hand-written fixture", () => {
     expect([
-      decodeJson(authorizeRequest, envelope("authorizeRequest")),
-      decodeJson(authorizeResponse, envelope("authorizeResponse")),
-      decodeJson(completedResponse, envelope("completedResponse")),
-      decodeJson(routeConfigJson, envelope("routeConfigJson")),
-      decodeJson(wireError, envelope("wireError")),
-      decodeJson(tokenPayload, envelope("tokenPayload")),
-      decodeJson(refPayload, envelope("refPayload")),
+      decoders.authorizeRequest(envelope("authorizeRequest")),
+      decoders.authorizeResponse(envelope("authorizeResponse")),
+      decoders.completedResponse(envelope("completedResponse")),
+      decoders.routeConfigJson(envelope("routeConfigJson")),
+      decoders.wireError(envelope("wireError")),
+      decoders.tokenPayload(envelope("tokenPayload")),
+      decoders.refPayload(envelope("refPayload")),
     ]).toEqual([
-      {
-        ok: true,
-        value: {
-          files: [
-            {
-              meta: { caption: "March" },
-              name: "invoice.pdf",
-              relativePath: null,
-              size: 48_213,
-              type: "application/pdf",
-            },
-            {
-              meta: null,
-              name: "scan.png",
-              relativePath: "scans/scan.png",
-              size: 1024,
-              type: "image/png",
-            },
-          ],
-          input: { ticketId: "t_42" },
-        },
-      },
-      {
-        ok: true,
-        value: {
-          files: [
-            {
-              id: "up_1",
-              target: {
-                kind: "handler",
-                method: "PUT",
-                url: "/api/upload?route=attachments",
-              },
-              token: "tok.sig",
-            },
-          ],
-        },
-      },
-      {
-        ok: true,
-        value: {
-          id: "up_1",
-          key: "attachments/up_1.pdf",
-          ref: "ref.sig",
-          result: { attachmentId: 7 },
-          url: null,
-        },
-      },
-      {
-        ok: true,
-        value: {
-          attachments: {
-            accept: [
-              { maxSize: 8_000_000, pattern: "image/*" },
-              { maxSize: 32_000_000, pattern: "application/pdf" },
-            ],
-            inputRequired: true,
-            maxFiles: 10,
-          },
-        },
-      },
-      {
-        ok: true,
-        value: {
-          code: "forbidden",
-          data: { field: null, message: "Sign in to change your avatar" },
-          message: "Sign in to change your avatar",
-          retryable: false,
-        },
-      },
-      {
-        ok: true,
-        value: {
-          claims: { userId: "u1" },
-          expiresAt: 1_767_226_200_000,
-          file: {
-            ext: ".png",
-            meta: {},
-            name: "me.png",
+      Result.succeed({
+        files: [
+          {
+            meta: { caption: "March" },
+            name: "invoice.pdf",
             relativePath: null,
+            size: 48_213,
+            type: "application/pdf",
+          },
+          {
+            meta: null,
+            name: "scan.png",
+            relativePath: "scans/scan.png",
             size: 1024,
             type: "image/png",
           },
-          id: "up_1",
-          input: undefined,
-          issuedAt: 1_767_225_600_000,
-          key: "avatars/u1/up_1.png",
-          purpose: "upload",
-          route: "avatar",
-          storageId: "fs",
-          target: "handler",
-          version: 1,
+        ],
+        input: { ticketId: "t_42" },
+      }),
+      Result.succeed({
+        files: [
+          {
+            id: "up_1",
+            target: {
+              kind: "handler",
+              method: "PUT",
+              url: "/api/upload?route=attachments",
+            },
+            token: "tok.sig",
+          },
+        ],
+      }),
+      Result.succeed({
+        id: "up_1",
+        key: "attachments/up_1.pdf",
+        ref: "ref.sig",
+        result: { attachmentId: 7 },
+        url: null,
+      }),
+      Result.succeed({
+        attachments: {
+          accept: [
+            { maxSize: 8_000_000, pattern: "image/*" },
+            { maxSize: 32_000_000, pattern: "application/pdf" },
+          ],
+          inputRequired: true,
+          maxFiles: 10,
         },
-      },
-      {
-        ok: true,
-        value: {
-          claims: { userId: "u1" },
-          expiresAt: 1_767_229_200_000,
-          id: "up_1",
-          key: "avatars/u1/up_1.png",
-          purpose: "ref",
-          route: "avatar",
-          storageId: "fs",
-          version: 1,
+      }),
+      Result.succeed({
+        code: "forbidden",
+        data: { field: null, message: "Sign in to change your avatar" },
+        message: "Sign in to change your avatar",
+        retryable: false,
+      }),
+      Result.succeed({
+        claims: { userId: "u1" },
+        expiresAt: 1_767_226_200_000,
+        file: {
+          ext: ".png",
+          meta: {},
+          name: "me.png",
+          relativePath: null,
+          size: 1024,
+          type: "image/png",
         },
-      },
+        id: "up_1",
+        issuedAt: 1_767_225_600_000,
+        key: "avatars/u1/up_1.png",
+        purpose: "upload",
+        route: "avatar",
+        storageId: "fs",
+        target: "handler",
+        version: 1,
+      }),
+      Result.succeed({
+        claims: { userId: "u1" },
+        expiresAt: 1_767_229_200_000,
+        id: "up_1",
+        key: "avatars/u1/up_1.png",
+        purpose: "ref",
+        route: "avatar",
+        storageId: "fs",
+        version: 1,
+      }),
     ]);
   });
 
   it("drops unknown fields and keeps an absent input absent", () => {
-    expect(
-      decodeJson(
-        authorizeRequest,
+    const decoded = Result.getOrThrow(
+      decoders.authorizeRequest(
         '{"files":[{"name":"a.png","size":1,"type":"image/png","relativePath":null,"meta":null,"extra":1}],"debug":true}'
       )
-    ).toEqual({
-      ok: true,
-      value: {
+    );
+
+    expect([decoded, Object.hasOwn(decoded, "input")]).toEqual([
+      {
         files: [
           {
             meta: null,
@@ -157,7 +152,8 @@ describe("wire envelopes", () => {
           },
         ],
       },
-    });
+      false,
+    ]);
   });
 
   it.each([
@@ -172,12 +168,7 @@ describe("wire envelopes", () => {
     ],
     [
       '{"code":"invalid_type","message":"Not a PNG","retryable":false}',
-      {
-        code: "invalid_type",
-        hint: undefined,
-        message: "Not a PNG",
-        retryable: false,
-      },
+      { code: "invalid_type", message: "Not a PNG", retryable: false },
     ],
     [
       '{"code":"server","message":"Try again","retryable":true,"data":{"ignored":true}}',
@@ -186,166 +177,190 @@ describe("wire envelopes", () => {
   ])(
     "decodes the error %s with only the fields its code carries",
     (body, value) => {
-      expect(decodeJson(wireError, body)).toEqual({ ok: true, value });
+      expect(decoders.wireError(body)).toEqual(Result.succeed(value));
     }
   );
 
   const file =
     '{"name":"a.png","size":1,"type":"image/png","relativePath":null,"meta":null}';
 
-  it.each<[string, Decoder<unknown>, string, string | null, string]>([
+  it.each<[string, keyof typeof decoders, string, string | null, string]>([
     [
       "a size sent as a string",
-      authorizeRequest,
+      "authorizeRequest",
       '{"files":[{"name":"a.png","size":"12","type":"image/png","relativePath":null,"meta":null}]}',
       "files[0].size",
-      "files[0].size must be a non-negative whole number",
+      "Expected number",
     ],
     [
       "a negative size",
-      authorizeRequest,
+      "authorizeRequest",
       '{"files":[{"name":"a.png","size":-1,"type":"image/png","relativePath":null,"meta":null}]}',
       "files[0].size",
-      "files[0].size must be a non-negative whole number",
+      "Expected a value greater than or equal to 0",
     ],
     [
       "a missing name",
-      authorizeRequest,
+      "authorizeRequest",
       `{"files":[${file},{"size":1,"type":"image/png","relativePath":null,"meta":null}]}`,
       "files[1].name",
-      "files[1].name must be a string",
+      "Missing key",
     ],
     [
       "a missing meta",
-      authorizeRequest,
+      "authorizeRequest",
       '{"files":[{"name":"a.png","size":1,"type":"image/png","relativePath":null}]}',
       "files[0].meta",
-      "files[0].meta must be present",
+      "Missing key",
     ],
     [
       "no files",
-      authorizeRequest,
+      "authorizeRequest",
       '{"files":[]}',
       "files",
-      "files must be an array of at least 1",
+      "Expected a value with a length of at least 1",
+    ],
+    [
+      "a __proto__ key in the input",
+      "authorizeRequest",
+      `{"files":[${file}],"input":{"__proto__":{"admin":true}}}`,
+      "input",
+      'Expected JSON nested at most 64 levels, with no accessors, symbol keys or "__proto__" keys',
+    ],
+    [
+      "input nested past 64 levels",
+      "authorizeRequest",
+      `{"files":[${file}],"input":${"[".repeat(65)}${"]".repeat(65)}}`,
+      "input",
+      'Expected JSON nested at most 64 levels, with no accessors, symbol keys or "__proto__" keys',
     ],
     [
       "an unknown target kind",
-      authorizeResponse,
+      "authorizeResponse",
       '{"files":[{"id":"a","token":"t","target":{"kind":"direct","url":"https://bucket"}}]}',
       "files[0].target.kind",
-      "files[0].target.kind must be one of handler",
+      'Expected "handler"',
     ],
     [
       "a POST target",
-      authorizeResponse,
+      "authorizeResponse",
       '{"files":[{"id":"a","token":"t","target":{"kind":"handler","url":"/u","method":"POST"}}]}',
       "files[0].target.method",
-      'files[0].target.method must be "PUT"',
+      'Expected "PUT"',
     ],
     [
       "a missing ref",
-      completedResponse,
+      "completedResponse",
       '{"id":"a","key":"k","url":null,"result":null}',
       "ref",
-      "ref must be a string",
+      "Missing key",
     ],
     [
       "a negative maxSize",
-      routeConfigJson,
+      "routeConfigJson",
       '{"avatar":{"accept":[{"pattern":"image/*","maxSize":-1}],"maxFiles":1,"inputRequired":false}}',
       "avatar.accept[0].maxSize",
-      "avatar.accept[0].maxSize must be a non-negative whole number",
+      "Expected a value greater than or equal to 0",
+    ],
+    [
+      "zero maxFiles",
+      "routeConfigJson",
+      '{"avatar":{"accept":[{"pattern":"image/*","maxSize":1}],"maxFiles":0,"inputRequired":false}}',
+      "avatar.maxFiles",
+      "Expected a value greater than or equal to 1",
     ],
     [
       "a client-only code",
-      wireError,
+      "wireError",
       '{"code":"network","message":"x","retryable":true}',
-      "code",
-      "code must be a puppy error code",
+      null,
+      "Expected an error with a puppy error code",
     ],
     [
       "an unknown code",
-      wireError,
+      "wireError",
       '{"code":"teapot","message":"x","retryable":false}',
-      "code",
-      "code must be a puppy error code",
+      null,
+      "Expected an error with a puppy error code",
     ],
     [
       "an unknown hint",
-      wireError,
+      "wireError",
       '{"code":"too_large","message":"x","retryable":false,"hint":"OTHER"}',
       "hint",
-      'hint must be "BODY_SIZE_LIMIT" or "PLATFORM_LIMIT"',
+      'Expected "BODY_SIZE_LIMIT" | "PLATFORM_LIMIT"',
     ],
     [
       "forbidden without data",
-      wireError,
+      "wireError",
       '{"code":"forbidden","message":"x","retryable":false}',
       "data",
-      "data must be present",
+      "Missing key",
     ],
     [
       "a ref presented as a token",
-      tokenPayload,
+      "tokenPayload",
       envelope("refPayload"),
       "file",
-      "file must be an object",
+      "Missing key",
     ],
     [
       "a future token version",
-      tokenPayload,
+      "tokenPayload",
       envelope("tokenPayload").replace('"version":1', '"version":2'),
       "version",
-      "version must be 1",
+      "Expected 1",
     ],
     [
       "a token without the file extension",
-      tokenPayload,
+      "tokenPayload",
       envelope("tokenPayload").replace(',"ext":".png"', ""),
       "file.ext",
-      "file.ext must be a string",
+      "Missing key",
+    ],
+    [
+      "a token whose type is not a normalized registry type",
+      "tokenPayload",
+      envelope("tokenPayload").replace(
+        '"type":"image/png"',
+        '"type":"Image/PNG"'
+      ),
+      "file.type",
+      `Expected ${tokenTypes}`,
     ],
     [
       "a token signed for another transport",
-      tokenPayload,
+      "tokenPayload",
       envelope("tokenPayload").replace(
         '"target":"handler"',
         '"target":"direct"'
       ),
       "target",
-      "target must be one of handler",
+      'Expected "handler"',
     ],
     [
       "a token presented as a ref",
-      refPayload,
+      "refPayload",
       envelope("tokenPayload"),
       "purpose",
-      'purpose must be "ref"',
+      'Expected "ref"',
     ],
     [
       "a body that is not JSON",
-      completedResponse,
+      "completedResponse",
       "<html>502</html>",
       null,
-      "The body is not valid JSON",
+      "Expected a valid JSON string",
     ],
-    ["an array body", completedResponse, "[]", null, "Expected an object"],
-    [
-      "a __proto__ key",
-      authorizeRequest,
-      `{"files":[${file}],"input":{"__proto__":{"admin":true}}}`,
-      null,
-      'The body nests deeper than 64 levels or uses the reserved key "__proto__"',
-    ],
-    [
-      "nesting past 64 levels",
-      authorizeRequest,
-      `{"files":[${file}],"input":${"[".repeat(64)}${"]".repeat(64)}}`,
-      null,
-      'The body nests deeper than 64 levels or uses the reserved key "__proto__"',
-    ],
+    ["an array body", "completedResponse", "[]", null, "Expected object"],
   ])("fails on %s, naming the field", (_, decoder, body, field, message) => {
-    expect(decodeJson(decoder, body)).toEqual({ field, message, ok: false });
+    const decoded: Result.Result<object, DecodeError> = decoders[decoder](body);
+
+    expect(failure(decoded)).toEqual(
+      Result.fail({
+        field,
+        message: field === null ? message : `${field}: ${message}`,
+      })
+    );
   });
 });

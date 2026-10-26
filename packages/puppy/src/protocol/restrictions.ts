@@ -1,20 +1,20 @@
+import * as Array from "effect/Array";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import type { ParseResult } from "./json.js";
+import type { DecodeError } from "./json.js";
+import { decodeWith, nonNegativeInt } from "./json.js";
 import type { KnownType } from "./mime.js";
 import { classPolicy, knownTypes, lookupType, normalizeType } from "./mime.js";
 
-const unitBytes = {
-  B: 1,
-  GB: 1_000_000_000,
-  GiB: 1_073_741_824,
-  KB: 1000,
-  KiB: 1024,
-  MB: 1_000_000,
-  MiB: 1_048_576,
-} as const;
-
-export type SizeUnit = keyof typeof unitBytes;
+export type SizeUnit = "B" | "KB" | "MB" | "GB" | "KiB" | "MiB" | "GiB";
 
 export type Size = number | `${number}${SizeUnit}`;
 
@@ -40,53 +40,60 @@ export interface RouteRestrictions {
   readonly inputRequired: boolean;
 }
 
-export type FileCheck =
-  | { readonly ok: true; readonly known: KnownType; readonly rule: AcceptRule }
-  | { readonly ok: false; readonly reason: "type" }
-  | { readonly ok: false; readonly reason: "size"; readonly maxSize: number };
+export interface AcceptedFile {
+  readonly known: KnownType;
+  readonly rule: AcceptRule;
+}
 
-const defaultMaxSize: Size = "4MB";
+export type FileRejection =
+  | { readonly reason: "type" }
+  | { readonly reason: "size"; readonly maxSize: number };
 
-const sizePattern =
-  /^(?<whole>\d+)(?:\.(?<fraction>\d+))?(?<unit>B|KB|MB|GB|KiB|MiB|GiB)$/u;
+const defaultMaxSize = 4_000_000;
 
-const isSizeUnit = (unit: string): unit is SizeUnit =>
-  Object.hasOwn(unitBytes, unit);
+const sizeText = /^\d+(?:\.\d+)?(?:B|KB|MB|GB|KiB|MiB|GiB)$/u;
 
-const bytesOf = (size: string): number | null => {
-  const {
-    fraction = "",
-    unit = "",
-    whole = "",
-  } = sizePattern.exec(size)?.groups ?? {};
-
-  if (!isSizeUnit(unit)) {
-    return null;
+const byteSizeOf = (
+  size: number | string
+): Option.Option<ByteSize.ByteSize> => {
+  if (Predicate.isNumber(size)) {
+    return ByteSize.fromInput(size);
   }
 
-  const scale = 10n ** BigInt(fraction.length);
-
-  const scaled =
-    (BigInt(whole) * scale + BigInt(fraction || "0")) * BigInt(unitBytes[unit]);
-
-  return scaled % scale === 0n ? Number(scaled / scale) : null;
+  return sizeText.test(size)
+    ? ByteSize.fromString(size.replace("KB", "kB"))
+    : Option.none();
 };
 
-const failure = (field: string | null, message: string) =>
-  ({ field, message, ok: false }) as const;
+const sizeHelp = (size: number | string): string =>
+  `${Predicate.isNumber(size) ? size : `"${size}"`} is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).`;
 
-export const parseSize = (size: Size): ParseResult<number> => {
-  const bytes = Predicate.isNumber(size) ? size : bytesOf(size);
+const sizeBytes = Schema.Union([Schema.Finite, Schema.String]).pipe(
+  Schema.decodeTo(
+    nonNegativeInt,
+    SchemaTransformation.transformEffect({
+      decode: (size, options) =>
+        Effect.fromOption(
+          Option.flatMap(byteSizeOf(size), ByteSize.toNumber)
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new SchemaIssue.InvalidValue(
+                { message: sizeHelp(size) },
+                size,
+                options
+              )
+          )
+        ),
+      encode: Effect.succeed,
+    })
+  )
+);
 
-  return bytes !== null && Number.isSafeInteger(bytes) && bytes >= 0
-    ? { ok: true, value: bytes }
-    : failure(
-        null,
-        `${Predicate.isNumber(size) ? size : `"${size}"`} is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).`
-      );
-};
+export const parseSize: (size: Size) => Result.Result<number, DecodeError> =
+  decodeWith(sizeBytes);
 
-export const matchesPattern = (pattern: string, known: KnownType): boolean =>
+const matchesPattern = (pattern: string, known: KnownType): boolean =>
   pattern.endsWith("/*")
     ? classPolicy[known.class].wildcard &&
       known.type.startsWith(pattern.slice(0, -1))
@@ -94,113 +101,154 @@ export const matchesPattern = (pattern: string, known: KnownType): boolean =>
 
 const listedTypes = knownTypes.map((known) => known.type).join(", ");
 
-const isPatternList = (accept: Accept): accept is readonly string[] =>
-  Array.isArray(accept);
+const patternProblem = (
+  pattern: string,
+  earlier: readonly string[]
+): Option.Option<string> => {
+  if (earlier.includes(pattern)) {
+    return Option.some(`"${pattern}" is listed twice. List each type once.`);
+  }
 
-const sizedPatterns = (
-  route: RouteRestrictions
-): readonly (readonly [field: string, pattern: string, size: Size])[] =>
-  isPatternList(route.accept)
-    ? route.accept.map(
-        (pattern, index) =>
-          [
-            `accept[${index}]`,
-            pattern,
-            route.maxSize ?? defaultMaxSize,
-          ] as const
+  if (knownTypes.some((known) => matchesPattern(pattern, known))) {
+    return Option.none();
+  }
+
+  return Option.some(
+    pattern.endsWith("/*")
+      ? `"${pattern}" matches no type puppy can verify. Accept a listed type: ${listedTypes}.`
+      : `puppy cannot verify or name files of type "${pattern}". Accept a listed type, or add "${pattern}" to the registry: ${listedTypes}.`
+  );
+};
+
+const acceptIssue = (
+  entries: readonly (readonly [path: PropertyKey, raw: string])[]
+): Schema.FilterOutput => {
+  const listed = entries.map(([path, raw]) => ({
+    path,
+    pattern: normalizeType(raw),
+  }));
+
+  if (!Array.isReadonlyArrayNonEmpty(listed)) {
+    return `No types listed. List at least one of: ${listedTypes}.`;
+  }
+
+  return Array.findFirst(listed, ({ path, pattern }, index) =>
+    Option.map(
+      patternProblem(
+        pattern,
+        listed.slice(0, index).map((earlier) => earlier.pattern)
+      ),
+      (issue) => ({ issue, path: [path] })
+    )
+  ).pipe(Option.getOrUndefined);
+};
+
+const acceptList = Schema.Array(Schema.String).check(
+  Schema.makeFilter((list: readonly string[]) =>
+    acceptIssue(list.map((pattern, index) => [index, pattern] as const))
+  )
+);
+
+const acceptRecord = Schema.Record(
+  Schema.String,
+  Schema.Struct({ maxSize: sizeBytes })
+).check(
+  Schema.makeFilter(
+    (record: Readonly<Record<string, { readonly maxSize: number }>>) =>
+      acceptIssue(
+        Object.keys(record).map((pattern) => [pattern, pattern] as const)
       )
-    : Object.entries(route.accept).map(
-        ([pattern, rule]) =>
-          [`accept["${pattern}"]`, pattern, rule.maxSize] as const
-      );
+  )
+);
+
+const fileCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+const acceptRule = Schema.Struct({
+  maxSize: nonNegativeInt,
+  pattern: Schema.String,
+}) satisfies Schema.Codec<AcceptRule>;
+
+export const restrictionConfig = Schema.Struct({
+  accept: Schema.Array(acceptRule).check(Schema.isMinLength(1)),
+  inputRequired: Schema.Boolean,
+  maxFiles: fileCount,
+}) satisfies Schema.Codec<RestrictionConfig>;
+
+const routeOptions = Schema.Struct({
+  accept: Schema.Union([acceptList, acceptRecord]),
+  inputRequired: Schema.Boolean,
+  maxFiles: Schema.optionalKey(fileCount),
+  maxSize: Schema.optionalKey(sizeBytes),
+}).check(
+  Schema.makeFilter(
+    (route) =>
+      !Predicate.isObject(route.accept) ||
+      route.maxSize === undefined || {
+        issue:
+          "The route sets maxSize and accept sets one per type. Remove the route maxSize and keep the per-type sizes.",
+        path: ["maxSize"],
+      }
+  )
+);
+
+const restrictionsFromRoute = routeOptions.pipe(
+  Schema.decodeTo(restrictionConfig, {
+    decode: SchemaGetter.transform((route) => ({
+      accept: Predicate.isObject(route.accept)
+        ? Object.entries(route.accept).map(([pattern, rule]) => ({
+            maxSize: rule.maxSize,
+            pattern: normalizeType(pattern),
+          }))
+        : route.accept.map((pattern) => ({
+            maxSize: route.maxSize ?? defaultMaxSize,
+            pattern: normalizeType(pattern),
+          })),
+      inputRequired: route.inputRequired,
+      maxFiles: route.maxFiles ?? 1,
+    })),
+    encode: SchemaGetter.forbidden(
+      () => "Route restrictions decode from route options only"
+    ),
+  })
+);
+
+const decodeRestrictions = decodeWith(restrictionsFromRoute);
 
 export const normalizeRestrictions = (
   route: RouteRestrictions
-): ParseResult<RestrictionConfig> => {
-  const maxFiles = route.maxFiles ?? 1;
+): Result.Result<RestrictionConfig, DecodeError> =>
+  Result.map(decodeRestrictions(route), (config) =>
+    Object.freeze({
+      ...config,
+      accept: Object.freeze(config.accept.map((rule) => Object.freeze(rule))),
+    })
+  );
 
-  if (!Number.isSafeInteger(maxFiles) || maxFiles < 1) {
-    return failure(
-      "maxFiles",
-      `maxFiles is ${maxFiles}. Use a whole number of files per batch, at least 1.`
-    );
-  }
-
-  if (!isPatternList(route.accept) && route.maxSize !== undefined) {
-    return failure(
-      "maxSize",
-      "maxSize is set both on the route and per type in accept. Remove the route maxSize and keep the per-type sizes."
-    );
-  }
-
-  const sized = sizedPatterns(route);
-
-  if (sized.length === 0) {
-    return failure(
-      "accept",
-      `accept lists no types. List at least one of: ${listedTypes}.`
-    );
-  }
-
-  const rules: AcceptRule[] = [];
-
-  for (const [field, raw, size] of sized) {
-    const pattern = normalizeType(raw);
-
-    if (rules.some((rule) => rule.pattern === pattern)) {
-      return failure(
-        field,
-        `${field} repeats "${pattern}". List each type once.`
-      );
-    }
-
-    if (!knownTypes.some((known) => matchesPattern(pattern, known))) {
-      return failure(
-        field,
-        pattern.endsWith("/*")
-          ? `"${pattern}" matches no type puppy can verify. Accept a listed type: ${listedTypes}.`
-          : `puppy cannot verify or name files of type "${pattern}". Accept a listed type, or add "${pattern}" to the registry: ${listedTypes}.`
-      );
-    }
-
-    const maxSize = parseSize(size);
-
-    if (!maxSize.ok) {
-      return failure(field, `${field} maxSize ${maxSize.message}`);
-    }
-
-    rules.push({ maxSize: maxSize.value, pattern });
-  }
-
-  return {
-    ok: true,
-    value: { accept: rules, inputRequired: route.inputRequired, maxFiles },
-  };
-};
+const ruleFor = (
+  config: RestrictionConfig,
+  known: KnownType
+): Option.Option<AcceptRule> =>
+  Array.findFirst(config.accept, (rule) => rule.pattern === known.type).pipe(
+    Option.orElse(() =>
+      Array.findFirst(config.accept, (rule) =>
+        matchesPattern(rule.pattern, known)
+      )
+    )
+  );
 
 export const checkFile = (
   config: RestrictionConfig,
   file: { readonly type: string; readonly size: number }
-): FileCheck => {
-  const known = lookupType(file.type);
-
-  if (known === null) {
-    return { ok: false, reason: "type" };
-  }
-
-  const matching = config.accept.filter((rule) =>
-    matchesPattern(rule.pattern, known)
+): Result.Result<AcceptedFile, FileRejection> =>
+  Option.flatMap(lookupType(file.type), (known) =>
+    Option.map(ruleFor(config, known), (rule) => ({ known, rule }))
+  ).pipe(
+    Result.fromOption((): FileRejection => ({ reason: "type" })),
+    Result.filterOrFail(
+      (accepted) => file.size <= accepted.rule.maxSize,
+      (accepted): FileRejection => ({
+        maxSize: accepted.rule.maxSize,
+        reason: "size",
+      })
+    )
   );
-
-  const rule =
-    matching.find((candidate) => candidate.pattern === known.type) ??
-    matching[0];
-
-  if (rule === undefined) {
-    return { ok: false, reason: "type" };
-  }
-
-  return file.size > rule.maxSize
-    ? { maxSize: rule.maxSize, ok: false, reason: "size" }
-    : { known, ok: true, rule };
-};

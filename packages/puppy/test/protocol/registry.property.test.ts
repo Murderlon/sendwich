@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 
@@ -93,13 +94,11 @@ it("sniffs every registry type's own signature as itself and no other type's sig
         .constantFrom(...knownTypes)
         .chain((known) => sampleOf(known).map((sample) => ({ known, sample }))),
       ({ known, sample }) => {
-        const matches = knownTypes
-          .filter(
-            (candidate) => sniff(sample, sample.length)?.type === candidate.type
+        expect(
+          Option.getOrNull(
+            Option.map(sniff(sample, sample.length), (sniffed) => sniffed.type)
           )
-          .map((candidate) => candidate.type);
-
-        expect(matches).toEqual([known.type]);
+        ).toBe(known.type);
       }
     ),
     { numRuns: 2000 }
