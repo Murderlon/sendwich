@@ -20,6 +20,6 @@ Task todos:
 - [ ] Architect D/E. happen in PR execution
 - [x] Record decisions in research/decisions.tsv
 
-Plan: ~/.claude/orchestrate/puppy-mvp/docs/plan.md. check-plan.mjs: 16 PR sections, 0 problems (P17 presign dropped 2026-10-26, D6).
+Plan: research/07-build-plan.md (moved into the repo 2026-10-26). check-plan.mjs: 16 PR sections, 0 problems (P17 presign dropped 2026-10-26, D6).
 
 - [x] Apply owner answers: D6 presign post-MVP, D7 tagged internal errors, D2-D4 on recommendation, sign-offs C1 C3 C4 C5

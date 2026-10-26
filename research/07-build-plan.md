@@ -1,0 +1,971 @@
+# puppy MVP build plan
+
+This program builds the puppy MVP from an empty `packages/` to every entry in the `AGENTS.md` table. It serves two readers. One is an app developer who adds typed uploads to their own server. The other is the next maintainer, who inherits one design record that matches the code. The rule the program enforces is that every PR ends in a state a user can run, and the server stays the authority on every limit. The PRs land in this order. P01 package setup, P02 protocol, P03 route builder, P04 tickets, P05 upload path, P06 files API, P07 client one-shot, P08 fs storage, P09 serve, P10 adapters, P11 uploader, P12 dom, P13 react, P14 vue, P15 svelte, P16 image. Direct-to-bucket uploads come after the MVP (D6), so the program ships the handler uploader only.
+
+## How to read this
+
+One box is one unit of work. Every box names the evidence that checks it. A nested box is a sub-step of the box above it. Check a box only when its evidence exists, a file, a log line, a screenshot, a test run, or a SHA. The body is a how-to. The appendices explain and record.
+
+The program runs `skills/poteto-mode/playbooks/autopilot-stack.md` from the installed plugin. The work is sequenced and coupled, and the operator keeps merge authority. The root appends each verified PR to one linear stack on `main`. The operator reviews and lands every PR, P01 through P16. No owner merges.
+
+Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+The design contract for P02 through P06 is `research/06-architecture/` in the repo. Its module map names the files. When a PR finds the sketch wrong, the owner records the accepted deviation in that folder's "Implementation reconciliation" section before the next PR starts.
+
+## Program checklist
+
+### Arm the program
+
+- [ ] State the protocol and this plan to the operator, then stop. Start execution only on the operator's explicit go.
+- [x] Before the go, get the operator's answers to the sign-off items in Appendix C, items C1 to C6. Record each answer as a row in `research/decisions.tsv`. (answered 2026-10-26, rows recorded)
+- [ ] On the operator's go, write this exact text into the standing orders and restate it in your todolist. "Plan at research/07-build-plan.md in the repo. PRs in order P01 to P16 as one linear stack on main under autopilot-stack. Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. The operator reviews and lands every PR. Done when P16 is verified and appended, and every box in this plan is checked with its evidence."
+- [ ] Read these from the installed plugin at program start. Re-read them at every tick.
+  - [ ] `skills/poteto-mode/playbooks/autopilot-stack.md`
+  - [ ] `skills/swarm/SKILL.md`
+  - [ ] The project verification skill at `.claude/skills/verify/SKILL.md` once P07 creates it, and the `run` skill before then.
+  - [ ] `skills/poteto-mode/playbooks/opening-a-pr.md`
+  - [ ] `skills/architect/SKILL.md`, `skills/interrogate/SKILL.md`, `skills/tdd/SKILL.md`, `skills/show-me-your-work/SKILL.md`, `skills/deslop/SKILL.md`, `skills/no-comments/SKILL.md`
+  - [ ] `skills/principle-test-behavior-not-implementation/SKILL.md`, `skills/principle-make-operations-idempotent/SKILL.md`, `skills/principle-prove-it-works/SKILL.md`
+- [ ] Arm the hourly audit tick as a real `/loop` in dynamic mode, which schedules its own wake-up rather than blocking on a sleep. Never leave the cadence to memory.
+- [ ] Use this tick prompt, verbatim. "Re-read the execution playbook from the installed plugin and the standing objective. Audit the operation against both and fix drift in this tick. Probe every active lane and judge progress by side effects only. Stand down a stuck lane and dispatch its replacement now. Then post a short status message to the operator in chat only when the audit found a tracked change that no earlier status message reported, such as a PR opened, a code-ready head, a round launched or closed, a verdict, a merge, a stuck agent and the action taken, a blocker added or cleared, or a decision only the operator can make. Name every such change and nothing else. Do not repeat a table, the merged list, or an unchanged blocker. If the audit found none, end the turn with no reply text. Either way, log this tick's row in your decision trail. The row names the items reported, or none."
+- [ ] On the operator's hold or stand-down, send every owner a zero-writes order at once.
+
+### Spawn owners
+
+- [ ] Spawn one owner per PR with the full lifecycle the execution playbook names. Owners for P02 to P06 run on Opus 5.5. Every multi-model panel (interrogate, audit lanes, cross-judges) seats Opus 5.5 and Codex `gpt-6.1-sol` at high effort, per the operator's standing preference.
+- [ ] Follow this dependency graph. Each PR bases on its parent branch, because the execution playbook stacks.
+  - [ ] P01 is first and branches from `main`.
+  - [ ] P02 after P01. P03 after P02. P04 after P03. P05 after P04. P06 after P05. P07 after P06.
+  - [ ] P08 after P07. P09 after P08. P10 after P09. P11 after P10. P12 after P11.
+  - [ ] P13, P14 and P15 each need only P12. Build them in parallel, then append them in the order P13, P14, P15.
+  - [ ] P16 after P15.
+- [ ] Hold the file boundaries.
+  - [ ] P02 touches only `packages/puppy/src/protocol/**` and `packages/puppy/test/protocol/**`.
+  - [ ] P03 to P06 touch only `packages/puppy/src/server/**`, `packages/puppy/src/storage/memory/**`, `packages/puppy/test/**`, and `research/06-architecture/README.md`.
+  - [ ] P07 and P11 touch only `packages/puppy/src/client/**`, `packages/puppy/test/client/**`, and `.claude/skills/verify/**`.
+  - [ ] P13, P14 and P15 each touch only their own `packages/<framework>/**` and the matching `examples/playground-<framework>/**`.
+  - [ ] Any edit to `oxlint.config.ts`, `tsconfig.base.json` or `lefthook.yml` that loosens a rule stops for owner sign-off.
+- [ ] Hold the review gate. P12, P13, P14, P15 and P16 change an interaction. They wait for the operator's review in chat with screenshots and a video before merge.
+
+### PR mechanics, for every PR
+
+- [ ] Resolve the forge once. Default to `gh`; if `command -v origin` succeeds and Origin can resolve the repository, use `origin pr` for every PR operation. Record any fallback to `gh`. Never require `gt`.
+- [ ] Open the PR ready, never draft, per **Opening a PR**. Use the run's built-in PR tool when it has one, else `origin pr create --status open --base <base-branch>` or `gh pr create --base <base-branch>` according to the resolved forge. A stack child targets its parent branch.
+- [ ] Check off this plan's boxes for the PR's own section inside that PR's diff, with the evidence path beside each box. The root checks the previous PR's landing box in the next PR's diff. No commit on `main` exists only to tick boxes.
+- [ ] Run the repo's lint and typecheck once before the PR-facing push. Push with hooks on.
+- [ ] Run the repo gate `pnpm check && pnpm test && pnpm build` before the code-ready report.
+- [ ] Run `/deslop` before each commit and `/no-comments` before review.
+- [ ] Triage every review-bot and security-reviewer comment per `../references/bugbot-triage.md`.
+- [ ] Before the code-ready report and babysit, and again after merge prep, record the base and head SHAs prepared by the topology owner under the execution playbook.
+- [ ] Plant a bug before trusting each new test, per `AGENTS.md`. Record the planted bug and the failing output in the PR body.
+
+### Verdict and merge, for every PR
+
+- [ ] At the code-ready head SHA and at each later push that changes the patch, run the swarm per `skills/swarm/SKILL.md`. One gates lane. The ten live lanes from the PR's **Verify, live** block. The perf lane from its **Verify, perf** block. Two or more audit lanes, each with its own focus, that read the diff and the receipts and distrust the PR body. The root audits the receipts in the merge-ready report before the verdict.
+- [ ] Clean only when every lane is `PASS`. Findings go back to the owner, including a defect that a lane filed as a note. A new head gets a fresh swarm and a fresh verdict, except for results that stay valid under the patch-id rule in `playbooks/shipping.md`.
+- [ ] A clean verdict appends the PR to the linear stack in the order above. Nothing merges by an owner or the root. The patch-id rule in `playbooks/shipping.md` decides which verdicts survive a rebase.
+
+### Boot recipe, for every live lane
+
+Each live lane runs in its own worktree at the PR head. Drive through the skill path or exact commands recorded in this boot recipe.
+
+- [ ] `git fetch origin <head-branch> && git checkout <head SHA>`.
+- [ ] Run `pnpm install --frozen-lockfile && pnpm build`. For trunk lanes, do the same at the trunk SHA in a second worktree.
+- [ ] Use the harness the lane names. Wait for its ready line.
+  - [ ] Consumer harness, P01 onward. Run `pnpm --filter puppy pack --pack-destination /tmp/swarm-<pr-id>/pkg`, create `/tmp/swarm-<pr-id>/worker-<n>/consumer` with `npm init -y` and `npm install /tmp/swarm-<pr-id>/pkg/puppy-0.0.0.tgz`, then run lane scripts with `node --experimental-strip-types`. Ready when `node -e "import('puppy/server')"` exits 0.
+  - [ ] Server harness, P05 onward. Run `node packages/puppy/test/live/server.ts --storage memory --port 0`, or `--storage fs --dir <tmp>` from P08. Ready on the line `puppy live harness ready on http://127.0.0.1:<port>`.
+  - [ ] Browser harness, P12 onward. Run `pnpm --filter playground-<name> dev --port 0` and drive Chromium through the project verification skill. Ready when the page title reads `puppy playground`.
+- [ ] Deliver input only through `curl`, the consumer scripts, or the verification skill's browser commands. Read-only diagnostics are the server harness log, `ls -la` of the storage directory, and the browser console.
+- [ ] Save every screenshot to `/tmp/swarm-<pr-id>/worker-<n>/<slug>.png` and return the paths with the report. Non-browser lanes save their terminal transcript as `<slug>.txt` in the same folder.
+
+## Set up the puppy package (P01)
+
+**Depends on.** None.
+
+**Files.**
+
+- [ ] Create `packages/puppy/package.json` with subpath `exports` for `./server`, `./storage/fs`, `./storage/memory`, `./client`, `./dom`, `./image`, `./next`, `./node`, `./fastify`, and the `imports` entry `#protocol`.
+- [ ] Create `packages/puppy/tsconfig.json`, `packages/puppy/vitest.config.ts`, and one `index.ts` per entry directory exporting nothing yet.
+- [ ] Create `packages/puppy/test/smoke.test.ts`.
+- [ ] Edit `pnpm-workspace.yaml` to add catalog pins for `vitest`, `@effect/vitest`, `fast-check` and `@standard-schema/spec`, after the operator's C1 answer.
+- [ ] Edit `PROVENANCE.md` only if a config is borrowed.
+
+**Build.**
+
+- [ ] Wire `build`, `typecheck` and `test` scripts in `packages/puppy/package.json` so turbo runs them.
+- [ ] Add one `it.effect` smoke test that runs `Effect.succeed(1)` through `@effect/vitest`.
+
+**You see.**
+
+- [ ] `pnpm check && pnpm test && pnpm build` exits 0 and turbo lists `puppy#build`, `puppy#typecheck` and `puppy#test`.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] `packages/puppy/test/smoke.test.ts` passes, and fails when the expected value changes to 2. Run `pnpm --filter puppy test`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run `pnpm check && pnpm test && pnpm build` at trunk and head. Trunk has no package, so gate on head passing and trunk still passing. Save `gate.txt`. Pass when both exit 0.
+- [ ] Lane 2. Consumer harness imports each of the nine public subpaths. Save `imports.txt`. Pass when all nine imports resolve.
+- [ ] Lane 3. Consumer harness imports `puppy/#protocol` and `puppy/src/server/index.ts`. Save `private.txt`. Pass when both fail with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+- [ ] Lane 4. Add `import "puppy/client"` inside `src/server/index.ts` and run `pnpm check`. Save `boundary.txt`. Pass when `puppy-boundaries` reports the import and the check exits non-zero.
+- [ ] Lane 5. Add a file `src/misc.ts` and run `pnpm check`. Save `known-zone.txt`. Pass when `puppy-boundaries/known-zone` fires.
+- [ ] Lane 6. Add `Effect.runPromise` in a test file and run `pnpm check`. Save `effect-tests.txt`. Pass when `effect-tests/no-manual-effect-runtime-in-tests` fires.
+- [ ] Lane 7. Add `Date.now()` in `src/server/index.ts` and run `pnpm check`. Save `diagnostic.txt`. Pass when `tsc` fails with the `globalDate` diagnostic.
+- [ ] Lane 8. Run `git commit` with a comment added to a source file. Save `hook.txt`. Pass when lefthook blocks the commit on `no-comments/no-comments`.
+- [ ] Lane 9. Consumer TypeScript project with `moduleResolution: NodeNext` runs `tsc --noEmit` over an import of `puppy/server`. Save `consumer-types.txt`. Pass when it exits 0.
+- [ ] Lane 10. Run `pnpm build` twice and diff `packages/puppy/dist`. Save `deterministic.txt`. Pass when the diff is empty.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Wall time of `pnpm check && pnpm test && pnpm build` with a warm turbo cache disabled (`--force`).
+- [ ] Probe. Run the gate five times at trunk and five at head, interleaved, with `hyperfine --runs 5`.
+- [ ] Baseline. Record the trunk median first.
+- [ ] Rule. A head median more than 30 seconds over the trunk median fails, since P01 adds one package.
+
+**Review gate.** None. P01 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P01 to the base-branch stack, and the operator lands it bottom-up.
+
+## Implement the shared protocol (P02)
+
+**Depends on.** P01.
+
+**Files.**
+
+- [ ] Create the `packages/puppy/src/protocol/` files named in `research/06-architecture/README.md`, covering JSON-safe types, error codes and policy, restrictions with sizes and accept matching, the MIME registry with its derived sniff window, wire envelopes, and ticket payload shapes.
+- [ ] Create `packages/puppy/test/protocol/*.test.ts`.
+
+**Build.**
+
+- [ ] Implement the MIME registry as alternatives of conjunctions, with `sniffWindow` derived from the table.
+- [ ] Implement `parseSize`, accept normalization, `checkFile`, and the error code table with status, retryability and data carriage in one record.
+- [ ] Ship `UploadTarget` with its `kind` discriminant and the one `handler` kind, so later uploaders add a kind (D6).
+
+**You see.**
+
+- [ ] `parseSize("4MB")` returns `4000000` and `parseSize("4MiB")` returns `4194304`, and `checkFile` rejects `image/svg+xml` against `image/*`.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Literal cases for sizes, accept precedence (exact over wildcard), SVG exclusion, WebP needing both RIFF and WEBP, and GIF accepting either header. Run `pnpm --filter puppy test protocol`.
+- [ ] A fast-check property that every registry type's own signature sniffs as itself and no other type's signature does.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P01 consumer import lane at trunk and head. Trunk lacks the protocol, so gate on head sniffing a real PNG through a consumer-side test that imports the built module via the package test entry. Save `sniff-png.txt`. Pass when the PNG sniffs as `image/png` and trunk's P01 lanes still pass.
+- [ ] Lane 2. Sniff real files from `/usr/share` or a fetched fixture set (PNG, JPEG, GIF, WebP, PDF, MP4). Save `real-files.txt`. Pass when each sniffs as its true type.
+- [ ] Lane 3. Sniff a WAV file as WebP. Save `wav.txt`. Pass when it does not match WebP.
+- [ ] Lane 4. Sniff an HTML file renamed to `.png`. Save `html-as-png.txt`. Pass when it does not match `image/png`.
+- [ ] Lane 5. Check a 4,000,001 byte declaration against `maxSize "4MB"`. Save `size-edge.txt`. Pass when it reports `too_large` with `maxSize 4000000`.
+- [ ] Lane 6. Check an accept record with per-type sizes. Save `per-type.txt`. Pass when a 9 MB JPEG fails an 8 MB image rule and passes a 32 MB PDF rule only as a PDF.
+- [ ] Lane 7. Decode every wire envelope from a hand-written JSON fixture. Save `wire.txt`. Pass when each decodes and one malformed fixture fails naming its field.
+- [ ] Lane 8. Grep the built `dist` for each error code. Save `codes.txt`. Pass when each code appears once in the table and nowhere as a second list.
+- [ ] Lane 9. Import `#protocol` from a client-zone file and a server-zone file in a scratch branch and run `pnpm check`. Save `zones.txt`. Pass when both are allowed.
+- [ ] Lane 10. Measure the protocol entry's gzip size with `node -e` over `zlib.gzipSync` of the built file. Save `size.txt`. Pass when the size is recorded and within the perf rule.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the protocol. The diff-added work is the gzip size of the built `#protocol` entry and the time to sniff one million 64-byte headers.
+- [ ] Probe. A node script at head that gzips the built file and times `sniff` over generated headers, run five times.
+- [ ] Baseline. Record that trunk has no protocol entry, and record head's first run.
+- [ ] Rule. Gzip size over 12 KB fails, since the client ships it. Sniffing one million headers in over 1,000 ms fails.
+
+**Review gate.** None. P02 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P02 to the base-branch stack, and the operator lands it bottom-up.
+
+## Build the route builder and storage contract (P03)
+
+**Depends on.** P02.
+
+**Files.**
+
+- [ ] Create the `packages/puppy/src/server/` files for types, route compilation, errors, storage, and the public `index.ts`, per the architecture module map.
+- [ ] Create `packages/puppy/src/storage/memory/index.ts`.
+- [ ] Create `packages/puppy/test/server/route.types.test.ts`, `packages/puppy/test/storage/conformance.ts` and `packages/puppy/test/storage/memory.test.ts`.
+
+**Build.**
+
+- [ ] Implement `createPuppy<Context>()({...})`, the staged `route().authorize().key().onUploaded().onError()` chain, `publicAccess`, `PuppyError`, `routeConfig`, and `defineStorage`.
+- [ ] Copy the Standard Schema V1 types into `server/standard-schema.ts`, flattened from the spec's namespaces, with credit in `PROVENANCE.md`. Add a type test that each one equals its `@standard-schema/spec` counterpart, and plant a widened field to watch it fail.
+- [ ] Implement `server/errors.ts` per D7. Internal failures are `Data.TaggedError` classes in the `CoreError` union. `PuppyError`, `RefError` and `AlreadyExists` stay plain `Error` subclasses. `fromHook` maps a thrown `PuppyError` in, and the `Match.typeTags` table `toPublic` maps out. No internal Effect signature names `PuppyError` in its error channel. `CryptoFailure`, `InvalidStorageResult` and `InvalidHookResult` are defects raised with `Effect.die`, never typed, per D7.
+- [ ] Implement `memoryStorage` with `defineStorage` alone, with create-only publish, atomic commit at stream end, and per-object `uploadId`.
+- [ ] Write the storage conformance kit as a function that takes a storage factory, so P08 reuses it for fs.
+
+**You see.**
+
+- [ ] A router with three routes typechecks, a route without `authorize` fails `tsc`, and `routeConfig(router)` returns only restriction data.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Type tests with `expectTypeOf` for claims in any stage order, a `Date` in claims rejected, `void` result becoming `null`, and `formatError` data inferred. Run `pnpm --filter puppy test route`.
+- [ ] Conformance kit against memory storage. Covers an erroring stream leaving nothing, an aborted stream leaving nothing, two racing creates leaving one object with its own `uploadId`, and read-after-write visibility.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P02 sniff lane at trunk and head, and at head build the `research/03-api/01-server-router.md` router verbatim in the consumer harness. Save `router.txt`. Pass when the consumer `tsc` exits 0 and the trunk lane still passes.
+- [ ] Lane 2. Consumer router without `authorize` on one route. Save `no-authorize.txt`. Pass when `tsc` reports an error on that route.
+- [ ] Lane 3. Consumer route whose claims include a `Date`. Save `date-claims.txt`. Pass when `tsc` reports an error naming JSON safety.
+- [ ] Lane 4. Call `createPuppy` with a 16 byte secret. Save `secret.txt`. Pass when it throws a message naming the 32 byte minimum.
+- [ ] Lane 5. Print `JSON.stringify(routeConfig(router))`. Save `route-config.txt`. Pass when it holds accept, sizes, counts and input-required flags and no function or storage.
+- [ ] Lane 6. Declare `accept: ["application/x-unknown"]`. Save `unknown-type.txt`. Pass when startup throws naming the registry, per decision D4.
+- [ ] Lane 7. Put through memory storage with a stream that errors after one chunk, then `head`. Save `memory-error.txt`. Pass when `head` returns `null`.
+- [ ] Lane 8. Two concurrent create-only puts to one key. Save `memory-race.txt`. Pass when exactly one succeeds and the other rejects with `AlreadyExists`.
+- [ ] Lane 9. Emit declarations with `tsc --declaration` for the consumer router. Save `declarations.txt`. Pass when the emitted `.d.ts` contains no `effect` import.
+- [ ] Lane 10. A route key output with `../` through a stub upload. Save `key-traversal.txt`. Pass when it is rejected before any `put`.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the builder. The diff-added work is `tsc --noEmit` time for a consumer fixture with 50 routes, each with `input`, `fileMeta`, all four stages and a typed result.
+- [ ] Probe. `hyperfine --runs 5 'tsc --noEmit -p consumer'` at head, and the same command on an empty consumer as the control.
+- [ ] Baseline. Record the empty-consumer time first.
+- [ ] Rule. The 50-route fixture taking more than 4 seconds over the control fails, or any `Type instantiation is excessively deep` error.
+
+**Review gate.** None. P03 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P03 to the base-branch stack, and the operator lands it bottom-up.
+
+## Sign tokens and refs (P04)
+
+**Depends on.** P03.
+
+**Files.**
+
+- [ ] Create the server services and tickets files from the architecture module map, covering the Web Crypto HMAC signer, the `Crypto` layer, clock use, and token and ref sealing.
+- [ ] Create `packages/puppy/test/server/tickets.test.ts`.
+
+**Build.**
+
+- [ ] Implement purpose-separated HMAC-SHA-256 sealing with key rotation through `[current, previous]`, expiry from Effect's `Clock`, and the signed transport discriminator.
+
+**You see.**
+
+- [ ] A sealed token opens with the current and the previous secret, and fails as `expired` one millisecond after its TTL under `TestClock`.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Tampered byte, wrong purpose (a ref presented as a token), exact expiry boundary, rotation, and changed storage id. Run `pnpm --filter puppy test tickets`. Plant an expiry bypass and show the TestClock case fails.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P03 router lane at trunk and head, and at head seal and open a token through the package test entry. Save `roundtrip.txt`. Pass when the token opens to the same payload and the trunk lane passes.
+- [ ] Lane 2. Flip one base64url character in a token. Save `tamper.txt`. Pass when opening fails as invalid.
+- [ ] Lane 3. Present a ref where a token is expected. Save `purpose.txt`. Pass when it fails on purpose, not on shape.
+- [ ] Lane 4. Rotate the secret to `[new, old]` and open an old token. Save `rotation.txt`. Pass when it opens.
+- [ ] Lane 5. Drop `old` from the rotation and open the same token. Save `rotation-drop.txt`. Pass when it fails as invalid.
+- [ ] Lane 6. Seal under Node, open under Bun if installed, else under a second Node process. Save `portable.txt`. Pass when it opens.
+- [ ] Lane 7. Measure a sealed token's byte length for a route with 1 KB of claims. Save `token-size.txt`. Pass when it stays under the 6 KB header budget and the oversized case fails with `bad_input`.
+- [ ] Lane 8. Grep the built server entry for `node:crypto`. Save `no-node-crypto.txt`. Pass when there are no hits.
+- [ ] Lane 9. Open a token whose storage id no longer matches the route. Save `storage-id.txt`. Pass when it fails as `expired`.
+- [ ] Lane 10. Time-skew check by sealing with a clock 30 seconds ahead. Save `skew.txt`. Pass when the behavior matches the documented TTL rule.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks tickets. The diff-added work is seal plus open operations per second.
+- [ ] Probe. A node script at head that seals and opens 50,000 tokens, run five times.
+- [ ] Baseline. Record that trunk has no tickets, and record head's first run.
+- [ ] Rule. Fewer than 5,000 seal-plus-open pairs per second fails.
+
+**Review gate.** None. P04 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P04 to the base-branch stack, and the operator lands it bottom-up.
+
+## Upload through the handler with receipts (P05)
+
+**Depends on.** P04.
+
+**Files.**
+
+- [ ] Create the server `http`, `receipts`, `content` and `edge` files from the architecture module map.
+- [ ] Create `packages/puppy/test/server/upload.test.ts`, `packages/puppy/test/server/receipt-model.test.ts` and `packages/puppy/test/live/server.ts`.
+
+**Build.**
+
+- [ ] Implement `router.fetch` for GET config, POST authorize, and PUT through the handler, with the `Action` union dispatch and the matching Origin rule.
+- [ ] Implement the receipt owner with the immutable pending manifest, create-only stored and complete witnesses, first-writer completion, and a fresh ref and URL on every response.
+- [ ] Implement the checked body with a bounded sniff, exact size, and its own verdict.
+- [ ] `edge.toPromise` is the only caller of `toPublic`. Every other module fails with tagged errors and recovers with `Effect.catchTag`.
+- [ ] Implement the live server harness over memory storage that prints its ready line.
+
+**You see.**
+
+- [ ] One POST and one PUT of a real PNG return `{ id, key, url, ref, result }`, and a repeat PUT returns the same `result` with zero new writes and no second hook call.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] HTTP-level cases from `research/06-architecture/FIRST-SLICE.md` units 4 to 7. Run `pnpm --filter puppy test upload`.
+- [ ] The generated command model from `research/06-architecture/CONCURRENCY.md`, with every listed schedule, under `@effect/vitest` and TestClock. Run `pnpm --filter puppy test receipt-model`. Kill the three listed mutants.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Trunk has no handler, so record that and gate on head. Start the server harness, then `curl` GET config, POST authorize for one PNG, and PUT the bytes with the returned token. Save `happy-path.txt`. Pass when the PUT returns 200 with a `ref` and `result`.
+- [ ] Lane 2. Repeat the PUT with the same token. Save `replay.txt`. Pass when the body matches except for a fresh `ref`, and the harness log shows one hook call total.
+- [ ] Lane 3. PUT an HTML file declared as `image/png`. Save `sniff-reject.txt`. Pass when it returns `invalid_type` and the storage holds no object at the key.
+- [ ] Lane 4. PUT one byte more than declared. Save `too-large.txt`. Pass when it returns `too_large` and no object exists.
+- [ ] Lane 5. PUT one byte less than declared. Save `short.txt`. Pass when it returns the documented short-body code and no object exists.
+- [ ] Lane 6. Kill the harness with `kill -9` after the PUT publishes and before the response, then restart and retry. Save `crash-retry.txt`. Pass when the retry completes and the hook ran at most twice with the same `file.id`.
+- [ ] Lane 7. POST with a foreign `Origin` header. Save `origin.txt`. Pass when it returns 403 before the context runs, per the harness log.
+- [ ] Lane 8. Fire 20 concurrent PUT retries of one token with `xargs -P 20`. Save `concurrent.txt`. Pass when all 20 return the same `result`.
+- [ ] Lane 9. POST with a route whose `key()` collides with an existing object. Save `collision.txt`. Pass when it returns `server` with a message telling the developer to include `file.id`, and the object is unchanged.
+- [ ] Lane 10. Advance past the token TTL by restarting the harness with a test clock offset flag, then PUT. Save `expired.txt`. Pass when it returns `expired`.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the handler. The diff-added work is PUT throughput and peak RSS growth for one 200 MB upload through the handler into a counting null storage that discards bytes.
+- [ ] Probe. Start the harness with `--storage null`, PUT a 200 MB file with `curl`, and sample RSS with `ps` every 100 ms, five runs.
+- [ ] Baseline. Record that trunk has no handler, and record the harness idle RSS first.
+- [ ] Rule. Throughput under 200 MB per second on localhost fails. RSS growth over 64 MB fails, since that means the body was buffered.
+
+**Review gate.** None. P05 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] An `interrogate` pass with Opus 5.5 and Codex `gpt-6.1-sol` on the receipt owner and the checked body, with every finding resolved.
+- [ ] The root appends P05 to the base-branch stack, and the operator lands it bottom-up.
+
+## Verify refs and expose the files API (P06)
+
+**Depends on.** P05.
+
+**Files.**
+
+- [ ] Create the server `files` file from the architecture module map.
+- [ ] Create `packages/puppy/test/server/files.test.ts`.
+
+**Build.**
+
+- [ ] Implement `files.<route>.verify`, `verifyAll`, `url`, `head`, `delete`, and `put` with the research call shape, per decision D3.
+
+**You see.**
+
+- [ ] A ref from lane 1 of P05 posted as `FormData` returns `{ id, key, url, size, type, claims, delete }` with typed claims.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Each `RefError` code (`missing`, `invalid`, `expired`, `wrong_route`, `count`) through `verify` and `verifyAll`, plus a deleted object failing verify. Run `pnpm --filter puppy test files`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P05 happy path at trunk and head. Trunk lacks the files API, so at head post the returned ref to a harness form endpoint that calls `verify`. Save `verify.txt`. Pass when it returns the claims and the P05 lane passes on both.
+- [ ] Lane 2. Post an avatar ref to the attachments route. Save `wrong-route.txt`. Pass when it fails with `wrong_route`.
+- [ ] Lane 3. Post a ref after its TTL. Save `ref-expired.txt`. Pass when it fails with `expired` and a message that says to upload again.
+- [ ] Lane 4. Post eleven refs to `verifyAll` with `max: 10`. Save `count.txt`. Pass when it fails with `count`.
+- [ ] Lane 5. Post a raw key instead of a ref. Save `raw-key.txt`. Pass when it fails with `invalid`.
+- [ ] Lane 6. Delete the object then verify its ref. Save `deleted.txt`. Pass when it fails.
+- [ ] Lane 7. Delete the object, write a foreign object at the same key, then verify the old ref. Save `replaced.txt`. Pass when it fails.
+- [ ] Lane 8. Call `files.avatar.put` with a `Response` body. Save `sdk-put.txt`. Pass when `head` returns its size and type and the key rules applied.
+- [ ] Lane 9. Call `files.avatar.put` with an HTML body declared `image/png`. Save `sdk-sniff.txt`. Pass when it rejects with `invalid_type`.
+- [ ] Lane 10. Call `files.avatar.url` on private memory storage. Save `url-null.txt`. Pass when it returns `null`.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the files API. The diff-added work is the time for `verifyAll` over 100 refs on memory storage.
+- [ ] Probe. A node script at head over 100 completed uploads, timed ten times.
+- [ ] Baseline. Record that trunk has no files API, and record head's first run.
+- [ ] Rule. A median over 50 ms fails.
+
+**Review gate.** None. P06 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P06 to the base-branch stack, and the operator lands it bottom-up.
+
+## Upload end to end from the client (P07)
+
+**Depends on.** P06.
+
+**Files.**
+
+- [ ] Create `packages/puppy/src/client/index.ts` and its modules for `createClient` and the one-shot `upload.<route>.upload()`.
+- [ ] Create `packages/puppy/test/client/one-shot.test.ts`.
+- [ ] Create `.claude/skills/verify/SKILL.md` with `/create-verification-skill`, covering the server harness and the consumer harness.
+
+**Build.**
+
+- [ ] Implement the typed proxy client, config fetch with ETag, authorize, PUT with progress, and the `{ completed, failed, error }` result. The client imports `#protocol` and `puppy/server` as `import type` only.
+
+**You see.**
+
+- [ ] `await upload.avatar.upload([file])` in a Node consumer against the server harness resolves with `completed[0].result` typed from the route.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] The client against an in-process `router.fetch` covering success, batch-level `forbidden`, per-file `invalid_type`, and an `AbortError` from the caller's signal. Run `pnpm --filter puppy test one-shot`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P05 happy path at trunk and head. Trunk lacks the client, so at head run a consumer script that uploads a real PNG with `upload.avatar.upload`. Save `client-upload.txt`. Pass when it prints a `ref` and the typed `result`.
+- [ ] Lane 2. Upload with no session cookie to a route that requires one. Save `forbidden.txt`. Pass when the result's `error.code` is `forbidden` with `formatError` data.
+- [ ] Lane 3. Upload a 5 MB file to a 4 MB route. Save `client-too-large.txt`. Pass when it fails as a rejection with reason `size` before any request, per the harness log.
+- [ ] Lane 4. Upload three files with one bad type. Save `partial.txt`. Pass when `completed` has two and `failed` has one.
+- [ ] Lane 5. Abort mid-upload with the caller's signal. Save `abort.txt`. Pass when the promise rejects with `AbortError` and no object is published.
+- [ ] Lane 6. Typecheck a consumer call with a wrong `input` shape. Save `input-types.txt`. Pass when `tsc` errors on the input.
+- [ ] Lane 7. Typecheck a consumer that reads `completed[0].result.missing`. Save `result-types.txt`. Pass when `tsc` errors.
+- [ ] Lane 8. Import `puppy/client` in a Node script with no DOM globals. Save `ssr-import.txt`. Pass when the import succeeds.
+- [ ] Lane 9. Check the client bundle for server code with `grep` over the built client entry for `createPuppy`. Save `no-server-code.txt`. Pass when there are no hits.
+- [ ] Lane 10. Kill the harness mid-PUT, restart it, and rerun the same upload call. Save `client-retry.txt`. Pass when the second call completes.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the client. The diff-added work is wall time to upload 100 files of 1 MB from a Node consumer, and the client entry's gzip size.
+- [ ] Probe. A consumer script against the server harness with memory storage, five runs, plus `zlib.gzipSync` over the built client entry.
+- [ ] Baseline. Record that trunk has no client, and record the harness's raw `curl` loop time for the same 100 files.
+- [ ] Rule. Client wall time over 1.5 times the raw `curl` loop fails. Client gzip over 10 KB fails.
+
+**Review gate.** None. P07 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P07 to the base-branch stack, and the operator lands it bottom-up.
+
+## Store files on disk (P08)
+
+**Depends on.** P07.
+
+**Files.**
+
+- [ ] Create `packages/puppy/src/storage/fs/index.ts`.
+- [ ] Create `packages/puppy/test/storage/fs.test.ts` that runs the P03 conformance kit against fs.
+
+**Build.**
+
+- [ ] Implement `fsStorage({ directory, publicUrl })` with `defineStorage` alone. Write to a temp file in the same directory, then publish create-only with a hard link and unlink the temp. Store `uploadId` atomically with the bytes, and derive the serve mount from `publicUrl`, per decision D2.
+
+**You see.**
+
+- [ ] The P07 client upload against the server harness with `--storage fs` leaves the file and no temp files in the directory.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] The conformance kit against fs, including a crash between temp write and link. Run `pnpm --filter puppy test fs`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P07 client upload at trunk with memory storage and at head with fs storage. Save `fs-upload.txt`. Pass when both complete and head's directory holds the file.
+- [ ] Lane 2. `kill -9` the harness mid-PUT of a 500 MB file, then list the directory. Save `fs-crash.txt`. Pass when no partial object is visible at the key.
+- [ ] Lane 3. Restart after lane 2 and retry. Save `fs-crash-retry.txt`. Pass when the retry completes.
+- [ ] Lane 4. Two harness processes on one directory race one key. Save `fs-race.txt`. Pass when one wins and the other reports a collision.
+- [ ] Lane 5. A key with `..` from a custom `key()`. Save `fs-traversal.txt`. Pass when nothing is written outside the directory.
+- [ ] Lane 6. Upload with the directory on a read-only mount. Save `fs-readonly.txt`. Pass when the error is `server` and names the directory.
+- [ ] Lane 7. List `.puppy/receipts/` after an upload. Save `fs-receipts.txt`. Pass when the receipt and its state witnesses exist.
+- [ ] Lane 8. Delete via `files.delete` then list. Save `fs-delete.txt`. Pass when the object is gone and the key stays reserved.
+- [ ] Lane 9. Run the server harness under Bun if installed, else Deno, else record unavailability. Save `fs-runtime.txt`. Pass when the upload completes or the runtime is recorded as absent.
+- [ ] Lane 10. Check that the directory has no files left with the temp prefix after 50 uploads. Save `fs-temp.txt`. Pass when the count is zero.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Upload throughput and peak RSS growth for a 1 GB file. Trunk has memory storage only, so compare head fs against head memory and set an absolute budget.
+- [ ] Probe. Interleave five fs runs and five null-storage runs of a 1 GB `curl` PUT, sampling RSS every 100 ms.
+- [ ] Baseline. Record the null-storage throughput first.
+- [ ] Rule. fs throughput under 50 percent of null-storage throughput fails. RSS growth over 64 MB fails.
+
+**Review gate.** None. P08 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P08 to the base-branch stack, and the operator lands it bottom-up.
+
+## Serve stored files safely (P09)
+
+**Depends on.** P08.
+
+**Files.**
+
+- [ ] Create the server `serve` file from the architecture module map.
+- [ ] Create `packages/puppy/test/server/serve.test.ts`.
+
+**Build.**
+
+- [ ] Implement `router.serve(request, { context, authorize })` with the mount from the storage, the receipt lookup, the per-route rule, 404 on deny, safe headers, Range and ETag.
+
+**You see.**
+
+- [ ] `curl -i` on a served avatar shows `X-Content-Type-Options: nosniff`, the sandbox CSP, and `Content-Disposition: inline` for a PNG.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Allowed, denied, unlisted route, missing receipt, replaced object, Range 206, and If-None-Match 304. Run `pnpm --filter puppy test serve`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P08 fs upload at trunk and head, then at head `curl` the completed file's `url`. Save `serve.txt`. Pass when the bytes match the upload.
+- [ ] Lane 2. Fetch another user's attachment. Save `serve-deny.txt`. Pass when it returns 404.
+- [ ] Lane 3. Fetch a key under `.puppy/receipts/`. Save `serve-receipt.txt`. Pass when it returns 404.
+- [ ] Lane 4. Upload an SVG to the `publicLogo` route and fetch it. Save `serve-svg.txt`. Pass when it is sent as an attachment with the sandbox CSP.
+- [ ] Lane 5. Open a served PNG in Chromium through the verification skill. Save `serve-png.png`. Pass when the image renders.
+- [ ] Lane 6. Request `Range: bytes=0-99`. Save `serve-range.txt`. Pass when it returns 206 with 100 bytes.
+- [ ] Lane 7. Request with the returned ETag in `If-None-Match`. Save `serve-etag.txt`. Pass when it returns 304.
+- [ ] Lane 8. Fetch a path with `%2e%2e`. Save `serve-traversal.txt`. Pass when it returns 404.
+- [ ] Lane 9. Fetch a file written by SDK `put`. Save `serve-sdk.txt`. Pass when it returns 404, per decision D3.
+- [ ] Lane 10. Start the router with a route in the serve map whose storage has no mount. Save `serve-no-mount.txt`. Pass when startup throws naming the fix.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks serving. The diff-added work is time to first byte for a served 1 GB file and peak RSS growth while streaming it.
+- [ ] Probe. `curl -o /dev/null -w '%{time_starttransfer}'` five times with RSS sampling.
+- [ ] Baseline. Record that trunk cannot serve, and record the time for `cat` of the same file to `/dev/null`.
+- [ ] Rule. Time to first byte over 50 ms fails. RSS growth over 64 MB fails.
+
+**Review gate.** None. P09 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P09 to the base-branch stack, and the operator lands it bottom-up.
+
+## Add the framework adapters (P10)
+
+**Depends on.** P09.
+
+**Files.**
+
+- [ ] Create `packages/puppy/src/node/index.ts`, `packages/puppy/src/next/index.ts` and `packages/puppy/src/fastify/index.ts`.
+- [ ] Create `packages/puppy/test/adapters/*.test.ts`.
+
+**Build.**
+
+- [ ] Implement `toNodeHandler`, `toNodeFileHandler`, `toNextHandler`, `toNextFileHandler` and `puppyFastify` as thin conversions to `router.fetch` and `router.serve`.
+
+**You see.**
+
+- [ ] The same P07 client script completes against Express, a Next App Router app, and Fastify.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Each adapter in a real server on port 0, uploading a PNG and serving it back. Run `pnpm --filter puppy test adapters`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P07 client upload against the raw harness at trunk and head, then at head against Express via `toNodeHandler`. Save `express.txt`. Pass when all complete.
+- [ ] Lane 2. Next App Router app with `export const { GET, POST, PUT }`. Save `next-app.txt`. Pass when the client upload completes.
+- [ ] Lane 3. Next Pages Router with `bodyParser: false`. Save `next-pages.txt`. Pass when the upload completes.
+- [ ] Lane 4. Next Pages Router without `bodyParser: false`. Save `next-pages-parser.txt`. Pass when the error names the missing config.
+- [ ] Lane 5. Fastify with `puppyFastify`. Save `fastify.txt`. Pass when the upload completes.
+- [ ] Lane 6. Next App Router that forgot to export `PUT`. Save `next-no-put.txt`. Pass when the client error tells the developer to export `PUT`.
+- [ ] Lane 7. Express with `toNodeFileHandler` at `/files`. Save `express-serve.txt`. Pass when the uploaded file is served with safe headers.
+- [ ] Lane 8. Hono via `router.fetch` with no adapter. Save `hono.txt`. Pass when the upload completes.
+- [ ] Lane 9. `context` reads the framework session in each adapter. Save `context.txt`. Pass when an unauthenticated request fails as `forbidden` in all three.
+- [ ] Lane 10. Grep each adapter's built entry for imports of other adapters' frameworks. Save `adapter-imports.txt`. Pass when there are none.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Authorize POST latency through each adapter against raw `router.fetch`.
+- [ ] Probe. `autocannon -c 10 -d 10` on the authorize POST, interleaving raw and each adapter, three rounds.
+- [ ] Baseline. Record raw `router.fetch` p50 and p99 first.
+- [ ] Rule. Any adapter p99 more than 15 percent over raw fails.
+
+**Review gate.** None. P10 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P10 to the base-branch stack, and the operator lands it bottom-up.
+
+## Build the stateful uploader (P11)
+
+**Depends on.** P10.
+
+**Files.**
+
+- [ ] Create the `packages/puppy/src/client/` uploader store modules.
+- [ ] Create `packages/puppy/test/client/uploader.test.ts` and `packages/puppy/test/client/uploader-model.test.ts`.
+
+**Build.**
+
+- [ ] Run `architect` on the uploader store first, with Opus 5.5 and Codex `gpt-6.1-sol` as runners, and record the sketch in `research/06-architecture/uploader.md`.
+- [ ] Implement `upload.<route>.uploader()` with the `UploadFile` union, rejections, aggregate progress throttled to 100 ms, concurrency, retry with backoff for network, timeout and 5xx only, cancel, remove, `setMeta`, `maxFiles: 1` replacement, transforms, hooks, and overridable messages.
+
+**You see.**
+
+- [ ] A consumer script adds three files, subscribes, and prints each status transition ending in `complete`.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] A fast-check model test over generated `add`, `upload`, `cancel`, `retry`, `remove`, network failure and server failure commands, comparing snapshots with a pure model after every command. Run `pnpm --filter puppy test uploader-model`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P07 one-shot upload at trunk and head, then at head the uploader with three files. Save `uploader.txt`. Pass when all three reach `complete` and the one-shot lane passes on both.
+- [ ] Lane 2. Drop the network with the harness's fault flag mid-upload, then restore it. Save `uploader-retry.txt`. Pass when the file retries and completes within three attempts.
+- [ ] Lane 3. Server returns `invalid_type`. Save `uploader-no-retry.txt`. Pass when the file fails without retrying.
+- [ ] Lane 4. Add 20 files with `concurrency: 3`. Save `uploader-concurrency.txt`. Pass when the harness log never shows more than three PUTs in flight.
+- [ ] Lane 5. Cancel one file mid-upload. Save `uploader-cancel.txt`. Pass when it ends `canceled` and no object is published.
+- [ ] Lane 6. `maxFiles: 1` and add a second file. Save `uploader-replace.txt`. Pass when the second replaces the first with no `count` rejection.
+- [ ] Lane 7. Add a 5 MB file to a 4 MB route with a custom size message. Save `uploader-message.txt`. Pass when the rejection carries the custom message.
+- [ ] Lane 8. Count snapshot emissions during a 100 MB upload. Save `uploader-emissions.txt`. Pass when progress emissions stay at or under ten per second.
+- [ ] Lane 9. `destroy()` mid-upload. Save `uploader-destroy.txt`. Pass when requests abort and no further snapshots emit.
+- [ ] Lane 10. Gate a form submit on `status`. Save `uploader-status.txt`. Pass when status reads `busy` during upload and `done` after.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the uploader. The diff-added work is the time for `add()` of 1,000 small files and the client entry's gzip size growth over P07.
+- [ ] Probe. A Node consumer script timing `add` five times, plus `zlib.gzipSync` of the built client at P07's head and this head.
+- [ ] Baseline. Record P07's client gzip size first.
+- [ ] Rule. `add` of 1,000 files over 100 ms fails. Client gzip over 18 KB fails.
+
+**Review gate.** None. P11 is not review-gated.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P11 to the base-branch stack, and the operator lands it bottom-up.
+
+## Bind the vanilla DOM (P12)
+
+**Depends on.** P11.
+
+**Files.**
+
+- [ ] Create `packages/puppy/src/dom/index.ts` with `dropzone`, `fileInput` and `paste`.
+- [ ] Create `examples/playground-vanilla/` with a Vite app, and add `examples/*` to `pnpm-workspace.yaml`, after the operator's C3 answer.
+- [ ] Create `packages/puppy/test/dom/*.test.ts` running in the browser test environment from C3.
+- [ ] Edit `.claude/skills/verify/SKILL.md` to add the browser harness.
+
+**Build.**
+
+- [ ] Implement the dropzone contract from `research/03-api/04-client-vanilla.md`, with `role` and `tabIndex` only on click roots, `noClick` mode, a focusable hidden input with `tabIndex=-1`, folder drops with `relativePath`, paste, and `data-state`.
+
+**You see.**
+
+- [ ] Dropping three images on the playground dropzone shows three list items whose `data-state` moves to `complete`.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Browser tests for keyboard open, drop, folder drop, paste, `required` validation, and cleanup removing every listener. Run `pnpm --filter puppy test dom`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Trunk has no DOM bindings, so record that and gate on head. Drop three PNGs on the vanilla playground. Save `dom-drop.png`. Pass when three items reach `complete`.
+- [ ] Lane 2. Tab to the dropzone and press Enter. Save `dom-keyboard.png`. Pass when the file picker opens.
+- [ ] Lane 3. Drag a file over the zone without dropping. Save `dom-dragging.png`. Pass when `data-state` reads `dragging`.
+- [ ] Lane 4. Drop a folder with nested files. Save `dom-folder.png`. Pass when each item shows its `relativePath`.
+- [ ] Lane 5. Paste an image from the clipboard. Save `dom-paste.png`. Pass when it is added.
+- [ ] Lane 6. Submit the form with a `required` input and no file. Save `dom-required.png`. Pass when the browser's validation bubble shows.
+- [ ] Lane 7. Drop a PDF on an image route. Save `dom-reject.png`. Pass when the rejection message renders.
+- [ ] Lane 8. Inspect a `noClick` root with an inner button through the accessibility tree. Save `dom-a11y.png`. Pass when the root has no button role and the inner button is reachable.
+- [ ] Lane 9. Disconnect the network mid-upload. Save `dom-offline.png`. Pass when the item shows the failed state with a retry action.
+- [ ] Lane 10. Call each cleanup and drop again. Save `dom-cleanup.png`. Pass when nothing is added.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the bindings. The diff-added work is the `puppy/dom` gzip size and the main-thread time to handle a drop of 500 files.
+- [ ] Probe. `zlib.gzipSync` over the built entry, and a Chromium performance trace of a scripted 500-file drop, five runs.
+- [ ] Baseline. Record that trunk has no DOM entry, and record head's first run.
+- [ ] Rule. Gzip over 3 KB fails. Any long task over 100 ms during the drop fails.
+
+**Review gate.** The operator reviews before merge.
+
+- [ ] Copy lane 1, 3 and 7 screenshots into `~/.claude/orchestrate/puppy-mvp/media/P12-review-<slug>.png`.
+- [ ] Record a 30 to 60 second video of the change in a lane worktree. Save it as `~/.claude/orchestrate/puppy-mvp/media/P12-review.mp4`.
+- [ ] Post the screenshots and the video in chat. Stop at merge-ready. Wait for the operator's click.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P12 to the base-branch stack, and the operator lands it bottom-up.
+
+## Bind React (P13)
+
+**Depends on.** P12.
+
+**Files.**
+
+- [ ] Create `packages/react/package.json`, `packages/react/src/index.ts` and `packages/react/test/*.test.tsx`.
+- [ ] Create `examples/playground-react/` with the avatar, server-action form and attachments examples from `research/03-api/05-react.md`.
+
+**Build.**
+
+- [ ] Implement `useUploader` with `useSyncExternalStore`, and `useDropzone` returning prop getters over `puppy/dom`.
+
+**You see.**
+
+- [ ] The React playground avatar uploads and renders the preview, and the form saves only after every upload completes.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Browser tests for the three examples, including the submit path that bails on a failed file. Run `pnpm --filter @puppy/react test`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P12 vanilla drop at trunk and head, then at head upload an avatar in the React playground. Save `react-avatar.png`. Pass when the preview renders and the vanilla lane passes on both.
+- [ ] Lane 2. Submit the attachments form with one failed file. Save `react-partial.png`. Pass when the form does not save and the failed file stays listed.
+- [ ] Lane 3. Submit after all complete. Save `react-save.png`. Pass when the server action receives the refs and the list resets.
+- [ ] Lane 4. Edit a caption then upload. Save `react-caption.png`. Pass when the server receives the caption in `meta`.
+- [ ] Lane 5. Render the page with SSR. Save `react-ssr.png`. Pass when the HTML renders without a hydration warning.
+- [ ] Lane 6. Use the keyboard to open the picker. Save `react-keyboard.png`. Pass when it opens.
+- [ ] Lane 7. Retry a failed file with its button. Save `react-retry.png`. Pass when it completes.
+- [ ] Lane 8. Count renders of the list during a 50 MB upload with React Profiler. Save `react-renders.png`. Pass when renders stay at or under ten per second.
+- [ ] Lane 9. Unmount mid-upload. Save `react-unmount.png`. Pass when the console shows no state update warning and requests abort.
+- [ ] Lane 10. Mount two uploaders on one page. Save `react-two.png`. Pass when each keeps its own files.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the React binding. The diff-added work is the binding's own gzip size excluding `puppy/client` and the render count per progress tick.
+- [ ] Probe. `zlib.gzipSync` over the built entry, and the Profiler count from lane 8, five runs.
+- [ ] Baseline. Record that trunk has no binding, and record head's first run.
+- [ ] Rule. Binding gzip over 2 KB fails. More than one list render per progress emission fails.
+
+**Review gate.** The operator reviews before merge.
+
+- [ ] Copy lane 1, 2 and 3 screenshots into `~/.claude/orchestrate/puppy-mvp/media/P13-review-<slug>.png`.
+- [ ] Record a 30 to 60 second video of the change in a lane worktree. Save it as `~/.claude/orchestrate/puppy-mvp/media/P13-review.mp4`.
+- [ ] Post the screenshots and the video in chat. Stop at merge-ready. Wait for the operator's click.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P13 to the base-branch stack, and the operator lands it bottom-up.
+
+## Bind Vue (P14)
+
+**Depends on.** P12.
+
+**Files.**
+
+- [ ] Create `packages/vue/package.json`, `packages/vue/src/index.ts` and `packages/vue/test/*.test.ts`.
+- [ ] Create `examples/playground-vue/` with the examples from `research/03-api/06-vue.md`.
+
+**Build.**
+
+- [ ] Implement `useUploader` with a shallow ref over the store, and `useDropzone` with the `noClick` pattern.
+
+**You see.**
+
+- [ ] The Vue playground uploads files and renders their state with `data-state` styling.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Browser tests for the documented examples. Run `pnpm --filter @puppy/vue test`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P12 vanilla drop at trunk and head, then at head upload in the Vue playground. Save `vue-upload.png`. Pass when items complete and the vanilla lane passes on both.
+- [ ] Lane 2. Click the inner button of a `noClick` root. Save `vue-noclick.png`. Pass when the picker opens once.
+- [ ] Lane 3. Render with Nuxt SSR. Save `vue-ssr.png`. Pass when no hydration warning appears.
+- [ ] Lane 4. Drop a rejected type. Save `vue-reject.png`. Pass when the message renders.
+- [ ] Lane 5. Cancel a file. Save `vue-cancel.png`. Pass when it shows `canceled`.
+- [ ] Lane 6. Retry a failed file. Save `vue-retry.png`. Pass when it completes.
+- [ ] Lane 7. Unmount mid-upload. Save `vue-unmount.png`. Pass when requests abort and no warning appears.
+- [ ] Lane 8. Count component updates during a 50 MB upload with Vue devtools timing. Save `vue-renders.png`. Pass when updates stay at or under ten per second.
+- [ ] Lane 9. Two uploaders on one page. Save `vue-two.png`. Pass when each keeps its own files.
+- [ ] Lane 10. Keyboard open on a click root. Save `vue-keyboard.png`. Pass when the picker opens.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the Vue binding. The diff-added work is the binding's gzip size and updates per progress tick.
+- [ ] Probe. `zlib.gzipSync` over the built entry, and the update count from lane 8, five runs.
+- [ ] Baseline. Record that trunk has no binding, and record head's first run.
+- [ ] Rule. Binding gzip over 2 KB fails. More than one list update per progress emission fails.
+
+**Review gate.** The operator reviews before merge.
+
+- [ ] Copy lane 1, 2 and 4 screenshots into `~/.claude/orchestrate/puppy-mvp/media/P14-review-<slug>.png`.
+- [ ] Record a 30 to 60 second video of the change in a lane worktree. Save it as `~/.claude/orchestrate/puppy-mvp/media/P14-review.mp4`.
+- [ ] Post the screenshots and the video in chat. Stop at merge-ready. Wait for the operator's click.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P14 to the base-branch stack, and the operator lands it bottom-up.
+
+## Bind Svelte (P15)
+
+**Depends on.** P12.
+
+**Files.**
+
+- [ ] Create `packages/svelte/package.json`, `packages/svelte/src/index.ts` and `packages/svelte/test/*.test.ts`.
+- [ ] Create `examples/playground-svelte/` with the examples from `research/03-api/07-svelte.md`.
+
+**Build.**
+
+- [ ] Implement the Svelte 5 uploader with runes over the store, and the dropzone as a Svelte attachment, which needs Svelte 5.29 or later.
+
+**You see.**
+
+- [ ] The Svelte playground uploads files and renders their state.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Browser tests for the documented examples. Run `pnpm --filter @puppy/svelte test`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P12 vanilla drop at trunk and head, then at head upload in the Svelte playground. Save `svelte-upload.png`. Pass when items complete and the vanilla lane passes on both.
+- [ ] Lane 2. Render with SvelteKit SSR. Save `svelte-ssr.png`. Pass when no hydration warning appears.
+- [ ] Lane 3. Drop a rejected type. Save `svelte-reject.png`. Pass when the message renders.
+- [ ] Lane 4. Cancel a file. Save `svelte-cancel.png`. Pass when it shows `canceled`.
+- [ ] Lane 5. Retry a failed file. Save `svelte-retry.png`. Pass when it completes.
+- [ ] Lane 6. Destroy the component mid-upload. Save `svelte-destroy.png`. Pass when requests abort.
+- [ ] Lane 7. Count DOM updates during a 50 MB upload with a MutationObserver probe. Save `svelte-updates.png`. Pass when updates stay at or under ten per second.
+- [ ] Lane 8. Keyboard open on a click root. Save `svelte-keyboard.png`. Pass when the picker opens.
+- [ ] Lane 9. Two uploaders on one page. Save `svelte-two.png`. Pass when each keeps its own files.
+- [ ] Lane 10. Upload with SvelteKit adapter-node's default `BODY_SIZE_LIMIT` and a 1 MB file. Save `svelte-body-limit.png`. Pass when the error shows `too_large` with hint `BODY_SIZE_LIMIT`.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks the Svelte binding. The diff-added work is the binding's gzip size and DOM updates per progress tick.
+- [ ] Probe. `zlib.gzipSync` over the built entry, and the update count from lane 7, five runs.
+- [ ] Baseline. Record that trunk has no binding, and record head's first run.
+- [ ] Rule. Binding gzip over 2 KB fails. More than one list update per progress emission fails.
+
+**Review gate.** The operator reviews before merge.
+
+- [ ] Copy lane 1, 3 and 10 screenshots into `~/.claude/orchestrate/puppy-mvp/media/P15-review-<slug>.png`.
+- [ ] Record a 30 to 60 second video of the change in a lane worktree. Save it as `~/.claude/orchestrate/puppy-mvp/media/P15-review.mp4`.
+- [ ] Post the screenshots and the video in chat. Stop at merge-ready. Wait for the operator's click.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P15 to the base-branch stack, and the operator lands it bottom-up.
+
+## Resize images and render previews (P16)
+
+**Depends on.** P15.
+
+**Files.**
+
+- [ ] Create `packages/puppy/src/image/index.ts` with `resizeImage`.
+- [ ] Edit the uploader store in `packages/puppy/src/client/` to generate previews, without importing `puppy/image`.
+- [ ] Create `packages/puppy/test/image/*.test.ts`.
+
+**Build.**
+
+- [ ] Implement `resizeImage` with `OffscreenCanvas` where available, the produced-type report, "keep if larger" only when no resize was needed, and EXIF orientation.
+- [ ] Implement `preview: true` object URLs and `preview: { size }` downscaled thumbnails in a worker.
+
+**You see.**
+
+- [ ] A 12 MP JPEG dropped on the React avatar shows a preview and uploads as a WebP under 4 MB.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Browser tests for resize, format fallback, the keep rule, orientation, and preview URL revocation on remove and destroy. Run `pnpm --filter puppy test image`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run the P13 avatar upload at trunk and head, then at head drop a 12 MP JPEG. Save `image-resize.png`. Pass when the stored file is WebP, at most 2048 pixels wide, under 4 MB.
+- [ ] Lane 2. Drop a portrait photo with EXIF orientation 6. Save `image-orientation.png`. Pass when the preview and stored file are upright.
+- [ ] Lane 3. Drop a small PNG that needs no resize. Save `image-keep.png`. Pass when the original is kept.
+- [ ] Lane 4. Drop a GIF with `skipIf` for GIFs. Save `image-skip.png`. Pass when the GIF uploads unchanged.
+- [ ] Lane 5. Force a browser without WebP encoding with `unsupportedFormat: "keep"`. Save `image-fallback.png`. Pass when the original uploads.
+- [ ] Lane 6. Drop 30 images with `preview: { size: 320 }`. Save `image-previews.png`. Pass when all previews render.
+- [ ] Lane 7. Remove a file and check its object URL. Save `image-revoke.png`. Pass when fetching the URL fails.
+- [ ] Lane 8. Drop a corrupt JPEG. Save `image-corrupt.png`. Pass when the file fails with code `transform`.
+- [ ] Lane 9. Build an app that never imports `puppy/image` and grep its bundle. Save `image-tree-shake.png`. Pass when no canvas code is present.
+- [ ] Lane 10. Drop a 12 MP JPEG on a 4 MB route without a transform. Save `image-no-transform.png`. Pass when it is rejected for size.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Trunk lacks transforms. The diff-added work is the time to resize one 12 MP JPEG to 2048 pixel WebP, and the longest main-thread task during 30 previews.
+- [ ] Probe. A Chromium performance trace of each scenario, five runs.
+- [ ] Baseline. Record that trunk has no transforms, and record head's first run.
+- [ ] Rule. Resize over 1,500 ms fails. Any main-thread task over 100 ms during previews fails.
+
+**Review gate.** The operator reviews before merge.
+
+- [ ] Copy lane 1, 2 and 6 screenshots into `~/.claude/orchestrate/puppy-mvp/media/P16-review-<slug>.png`.
+- [ ] Record a 30 to 60 second video of the change in a lane worktree. Save it as `~/.claude/orchestrate/puppy-mvp/media/P16-review.mp4`.
+- [ ] Post the screenshots and the video in chat. Stop at merge-ready. Wait for the operator's click.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bugbot triage done.
+- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
+- [ ] The root appends P16 to the base-branch stack, and the operator lands it bottom-up.
+
+## Close the program
+
+- [ ] Every box above is checked with its evidence.
+- [ ] `research/06-architecture/README.md` has its implementation reconciliation filled, and `research/decisions.tsv` records each accepted deviation.
+- [ ] Reply to the operator with the report the execution playbook names.
+
+## Appendix A. Prototype evidence
+
+The open question before planning was the shape of `#protocol` and the server core. An architect arena settled it instead of a prototype. Three runners (Opus 5.5, Codex `gpt-6.1-sol`, Fable) wrote typed sketches under `/tmp/arena-puppy-core/`. Codex `gpt-6-astra` cross-judged and scored them 24, 14 and 11 out of 30. The synthesized design is `research/06-architecture/`, typechecked under the repo's Effect diagnostics as recorded in its README. No upload code has run yet. Retry safety stays unproven until P05's model test passes.
+
+## Appendix B. Alternatives rejected
+
+- A mutable receipt file rewritten from pending to stored to complete. Rejected because the Storage contract has no compare-and-swap, so a late stored write downgrades a complete receipt. Two candidates had this race.
+- Deleting direct-upload bytes on a failed check. Rejected as decision D1, because a stale cleaner deletes later valid or foreign bytes. D1 is deferred with direct uploads (D6).
+- Public errors as `Data.TaggedError` classes. Rejected because their declarations carry Effect types into `puppy/server`. Internal errors are tagged instead (D7).
+- A `basePath` option on `serve`. Rejected as decision D2, because it copies the storage's `publicUrl`.
+- Effect `HttpRouter` for dispatch. Rejected because it is unstable and puts Effect types between `Request` and puppy for five cases on one URL.
+- Building each entry to completion before the next layer. Rejected because the first end-to-end proof would wait until the end. P07 proves the vertical slice first.
+
+## Appendix C. Risks
+
+Sign-off items, answered by the operator on 2026-10-26.
+
+- C1. Dependencies for P01. Approved are `vitest`, `@effect/vitest`, `fast-check` and `@standard-schema/spec`, all as devDependencies. `@standard-schema/spec` stays dev-only. `puppy/server` copies its types (README open question 5).
+- C2. Decisions in `research/06-architecture/DEVIATIONS.md`. D1 is deferred with direct uploads (D6). D2, D3 and D4 are taken on the coordinator's recommendation, because the operator had no preference. D2 adds a mount to `defineStorage`, D3 keeps SDK writes unservable, and D4 limits accepted types to the registry.
+- C3. Browser testing for P12 to P16. Proposed are `vite` for playgrounds and `@vitest/browser` with `playwright`. Approved.
+- C4. Framework dev dependencies for P10 and P13 to P15. These are `next`, `express`, `fastify`, `hono`, `react`, `vue`, `nuxt`, `svelte` and `@sveltejs/kit`, as dev and peer dependencies. Approved.
+- C5. Perf tools. `hyperfine` and `autocannon` on the lane machines are approved. Docker with MinIO is approved but unused until direct uploads.
+- C6. Model tests use plain `fast-check` arbitraries, because `effect/Arbitrary` trips the `unstableApiUsage` diagnostic. No tsconfig override is requested.
+
+Risks the owners watch.
+
+- P05 carries the hardest logic. The owner runs the full concurrency schedule list and the interrogate pass before code-ready.
+- The storage read-after-write requirement (D5) holds for S3, R2 and GCS today. A custom storage that lacks it can rerun hooks. The conformance kit tests it, and P08 docs say so.
+- `publicAccess` must typecheck in the serve `authorize` map. The judge found one candidate where it did not. P09 lane 1 uses it verbatim.
+- No project verification skill exists before P07. P01 to P06 use the consumer harness and scripts, and P07 creates the skill.
+- SVG and text-type sniffing are open in the registry. P02 ships raster, PDF, audio and video signatures. SVG stays accepted only as an explicit type with a documented heuristic, decided in P02's review.
+- Token TTL is checked when a PUT starts. A very large handler upload can outlive its token. P05 documents the rule.
+
+## Appendix D. Links and reading list
+
+- Read before editing. `AGENTS.md`, `research/02-mvp-scope.md`, `research/03-api/`, `research/06-architecture/`, and the installed `effect` package's `AGENTS.md`.
+- PRs that run `skills/how/SKILL.md` first. P05 and P11.
+- PRs that run `skills/interrogate/SKILL.md` before merge. P05.
+- PR that runs `skills/architect/SKILL.md`. P11, for the uploader store.
+- The trail per `skills/show-me-your-work/SKILL.md` is `research/decisions.tsv` for design decisions, and each owner's uncommitted `decisions.tsv` for its PR.
+- Arena artifacts live in `/tmp/arena-puppy-core/`, including the judge verdict `judge-astra.md`.
