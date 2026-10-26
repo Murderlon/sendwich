@@ -175,6 +175,14 @@ export const isReserved = (
 ): Effect.Effect<boolean, StorageFailure> =>
   store.head(manifestKey(key)).pipe(Effect.map((head) => head !== null));
 
+export const reservation = (
+  store: StoragePort,
+  key: string
+): Effect.Effect<Option.Option<Grant>, StorageFailure> =>
+  read(store, manifestKey(key), manifest).pipe(
+    Effect.map(Option.map((reserved) => reserved.grant))
+  );
+
 export const completed = (
   store: StoragePort,
   id: string

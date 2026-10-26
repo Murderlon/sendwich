@@ -2,6 +2,8 @@
 import { createServer } from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the live harness is a Node process that serves the router over node:http
 import type { IncomingMessage, ServerResponse } from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the live harness streams served files into node:http responses
+import { pipeline, Readable } from "node:stream";
 
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -203,10 +205,10 @@ const router = p.router({
       },
       maxFiles: 10,
     })
-    .authorize(() => {
-      say("hook authorize route=attachments");
+    .authorize(({ ctx }) => {
+      say(`hook authorize route=attachments session=${ctx.session ?? "none"}`);
 
-      return {};
+      return { owner: ctx.session };
     })
     .onUploaded(hook("attachments")),
   avatar: p
@@ -234,7 +236,52 @@ const router = p.router({
       return { session: ctx.session };
     })
     .onUploaded(hook("private")),
+  publicLogo: p
+    .route({ accept: ["image/svg+xml"], maxSize: "1MB" })
+    .authorize(publicAccess)
+    .onUploaded(hook("publicLogo")),
 });
+
+// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and serveFiles only hands the router's Promise to its caller
+const serveFiles = (request: Request, session: string | null) =>
+  router.serve(request, {
+    authorize: {
+      attachments: ({ claims, ctx }) => {
+        say(
+          `hook serve route=attachments owner=${claims.owner ?? "none"} session=${ctx.session ?? "none"}`
+        );
+
+        return claims.owner !== null && claims.owner === ctx.session;
+      },
+      avatar: publicAccess,
+      publicLogo: publicAccess,
+    },
+    context: () => ({ session }),
+  });
+
+if (flag("check-serve").length > 0) {
+  void serveFiles(new Request("http://127.0.0.1/"), null);
+  say(`serve map ok for mount ${storage.mount ?? "(none)"}`);
+}
+
+const isServed = (pathname: string) =>
+  storage.mount !== undefined && pathname.startsWith(`${storage.mount}/`);
+
+const streamOut = (response: Response, outgoing: ServerResponse) =>
+  Effect.callback<undefined>((resume) => {
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+
+    if (response.body === null) {
+      outgoing.end();
+      resume(Effect.undefined);
+
+      return;
+    }
+
+    pipeline(Readable.fromWeb(response.body), outgoing, () => {
+      resume(Effect.undefined);
+    });
+  });
 
 const filesOf = new Map<string, FilesApi<unknown>>(
   Object.entries(router.files)
@@ -359,9 +406,24 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
       method,
     });
 
+    const { pathname } = new URL(url);
+
+    if (isServed(pathname)) {
+      const served = yield* Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
+        () => serveFiles(request, sessionOf(incoming))
+      );
+
+      say(`response ${method} ${incoming.url ?? "/"} ${served.status}`);
+
+      yield* streamOut(served, outgoing);
+
+      return;
+    }
+
     const form =
       /^\/form\/(?<action>verify|verify-all|delete)\/(?<route>[^/?]+)$/u.exec(
-        new URL(url).pathname
+        pathname
       )?.groups;
 
     const response =

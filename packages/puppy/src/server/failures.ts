@@ -15,7 +15,8 @@ export type HookStage =
   | "key"
   | "onUploaded"
   | "onError"
-  | "formatError";
+  | "formatError"
+  | "serve";
 
 export class HookRejected extends Data.TaggedError("HookRejected")<{
   readonly stage: HookStage;

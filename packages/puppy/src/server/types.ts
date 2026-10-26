@@ -86,6 +86,10 @@ export interface PublicAccess {
   readonly [publicAccessTag]: true;
 }
 
+// SAFETY: the publicAccess brand is type-only; core recognizes this function by identity.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the brand exists only in the type system, so no runtime value can carry it
+export const publicAccess = Object.freeze(() => ({})) as PublicAccess;
+
 export interface AuthorizedRoute {
   readonly [authorized]: true;
 }
@@ -198,6 +202,25 @@ export interface FetchOptions<Ctx> {
   readonly context: () => MaybePromise<Ctx>;
 }
 
+export type ServeRule<Ctx, Claims> =
+  | PublicAccess
+  | ((args: {
+      readonly ctx: Ctx;
+      readonly claims: Claims;
+    }) => MaybePromise<boolean>);
+
+export interface ServeOptions<
+  Ctx,
+  Routes extends RouteMap,
+> extends FetchOptions<Ctx> {
+  readonly authorize: {
+    readonly [K in keyof Routes]?: ServeRule<
+      Ctx,
+      InferRoute<Routes[K]>["claims"]
+    >;
+  };
+}
+
 export interface Router<Ctx, Routes extends RouteMap, Data> {
   readonly $types?: {
     readonly context: Ctx;
@@ -211,6 +234,10 @@ export interface Router<Ctx, Routes extends RouteMap, Data> {
   readonly files: {
     readonly [K in keyof Routes]: FilesApi<InferRoute<Routes[K]>["claims"]>;
   };
+  readonly serve: (
+    request: Request,
+    options: ServeOptions<Ctx, Routes>
+  ) => Promise<Response>;
 }
 
 export type RouteConfig<R> =

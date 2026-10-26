@@ -17,11 +17,12 @@ import {
   defineRoute,
   registerRouter,
 } from "./route.js";
+import type { CoreServeOptions } from "./serve.js";
+import { compileServe, serveEffect } from "./serve.js";
 import { invokeUser, webCryptoLayer } from "./services.js";
 import { defineStorage } from "./storage.js";
 import type {
   FetchOptions,
-  PublicAccess,
   Puppy,
   PuppyOptions,
   RouteConfig,
@@ -76,6 +77,8 @@ export type {
   RouteMap,
   RouteOptions,
   Router,
+  ServeOptions,
+  ServeRule,
   StoredFile,
   UploadBody,
   UploadedFile,
@@ -173,14 +176,23 @@ export const createPuppy =
               layer
             ),
           files: filesApi(core, layer),
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and serve only hands the edge's Promise to the caller
+          serve: (request: Request, serveOptions: CoreServeOptions) =>
+            toPromise(
+              serveEffect(
+                core,
+                compileServe(core, serveOptions.authorize),
+                request,
+                invokeUser("context", serveOptions.context)
+              ),
+              layer
+            ),
         });
       },
     } as Puppy<Context, Data>;
   };
 
-// SAFETY: the publicAccess brand is type-only; core recognizes this function by identity.
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the brand exists only in the type system, so no runtime value can carry it
-export const publicAccess = Object.freeze(() => ({})) as PublicAccess;
+export { publicAccess } from "./types.js";
 
 export const routeConfig = <C, R extends RouteMap, D>(
   router: Router<C, R, D>
