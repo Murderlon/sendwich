@@ -82,53 +82,53 @@ Each live lane runs in its own worktree at the PR head. Drive through the skill 
 
 **Files.**
 
-- [ ] Create `packages/puppy/package.json` with subpath `exports` for `./server`, `./storage/fs`, `./storage/memory`, `./client`, `./dom`, `./image`, `./next`, `./node`, `./fastify`, and the `imports` entry `#protocol`.
-- [ ] Create `packages/puppy/tsconfig.json`, `packages/puppy/vitest.config.ts`, and one `index.ts` per entry directory exporting nothing yet.
-- [ ] Create `packages/puppy/test/smoke.test.ts`.
-- [ ] Edit `pnpm-workspace.yaml` to add catalog pins for `vitest`, `@effect/vitest`, `fast-check` and `@standard-schema/spec`, after the operator's C1 answer.
-- [ ] Edit `PROVENANCE.md` only if a config is borrowed.
+- [x] Create `packages/puppy/package.json` with subpath `exports` for `./server`, `./storage/fs`, `./storage/memory`, `./client`, `./dom`, `./image`, `./next`, `./node`, `./fastify`, and the `imports` entry `#protocol`. (c799674, 7b29443; ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-2/imports.txt)
+- [x] Create `packages/puppy/tsconfig.json`, `packages/puppy/vitest.config.ts`, and one `index.ts` per entry directory exporting nothing yet. (c799674; ~/.claude/orchestrate/puppy-mvp/evidence/p01/gate-full.txt)
+- [x] Create `packages/puppy/test/smoke.test.ts`. (c799674)
+- [x] Edit `pnpm-workspace.yaml` to add catalog pins for `vitest`, `@effect/vitest`, `fast-check` and `@standard-schema/spec`, after the operator's C1 answer. (c799674; vitest 5.0.5, @effect/vitest 4.0.0, fast-check 4.10.2, @standard-schema/spec 1.1.0)
+- [x] Edit `PROVENANCE.md` only if a config is borrowed. (no config borrowed; ~/.claude/orchestrate/puppy-mvp/evidence/p01/review.txt)
 
 **Build.**
 
-- [ ] Wire `build`, `typecheck` and `test` scripts in `packages/puppy/package.json` so turbo runs them.
-- [ ] Add one `it.effect` smoke test that runs `Effect.succeed(1)` through `@effect/vitest`.
+- [x] Wire `build`, `typecheck` and `test` scripts in `packages/puppy/package.json` so turbo runs them. (~/.claude/orchestrate/puppy-mvp/evidence/p01/turbo-tasks.json)
+- [x] Add one `it.effect` smoke test that runs `Effect.succeed(1)` through `@effect/vitest`. (~/.claude/orchestrate/puppy-mvp/evidence/p01/smoke-green.txt)
 
 **You see.**
 
-- [ ] `pnpm check && pnpm test && pnpm build` exits 0 and turbo lists `puppy#build`, `puppy#typecheck` and `puppy#test`.
+- [x] `pnpm check && pnpm test && pnpm build` exits 0 and turbo lists `puppy#build`, `puppy#typecheck` and `puppy#test`. (~/.claude/orchestrate/puppy-mvp/evidence/p01/root-gate.txt, ~/.claude/orchestrate/puppy-mvp/evidence/p01/turbo-tasks.json)
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] `packages/puppy/test/smoke.test.ts` passes, and fails when the expected value changes to 2. Run `pnpm --filter puppy test`.
+- [x] `packages/puppy/test/smoke.test.ts` passes, and fails when the expected value changes to 2. Run `pnpm --filter puppy test`. (~/.claude/orchestrate/puppy-mvp/evidence/p01/smoke-red.txt, ~/.claude/orchestrate/puppy-mvp/evidence/p01/planted-bugs.md)
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run `pnpm check && pnpm test && pnpm build` at trunk and head. Trunk has no package, so gate on head passing and trunk still passing. Save `gate.txt`. Pass when both exit 0.
-- [ ] Lane 2. Consumer harness imports each of the nine public subpaths. Save `imports.txt`. Pass when all nine imports resolve.
-- [ ] Lane 3. Consumer harness imports `puppy/#protocol` and `puppy/src/server/index.ts`. Save `private.txt`. Pass when both fail with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
-- [ ] Lane 4. Add `import "puppy/client"` inside `src/server/index.ts` and run `pnpm check`. Save `boundary.txt`. Pass when `puppy-boundaries` reports the import and the check exits non-zero.
-- [ ] Lane 5. Add a file `src/misc.ts` and run `pnpm check`. Save `known-zone.txt`. Pass when `puppy-boundaries/known-zone` fires.
-- [ ] Lane 6. Add `Effect.runPromise` in a test file and run `pnpm check`. Save `effect-tests.txt`. Pass when `effect-tests/no-manual-effect-runtime-in-tests` fires.
-- [ ] Lane 7. Add `Date.now()` in `src/server/index.ts` and run `pnpm check`. Save `diagnostic.txt`. Pass when `tsc` fails with the `globalDate` diagnostic.
-- [ ] Lane 8. Run `git commit` with a comment added to a source file. Save `hook.txt`. Pass when lefthook blocks the commit on `no-comments/no-comments`.
-- [ ] Lane 9. Consumer TypeScript project with `moduleResolution: NodeNext` runs `tsc --noEmit` over an import of `puppy/server`. Save `consumer-types.txt`. Pass when it exits 0.
-- [ ] Lane 10. Run `pnpm build` twice and diff `packages/puppy/dist`. Save `deterministic.txt`. Pass when the diff is empty.
+- [x] Lane 1. Regression lane against trunk. Run `pnpm check && pnpm test && pnpm build` at trunk and head. Trunk has no package, so gate on head passing and trunk still passing. Save `gate.txt`. Pass when both exit 0. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-1/gate.txt)
+- [x] Lane 2. Consumer harness imports each of the nine public subpaths. Save `imports.txt`. Pass when all nine imports resolve. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-2/imports.txt, recheck at 7b29443 ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-4/imports.txt)
+- [x] Lane 3. Consumer harness imports `puppy/#protocol` and `puppy/src/server/index.ts`. Save `private.txt`. Pass when both fail with `ERR_PACKAGE_PATH_NOT_EXPORTED`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-2/private.txt, recheck ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-4/private.txt)
+- [x] Lane 4. Add `import "puppy/client"` inside `src/server/index.ts` and run `pnpm check`. Save `boundary.txt`. Pass when `puppy-boundaries` reports the import and the check exits non-zero. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-3/boundary.txt)
+- [x] Lane 5. Add a file `src/misc.ts` and run `pnpm check`. Save `known-zone.txt`. Pass when `puppy-boundaries/known-zone` fires. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-3/known-zone.txt)
+- [x] Lane 6. Add `Effect.runPromise` in a test file and run `pnpm check`. Save `effect-tests.txt`. Pass when `effect-tests/no-manual-effect-runtime-in-tests` fires. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-3/effect-tests.txt)
+- [x] Lane 7. Add `Date.now()` in `src/server/index.ts` and run `pnpm check`. Save `diagnostic.txt`. Pass when `tsc` fails with the `globalDate` diagnostic. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-3/diagnostic.txt)
+- [x] Lane 8. Run `git commit` with a comment added to a source file. Save `hook.txt`. Pass when lefthook blocks the commit on `no-comments/no-comments`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-3/hook.txt)
+- [x] Lane 9. Consumer TypeScript project with `moduleResolution: NodeNext` runs `tsc --noEmit` over an import of `puppy/server`. Save `consumer-types.txt`. Pass when it exits 0. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-2/consumer-types.txt, recheck ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-4/consumer-types.txt)
+- [x] Lane 10. Run `pnpm build` twice and diff `packages/puppy/dist`. Save `deterministic.txt`. Pass when the diff is empty. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-2/deterministic.txt, recheck ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-4/deterministic.txt)
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Wall time of `pnpm check && pnpm test && pnpm build` with a warm turbo cache disabled (`--force`).
-- [ ] Probe. Run the gate five times at trunk and five at head, interleaved, with `hyperfine --runs 5`.
-- [ ] Baseline. Record the trunk median first.
-- [ ] Rule. A head median more than 30 seconds over the trunk median fails, since P01 adds one package.
+- [x] Metric. Wall time of `pnpm check && pnpm test && pnpm build` with a warm turbo cache disabled (`--force`). (~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-1/perf.txt)
+- [x] Probe. Run the gate five times at trunk and five at head, interleaved, with `hyperfine --runs 5`. (hyperfine via mise, alternating T5/H5 twice; ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-1/perf.txt)
+- [x] Baseline. Record the trunk median first. (trunk median 2.829 s)
+- [x] Rule. A head median more than 30 seconds over the trunk median fails, since P01 adds one package. (PASS, head median 4.128 s, +1.3 s)
 
 **Review gate.** None. P01 is not review-gated.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bugbot triage done.
-- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
-- [ ] The root appends P01 to the base-branch stack, and the operator lands it bottom-up.
+- [x] Root's clean verdict at the exact head SHA. (CLEAN at 7b29443: lanes 1-10 and perf PASS, Opus and Sol audits' finding fixed, fix round CLEAN ~/.claude/orchestrate/puppy-mvp/evidence/p01/worker-4/fix-diff-audit.txt)
+- [x] Bugbot triage done. (n/a, no PR under the operator's direct-to-main override)
+- [x] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`. (base main 79459d8, head 7b29443, no drift)
+- [x] The root appends P01 to the base-branch stack, and the operator lands it bottom-up. (operator override: root fast-forwards main to the verified head)
 
 ## Implement the shared protocol (P02)
 
