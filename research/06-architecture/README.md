@@ -109,7 +109,7 @@ Rejected:
 - We accept duplicate concurrent hooks in exchange for the documented at-least-once contract. Every response converges on the first durable result.
 - We accept keys that stay reserved after deletion or rejection in exchange for collision safety. A sweeper is post-MVP.
 - We accept a signing operation and a `url` call on every replay in exchange for refs that never arrive expired.
-- We accept that a route accepting `image/svg+xml` or `text/plain` rejects every upload until the text policy is decided, in exchange for never passing an unsniffed type.
+- We accept that SVG and plain text are recognized by a bounded text check rather than a full XML parse, in exchange for never passing an unsniffed type. Both are served as attachments (P02 reconciliation).
 - We accept buffering unknown-length SDK bodies under the route cap in exchange for keeping `Storage.put`'s exact-size argument. Handler uploads stay streamed.
 
 ## Alternatives considered
@@ -123,9 +123,23 @@ Rejected:
 
 PR owners record accepted deviations from this design here, with the acceptance source.
 
+### P02: `#protocol`
+
+Accepted by the P02 owner on 2026-10-26 under the program's autonomy grant. Each item has a row in `research/decisions.tsv`.
+
+- **SVG and text (open question 1).** A `text` signature carries an `xmlRoot`. `text/plain` (`xmlRoot: null`) needs strict UTF-8 with no C0 control except tab, LF, FF and CR, and no DEL. A UTF-8 sequence cut by the end of the window passes only when the file is longer than the window. `image/svg+xml` (`xmlRoot: "svg"`) needs the same text check, then an optional BOM, an optional XML declaration, any whitespace, comments and doctype (with an internal subset), then an `<svg` root followed by whitespace, `>` or `/`. A processing instruction, an upper-case root or UTF-16 does not match. Both classes serve as attachments. `image/*` still never matches SVG.
+- **Sniff windows.** `sniffWindow` is the largest magic offset plus length in the table, 12 bytes, with no 512-byte floor. Text checks read their own `textSniffWindow` of 4,096 bytes. `sniffLength(known)` tells the server how many leading bytes a declared type needs, so a PNG upload still buffers 12 bytes.
+- **`sniff` identifies.** `sniff(head, size)` returns the one `KnownType` the bytes are, or `null`. It replaces the sketch's `sniff(known, head): boolean`. Magic rows win over the SVG root, and the SVG root wins over plain text, because `%PDF-` and `GIF89a` are also valid text and every SVG is also text. The server's byte check is `sniff(head, size)?.type === grant.type`. `size` is the declared size, which the text check needs to tell a cut character from a truncated file.
+- **No Effect runtime in `#protocol`.** Protocol code is plain functions. It imports only `effect/Predicate` guards, which bundle to 134 bytes gzip. `Schema.decodeUnknownResult` of a three-field struct bundles to 22.6 KB gzip and a minimal `Effect.runPromise` to 7.5 KB, against a 12 KB `#protocol` budget and a 10 KB client budget.
+- **Decoders over JSON text.** Envelope and payload parsers are `Decoder` values run by `decodeJson(decoder, text)`. It returns `ParseResult` with `field: string | null`, where the field is a path such as `files[0].size`. The lint rule `anti-slop/no-unknown-parameters` bans `unknown` parameters, so decoders narrow the `Json` that `JSON.parse` produces. The sketch's `parseJson(value: unknown)` becomes the type predicate `isJson`. It rejects non-plain objects, cycles, accessors, symbol keys, `__proto__` keys and nesting past 64 levels, and `decodeJson` applies it to every body.
+- **Registry.** `video/mp4` joins the table, matched by `ftyp` at offset 4 plus a major brand at offset 8, because the P02 live lane sniffs a real MP4. Magic bytes drop the unused `null` wildcard. `MediaClass` drops the unused `archive`. `classPolicy` holds the inline and wildcard rules per class, so a wildcard `top/*` matches the rows under `top/` whose class allows wildcards, and only `vector` (SVG) opts out.
+- **Error table.** `errorPolicy` holds `status`, `retryable` and `carries` (`data`, `hint` or `none`) per code. Client-only codes (`network`, `transform`) have a `null` status instead of `0`. `ServerErrorCode`, `DataErrorCode` and `HintErrorCode` derive from the table, so no second list of codes exists. `WireError` is a union that carries `data` only for `forbidden` and `bad_input`, and an optional `hint` only for `too_large` and `invalid_type`.
+- **Restrictions.** `normalizeRestrictions` fails on a route `maxSize` beside an accept record, on a pattern listed twice after case normalization, on an empty accept, and on a `maxFiles` below 1. `parseSize` rejects any size that is not a whole number of bytes, such as `"1.1MiB"`.
+- **Optional input.** `AuthorizeRequest.input` and `TokenPayload.input` are `input?: Json | undefined`. They are absent when the route takes no input or the client sends none, so a Standard Schema that accepts `undefined` sees `undefined`, not `null`.
+
 ## Open questions and risks
 
-1. How should puppy verify SVG and text types? The research's `publicLogo` route accepts `image/svg+xml`, and the sketch rejects every such upload until a recognizer is chosen. The recommendation is an XML-root check for SVG and a strict UTF-8 check for `text/plain`, both served as attachments. P02 decides it, and the owner sees it in that PR.
+1. Resolved 2026-10-26 in P02 on the recommendation. SVG is recognized by an XML-root check and `text/plain` by a strict UTF-8 check of a bounded text window, both served as attachments. See the P02 entry under Implementation reconciliation.
 2. Resolved 2026-10-26. SDK `files.<route>.put` stays unservable for the MVP, with no claims, receipt or ref (D3).
 3. Deferred with direct uploads (D6): is a 10-minute token TTL long enough when `complete` arrives after a slow multi-gigabyte PUT?
 4. Resolved 2026-10-26. Tests that pass `async` hooks to the public Promise API carry a per-line `// @effect-diagnostics-next-line asyncFunction:off -- <reason>`. No tsconfig override.
