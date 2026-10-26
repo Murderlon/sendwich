@@ -21,15 +21,22 @@ import type { Meta, Snapshot } from "../../src/client/lifecycle.js";
 import { openUploader } from "../../src/client/store.js";
 import type { Reply, TransportPort } from "../../src/client/transport.js";
 import { Transport } from "../../src/client/transport.js";
-import type { Uploader } from "../../src/client/types.js";
+import type { Transform, Uploader } from "../../src/client/types.js";
 
 type Kind = "ok" | "type" | "size";
 
+type Via = "direct" | "listener";
+
 type Command =
   | { readonly kind: "add"; readonly files: readonly Kind[] }
-  | { readonly kind: "upload" }
+  | { readonly kind: "upload" | "reset"; readonly via: Via }
   | {
-      readonly kind: "cancel" | "retry" | "remove" | "network" | "succeed";
+      readonly kind: "cancel" | "retry" | "remove";
+      readonly pick: number;
+      readonly via: Via;
+    }
+  | {
+      readonly kind: "authorize" | "transformed" | "network" | "succeed";
       readonly pick: number;
     }
   | {
@@ -38,13 +45,20 @@ type Command =
       readonly status: 503 | 415;
     };
 
+interface Sequence {
+  readonly transform: boolean;
+  readonly commands: readonly Command[];
+}
+
 type Status = Snapshot["files"][number]["status"];
 
 interface ModelFile {
   readonly name: string;
+  readonly kind: Kind;
   readonly status: Status;
   readonly tries: number;
   readonly code: string | null;
+  readonly authorizing: number | null;
 }
 
 interface Model {
@@ -53,6 +67,9 @@ interface Model {
     readonly name: string;
     readonly reason: string;
   }[];
+  readonly batches: readonly (readonly string[])[];
+  readonly groups: readonly (readonly string[])[];
+  readonly waiting: boolean;
 }
 
 const concurrency = 2;
@@ -106,25 +123,90 @@ interface Pending {
   readonly done: Deferred.Deferred<Reply, UploadFailure>;
 }
 
-const grantsFor = (text: string) =>
+interface Authorizing {
+  readonly names: readonly string[];
+  readonly done: Deferred.Deferred<Reply>;
+}
+
+interface Preparing {
+  readonly name: string;
+  readonly release: () => void;
+}
+
+const without = <A>(list: A[], entry: A) => {
+  const index = list.indexOf(entry);
+
+  if (index !== -1) {
+    list.splice(index, 1);
+  }
+};
+
+const namesIn = (text: string) =>
   Result.match(decodeJson(authorizeRequest)(text), {
-    onFailure: () => reply(400, {}),
-    onSuccess: ({ files }) =>
-      reply(200, {
-        files: files.map(({ name }) => ({
-          id: `server-${name}`,
-          target: {
-            kind: "handler",
-            method: "PUT",
-            url: `${endpoint}?route=gallery`,
-          },
-          token: `token-${name}`,
-        })),
-      }),
+    onFailure: () => [],
+    onSuccess: ({ files }) => files.map(({ name }) => name),
   });
 
+const grantsFor = (names: readonly string[]) =>
+  reply(200, {
+    files: names.map((name) => ({
+      id: `server-${name}`,
+      target: {
+        kind: "handler",
+        method: "PUT",
+        url: `${endpoint}?route=gallery`,
+      },
+      token: `token-${name}`,
+    })),
+  });
+
+// oxlint-disable promise/avoid-new -- a transform held until the model releases it, or until the store aborts it, needs a Promise settled from outside
+const heldTransform =
+  (preparing: Preparing[]): Transform =>
+  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the transform contract returns a Promise
+  (file, { signal }) =>
+    // @effect-diagnostics-next-line newPromise:off -- the model releases the transform by hand, and the store's signal rejects it
+    new Promise<File>((resolve, reject) => {
+      const entry: Preparing = {
+        name: file.name,
+        release: () => {
+          without(preparing, entry);
+          resolve(file);
+        },
+      };
+
+      preparing.push(entry);
+      signal.addEventListener(
+        "abort",
+        () => {
+          without(preparing, entry);
+          reject(new Error("The store aborted the transform"));
+        },
+        { once: true }
+      );
+    });
+// oxlint-enable promise/avoid-new
+
 const fakeServer = () => {
-  const pending: Pending[] = [];
+  const puts: Pending[] = [];
+  const posts: Authorizing[] = [];
+  const preparing: Preparing[] = [];
+
+  const holdPost = (names: readonly string[]) =>
+    Effect.gen(function* holdAuthorize() {
+      const done = yield* Deferred.make<Reply>();
+      const entry = { done, names };
+
+      posts.push(entry);
+
+      return yield* Deferred.await(done).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            without(posts, entry);
+          })
+        )
+      );
+    });
 
   const port: TransportPort = {
     put: ({ file }) =>
@@ -132,12 +214,12 @@ const fakeServer = () => {
         const done = yield* Deferred.make<Reply, UploadFailure>();
         const entry = { done, name: file.name };
 
-        pending.push(entry);
+        puts.push(entry);
 
         return yield* Deferred.await(done).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              pending.splice(pending.indexOf(entry), 1);
+              without(puts, entry);
             })
           )
         );
@@ -148,10 +230,10 @@ const fakeServer = () => {
         : Effect.promise(
             // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
             () => request.text()
-          ).pipe(Effect.map(grantsFor)),
+          ).pipe(Effect.flatMap((text) => holdPost(namesIn(text)))),
   };
 
-  return { pending, port };
+  return { port, posts, preparing, puts, transform: heldTransform(preparing) };
 };
 
 const settle = Effect.repeat(
@@ -161,12 +243,28 @@ const settle = Effect.repeat(
   { times: 3 }
 );
 
+const active: ReadonlySet<Status> = new Set([
+  "preparing",
+  "queued",
+  "uploading",
+]);
+
+const statusOf = (files: readonly ModelFile[]) => {
+  if (files.some((file) => active.has(file.status))) {
+    return "busy";
+  }
+
+  return files.length === 0 || files.some((file) => file.status === "idle")
+    ? "idle"
+    : "done";
+};
+
 const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
   let free =
     concurrency - files.filter((file) => file.status === "uploading").length;
 
   return files.map((file) => {
-    if (file.status !== "queued" || free === 0) {
+    if (file.status !== "queued" || file.authorizing !== null || free === 0) {
       return file;
     }
 
@@ -176,18 +274,47 @@ const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
   });
 };
 
-const statusOf = (files: readonly ModelFile[]) => {
-  if (
-    files.some(
-      (file) => file.status === "queued" || file.status === "uploading"
-    )
-  ) {
-    return "busy";
+const startBatch = (model: Model, names: ReadonlySet<string>): Model => {
+  if (names.size === 0) {
+    return model;
   }
 
-  return files.length === 0 || files.some((file) => file.status === "idle")
-    ? "idle"
-    : "done";
+  const batch = model.batches.length;
+
+  return {
+    ...model,
+    batches: [
+      ...model.batches,
+      model.files
+        .filter((file) => names.has(file.name))
+        .map(({ name }) => name),
+    ],
+    files: model.files.map((file) =>
+      names.has(file.name)
+        ? {
+            ...file,
+            authorizing: batch,
+            code: null,
+            status: "queued",
+            tries: 0,
+          }
+        : file
+    ),
+  };
+};
+
+const namesWith = (model: Model, status: Status) =>
+  new Set(
+    model.files.flatMap((file) => (file.status === status ? [file.name] : []))
+  );
+
+const finish = (model: Model): Model => {
+  const started =
+    model.waiting && !model.files.some((file) => file.status === "preparing")
+      ? { ...startBatch(model, namesWith(model, "idle")), waiting: false }
+      : model;
+
+  return { ...started, files: pump(started.files) };
 };
 
 const change = (
@@ -196,9 +323,7 @@ const change = (
   to: (file: ModelFile) => ModelFile
 ): Model => ({
   ...model,
-  files: pump(
-    model.files.map((file) => (file.name === name ? to(file) : file))
-  ),
+  files: model.files.map((file) => (file.name === name ? to(file) : file)),
 });
 
 const failed =
@@ -210,27 +335,74 @@ const failed =
 
 const added = (
   model: Model,
-  files: readonly { readonly name: string; readonly kind: Kind }[]
+  files: readonly { readonly name: string; readonly kind: Kind }[],
+  transform: boolean
 ): Model => {
-  const passed = files.filter(({ kind }) => kind === "ok");
-  const slots = Math.max(0, maxFiles - model.files.length);
+  const passed = transform ? files : files.filter(({ kind }) => kind === "ok");
+  const accepted = passed.slice(0, Math.max(0, maxFiles - model.files.length));
 
   return {
+    ...model,
     files: [
       ...model.files,
-      ...passed.slice(0, slots).map(({ name }) => ({
+      ...accepted.map(({ kind, name }) => ({
+        authorizing: null,
         code: null,
+        kind,
         name,
-        status: "idle" as const,
+        status: transform ? ("preparing" as const) : ("idle" as const),
         tries: 0,
       })),
     ],
+    groups: transform
+      ? [...model.groups, accepted.map(({ name }) => name)]
+      : model.groups,
     rejections: [
-      ...files.flatMap(({ kind, name }) =>
-        kind === "ok" ? [] : [{ name, reason: kind }]
-      ),
-      ...passed.slice(slots).map(({ name }) => ({ name, reason: "count" })),
+      ...(transform
+        ? []
+        : files.flatMap(({ kind, name }) =>
+            kind === "ok" ? [] : [{ name, reason: kind }]
+          )),
+      ...passed
+        .slice(accepted.length)
+        .map(({ name }) => ({ name, reason: "count" })),
     ],
+  };
+};
+
+const transformed = (model: Model, preparing: Preparing | undefined): Model => {
+  const target = model.files.find(
+    (file) => file.name === preparing?.name && file.status === "preparing"
+  );
+
+  if (target === undefined) {
+    return model;
+  }
+
+  return target.kind === "ok"
+    ? change(model, target.name, (file) => ({ ...file, status: "idle" }))
+    : {
+        ...model,
+        files: model.files.filter((file) => file !== target),
+        rejections: [
+          ...model.rejections,
+          { name: target.name, reason: target.kind },
+        ],
+      };
+};
+
+const granted = (model: Model, post: Authorizing | undefined): Model => {
+  const batch = model.batches.findIndex(
+    (sent) => sent.join(",") === post?.names.join(",")
+  );
+
+  return {
+    ...model,
+    files: model.files.map((file) =>
+      file.authorizing === batch && batch !== -1
+        ? { ...file, authorizing: null }
+        : file
+    ),
   };
 };
 
@@ -261,63 +433,107 @@ const expected = (model: Model) => ({
   status: statusOf(model.files),
 });
 
+const authorizing = (model: Model) =>
+  model.batches
+    .filter((_names, batch) =>
+      model.files.some((file) => file.authorizing === batch)
+    )
+    .map((names) => names.join(","))
+    .toSorted();
+
+const transforming = (model: Model) =>
+  model.groups
+    .flatMap((group) => {
+      const first = group.find((name) =>
+        model.files.some(
+          (file) => file.name === name && file.status === "preparing"
+        )
+      );
+
+      return first === undefined ? [] : [first];
+    })
+    .toSorted();
+
 interface Step {
   readonly command: Command;
   readonly target: number;
   readonly added: readonly { readonly name: string; readonly kind: Kind }[];
   readonly put: Pending | undefined;
+  readonly post: Authorizing | undefined;
+  readonly preparing: Preparing | undefined;
 }
 
-const nextModel = (model: Model, step: Step): Model => {
+const uploaded = (model: Model): Model =>
+  model.files.some((file) => file.status === "preparing")
+    ? { ...model, waiting: true }
+    : startBatch(model, namesWith(model, "idle"));
+
+const canceled = (model: Model, target: ModelFile | undefined): Model =>
+  change(model, target?.name, (file) =>
+    active.has(file.status)
+      ? { ...file, authorizing: null, status: "canceled" }
+      : file
+  );
+
+const retried = (model: Model, target: ModelFile | undefined): Model =>
+  target?.status === "failed"
+    ? startBatch(model, new Set([target.name]))
+    : model;
+
+const nextModel = (model: Model, step: Step, transform: boolean): Model => {
   const target = model.files[step.target];
-  const name = step.put?.name;
+  const put = step.put?.name;
 
   switch (step.command.kind) {
     case "add": {
-      return added(model, step.added);
+      return added(model, step.added, transform);
     }
 
     case "upload": {
-      return change(model, undefined, (file) => file);
+      return uploaded(model);
+    }
+
+    case "reset": {
+      return { ...model, files: [], rejections: [] };
     }
 
     case "cancel": {
-      return change(model, target?.name, (file) =>
-        file.status === "queued" || file.status === "uploading"
-          ? { ...file, status: "canceled" }
-          : file
-      );
+      return canceled(model, target);
     }
 
     case "remove": {
       return {
         ...model,
-        files: pump(model.files.filter((file) => file !== target)),
+        files: model.files.filter((file) => file !== target),
       };
     }
 
     case "retry": {
-      return change(model, target?.name, (file) =>
-        file.status === "failed"
-          ? { ...file, code: null, status: "queued", tries: 0 }
-          : file
-      );
+      return retried(model, target);
+    }
+
+    case "authorize": {
+      return granted(model, step.post);
+    }
+
+    case "transformed": {
+      return transformed(model, step.preparing);
     }
 
     case "network": {
-      return change(model, name, failed("network"));
+      return change(model, put, failed("network"));
     }
 
     case "server": {
       return change(
         model,
-        name,
+        put,
         failed(step.command.status === 503 ? "server" : "invalid_type")
       );
     }
 
     case "succeed": {
-      return change(model, name, (file) => ({ ...file, status: "complete" }));
+      return change(model, put, (file) => ({ ...file, status: "complete" }));
     }
 
     default: {
@@ -326,16 +542,15 @@ const nextModel = (model: Model, step: Step): Model => {
   }
 };
 
-const queuedAll = (model: Model): Model => ({
-  ...model,
-  files: model.files.map((file) =>
-    file.status === "idle" ? { ...file, status: "queued" } : file
-  ),
-});
+interface Harness {
+  readonly uploader: Uploader<Json, Meta, Json>;
+  readonly perform: (via: Via, action: () => void) => Effect.Effect<void>;
+  readonly upload: () => void;
+}
 
 const drive = (
-  uploader: Uploader<Json, Meta, Json>,
-  { added: files, command, put, target }: Step
+  { perform, upload, uploader }: Harness,
+  { added: files, command, post, preparing, put, target }: Step
 ): Effect.Effect<unknown> => {
   const id = uploader.getSnapshot().files[target]?.id ?? "";
 
@@ -347,29 +562,42 @@ const drive = (
     }
 
     case "upload": {
-      return Effect.forkChild(
-        Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
-          () => uploader.upload()
-        ).pipe(Effect.ignore)
-      );
+      return perform(command.via, upload);
+    }
+
+    case "reset": {
+      return perform(command.via, () => {
+        uploader.reset();
+      });
     }
 
     case "cancel": {
-      return Effect.sync(() => {
+      return perform(command.via, () => {
         uploader.cancel(id);
       });
     }
 
     case "remove": {
-      return Effect.sync(() => {
+      return perform(command.via, () => {
         uploader.remove(id);
       });
     }
 
     case "retry": {
-      return Effect.sync(() => {
+      return perform(command.via, () => {
         uploader.retry(id);
+      });
+    }
+
+    case "authorize": {
+      return post === undefined
+        ? Effect.void
+        : Deferred.succeed(post.done, grantsFor(post.names));
+    }
+
+    case "transformed": {
+      return Effect.sync(() => {
+        preparing?.release();
       });
     }
 
@@ -413,7 +641,10 @@ const drive = (
   }
 };
 
-const runSequence = (commands: readonly Command[]) =>
+const picked = <A>(list: readonly A[], pick: number) =>
+  list[pick % Math.max(1, list.length)];
+
+const runSequence = ({ commands, transform }: Sequence) =>
   Effect.gen(function* sequence() {
     const server = fakeServer();
 
@@ -428,11 +659,80 @@ const runSequence = (commands: readonly Command[]) =>
       messages: defaultMessages,
       metaOf: () => ({}),
       route: "gallery",
-      transforms: [],
+      transforms: transform ? [server.transform] : [],
       url: endpoint,
     }).pipe(Effect.provideService(Transport, server.port));
 
-    let model: Model = { files: [], rejections: [] };
+    let armed: (() => void) | null = null;
+    let touches = 0;
+    let unsettled = 0;
+    const uploads: ReturnType<typeof uploader.upload>[] = [];
+
+    const watch = (upload: ReturnType<typeof uploader.upload>) =>
+      Effect.forkChild(
+        Effect.tryPromise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
+          () => upload
+        ).pipe(
+          Effect.ignore,
+          Effect.ensuring(
+            Effect.sync(() => {
+              unsettled -= 1;
+            })
+          )
+        )
+      );
+
+    uploader.subscribe(() => {
+      const action = armed;
+
+      armed = null;
+      action?.();
+    });
+
+    let seen = uploader.getSnapshot();
+
+    uploader.subscribe((snapshot) => {
+      seen = snapshot;
+    });
+
+    const harness: Harness = {
+      perform: (via, action) =>
+        Effect.gen(function* performCommand() {
+          const id = uploader.getSnapshot().files[0]?.id;
+
+          if (via === "listener" && id !== undefined) {
+            armed = action;
+            touches += 1;
+            uploader.setMeta(id, { touch: touches });
+          } else {
+            action();
+          }
+
+          if (armed !== null) {
+            armed = null;
+            action();
+          }
+
+          for (const upload of uploads.splice(0)) {
+            yield* watch(upload);
+          }
+        }),
+      upload: () => {
+        unsettled += 1;
+        uploads.push(uploader.upload());
+      },
+      uploader,
+    };
+
+    let model: Model = {
+      batches: [],
+      files: [],
+      groups: [],
+      rejections: [],
+      waiting: false,
+    };
+
     let named = 0;
 
     yield* settle;
@@ -450,38 +750,56 @@ const runSequence = (commands: readonly Command[]) =>
               }))
             : [],
         command,
-        put: server.pending[pick % Math.max(1, server.pending.length)],
+        post: picked(server.posts, pick),
+        preparing: picked(server.preparing, pick),
+        put: picked(server.puts, pick),
         target: pick % Math.max(1, model.files.length),
       };
 
       named += step.added.length;
 
-      yield* drive(uploader, step);
-      model = nextModel(
-        command.kind === "upload" ? queuedAll(model) : model,
-        step
-      );
+      yield* drive(harness, step);
+      model = finish(nextModel(model, step, transform));
       yield* settle;
 
+      const label = JSON.stringify(command);
+
+      expect(view(uploader.getSnapshot()), label).toStrictEqual(
+        expected(model)
+      );
       expect(
-        view(uploader.getSnapshot()),
-        JSON.stringify(command)
-      ).toStrictEqual(expected(model));
-      expect(
-        server.pending.map(({ name }) => name).toSorted(),
-        "one PUT in flight per uploading file"
+        server.puts.map(({ name }) => name).toSorted(),
+        `${label}: one PUT in flight per uploading file`
       ).toStrictEqual(
         model.files
           .filter((file) => file.status === "uploading")
           .map((file) => file.name)
           .toSorted()
       );
+      expect(
+        server.posts.map(({ names }) => names.join(",")).toSorted(),
+        `${label}: one POST in flight per batch with a file still authorizing`
+      ).toStrictEqual(authorizing(model));
+      expect(
+        server.preparing.map(({ name }) => name).toSorted(),
+        `${label}: one transform running per add with a file still preparing`
+      ).toStrictEqual(transforming(model));
+      expect(
+        seen,
+        `${label}: every listener saw the latest snapshot last`
+      ).toBe(uploader.getSnapshot());
+      expect(
+        statusOf(model.files) === "busy" ? 0 : unsettled,
+        `${label}: upload() settles once nothing is busy`
+      ).toBe(0);
     }
 
     uploader.destroy();
   });
 
 const pick = fc.nat({ max: 7 });
+
+const via = fc.constantFrom<Via>("direct", "listener");
 
 const command: fc.Arbitrary<Command> = fc.oneof(
   {
@@ -494,7 +812,14 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     }),
     weight: 3,
   },
-  { arbitrary: fc.constant({ kind: "upload" as const }), weight: 2 },
+  {
+    arbitrary: fc.record({ kind: fc.constant("upload" as const), via }),
+    weight: 2,
+  },
+  {
+    arbitrary: fc.record({ kind: fc.constant("reset" as const), via }),
+    weight: 1,
+  },
   {
     arbitrary: fc.record({
       kind: fc.constantFrom(
@@ -503,12 +828,20 @@ const command: fc.Arbitrary<Command> = fc.oneof(
         "remove" as const
       ),
       pick,
+      via,
     }),
-    weight: 3,
+    weight: 4,
+  },
+  {
+    arbitrary: fc.record({
+      kind: fc.constantFrom("authorize" as const, "transformed" as const),
+      pick,
+    }),
+    weight: 4,
   },
   {
     arbitrary: fc.record({ kind: fc.constant("network" as const), pick }),
-    weight: 5,
+    weight: 4,
   },
   {
     arbitrary: fc.record({ kind: fc.constant("succeed" as const), pick }),
@@ -526,25 +859,65 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 
 const uploading: readonly Command[] = [
   { files: ["ok", "ok", "ok"], kind: "add" },
-  { kind: "upload" },
+  { kind: "upload", via: "direct" },
+  { kind: "authorize", pick: 0 },
 ];
 
-const examples: (readonly [readonly Command[]])[] = [
+const examples: (readonly [Sequence])[] = [
   [
-    [
-      ...uploading,
-      { kind: "network", pick: 0 },
-      { kind: "network", pick: 0 },
-      { kind: "network", pick: 0 },
-      { kind: "retry", pick: 0 },
-    ],
+    {
+      commands: [
+        ...uploading,
+        { kind: "network", pick: 0 },
+        { kind: "network", pick: 0 },
+        { kind: "network", pick: 0 },
+        { kind: "retry", pick: 0, via: "direct" },
+      ],
+      transform: false,
+    },
   ],
-  [[...uploading, { kind: "server", pick: 1, status: 415 }]],
-  [[...uploading, { kind: "server", pick: 0, status: 503 }]],
+  [
+    {
+      commands: [...uploading, { kind: "server", pick: 1, status: 415 }],
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [...uploading, { kind: "server", pick: 0, status: 503 }],
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind: "cancel", pick: 0, via: "direct" },
+      ],
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok", "ok"], kind: "add" },
+        { kind: "cancel", pick: 1, via: "direct" },
+        { kind: "transformed", pick: 0 },
+      ],
+      transform: true,
+    },
+  ],
+  [
+    {
+      commands: [...uploading, { kind: "cancel", pick: 0, via: "listener" }],
+      transform: false,
+    },
+  ],
 ];
 
 interface Job {
-  readonly commands: readonly Command[];
+  readonly sequence: Sequence;
   readonly settle: (failure: string | null) => void;
 }
 
@@ -552,11 +925,11 @@ interface Job {
 const enqueue =
   (jobs: Queue.Queue<Job>) =>
   // oxlint-disable-next-line typescript/promise-function-async -- fast-check awaits each property run, and the queue worker settles it from the test fiber
-  (commands: readonly Command[]): Promise<void> =>
+  (sequence: Sequence): Promise<void> =>
     // @effect-diagnostics-next-line newPromise:off -- fast-check awaits each property run, and the queue worker settles it from the test fiber under TestClock
     new Promise((resolve, reject) => {
       Queue.offerUnsafe(jobs, {
-        commands,
+        sequence,
         settle: (failure) => {
           if (failure === null) {
             resolve();
@@ -574,23 +947,30 @@ const property = (jobs: Queue.Queue<Job>) =>
     () =>
       fc.assert(
         fc.asyncProperty(
-          fc.array(command, { maxLength: 24, minLength: 1 }),
+          fc.record({
+            commands: fc.array(command, {
+              maxLength: 24,
+              minLength: 1,
+              size: "max",
+            }),
+            transform: fc.boolean(),
+          }),
           enqueue(jobs)
         ),
-        { examples, numRuns: 500 }
+        { examples, numRuns: 1000 }
       )
   );
 
 describe("generated uploader model", () => {
   it.effect(
-    "matches the pure model after every add, upload, cancel, retry, remove and failure",
+    "matches the pure model when commands land at quiet points, while a batch authorizes, while a transform runs and from inside a listener",
     () =>
       Effect.gen(function* generated() {
         const jobs = yield* Queue.unbounded<Job>();
 
         yield* Queue.take(jobs).pipe(
           Effect.flatMap((job) =>
-            runSequence(job.commands).pipe(
+            runSequence(job.sequence).pipe(
               Effect.exit,
               Effect.flatMap((exit) =>
                 Effect.sync(() => {

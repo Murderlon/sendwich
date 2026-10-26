@@ -4,7 +4,7 @@
 
 ## Shape
 
-The snapshot is the `UploaderSnapshot` of `research/03-api/00-overview.md`: `{ files, rejections, error, status, progress, refs }`. `getSnapshot()` returns one object until the next change, so React's `useSyncExternalStore` can read it directly. The store keeps one record per file: the public `UploadFile` view, the `File` to send (the transformed one once a transform ran), the grant from authorize, and the time its upload started. `status`, `refs` and the aggregate `progress` are derived from the records on every change. They are never stored on their own.
+The snapshot is the `UploaderSnapshot` of `research/03-api/00-overview.md` plus the route config: `{ config, files, rejections, error, status, progress, refs }`. `config` is `null` until the config loads, so a binding such as P12's file input reads `accept` from the store instead of fetching it again. `getSnapshot()` returns one object until the next change, so React's `useSyncExternalStore` can read it directly. The store keeps one record per file: the public `UploadFile` view, the `File` to send (the transformed one once a transform ran), the grant from authorize, and the time its upload started. `status`, `refs` and the aggregate `progress` are derived from the records on every change. They are never stored on their own.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -37,16 +37,20 @@ Every transition checks the file's current status and does nothing when it does 
 
 ## Effect mapping
 
-- **State.** A `Ref` holds the records. `commit(transition)` applies a pure transition and runs the concurrency rule, then interrupts the jobs of files that left `preparing` or `uploading`, offers the files that start to the start queue, and notifies. All of that is synchronous, so a listener that calls a command cannot see a half-applied change. Listeners run first, then the internal waiters that `upload()` blocks on, so a one-shot sees its last progress before its scope closes.
+- **State.** A `Ref` holds the records and the loaded config. `commit(transition)` applies a pure transition and runs the concurrency rule, then interrupts the jobs of files that left `preparing` or `uploading`, offers the files that start to the start queue, and notifies. All of that is synchronous, so a listener that calls a command cannot see a half-applied change.
+- **Notification.** One notify loop runs at a time. A commit made from inside a listener does not notify on its own. The running loop stops the pass that the new snapshot superseded and starts a pass with the latest one, so no listener runs re-entrantly and every listener's last snapshot is the current one. Listeners run first, then the internal waiters that `upload()` blocks on, so a one-shot sees its last progress before its scope closes. A listener that throws does not stop the others or the waiters. Its error is rethrown in a microtask, the way a DOM event listener's error surfaces.
+- **Config.** Building the uploader sends nothing. The config fetch starts on the first `subscribe` or `add`, so a server render, which only reads `getSnapshot()`, gets the clean initial snapshot and starts no request or retry timer. A `config` option is parsed when the uploader is built and is on the first snapshot. `reset` keeps the loaded config.
 - **Concurrency.** While fewer than `concurrency` files are `uploading`, the first granted `queued` file in list order starts. The rule lives in the state, not in a `Semaphore`, because Effect's semaphore lets a new taker overtake a waiter. The model test can then predict the exact order. A dispatcher fiber takes each started file from an unbounded `Queue` and forks its PUT. The PUT first checks that its file is still `uploading` with the same grant, so a file canceled before dispatch sends nothing.
 - **Admission.** `add` and `upload()` share a one-permit lock. `add` takes it as it is called and holds it until the files are in the list, so `add(files); upload()` uploads those files even while the config is still loading.
+- **Batches.** A batch races its own files. When `cancel`, `remove` or `reset` leaves none of them `queued` or `idle`, the batch fiber is interrupted, which aborts the `onBeforeUpload` signal or the authorize POST, and `upload()` settles from the current files.
+- **Transforms.** `add` runs its files' transforms one at a time in list order. Before each one it reads the file's current status and skips a file that is no longer `preparing`, so a file canceled or removed while an earlier transform runs never starts its own, and `autoUpload` still queues the rest.
 - **Fibers.** Each file's prepare or PUT runs in a `FiberMap` keyed by file id. `cancel`, `remove`, `reset` and a `maxFiles: 1` replacement interrupt that one fiber, and the interruption aborts the XHR or the fetch body. Batches, the config fetch, the dispatcher, commands and progress timers run in a `FiberSet`. Both live in one `Scope`, which `destroy()` closes. `destroy()` also drops the listeners, makes later commands no-ops, and rejects a pending `upload()` with an `AbortError`.
 - **Retry.** `Effect.retry` with `Schedule.exponential("1 second")`, `times: attempts - 1`, `while: error.retryable`. Network, timeout and 5xx failures are retryable. Every 4xx code carries `retryable: false`, as does a key collision. The authorize POST uses the same schedule. The grant stays valid across PUT retries, because the server's receipts make a repeated PUT with one token safe.
 - **Time.** Backoff sleeps, progress timers and the start times used for `bytesPerSecond` all go through `Clock`. The store captures its context when it is built, and the plain methods run commands with `Effect.runForkWith`. A test that builds the store inside `it.effect` therefore drives every timer with `TestClock`.
 
 ## Progress
 
-The transport reports bytes per file. Those land in a map that is not part of the snapshot. Progress is emitted with a leading and trailing throttle of 100 ms, like uppy's throttled total progress. The first report commits at once, later reports inside the window set a dirty flag, and the timer commits once at the end of the window. Status changes commit immediately and carry the latest bytes. Progress therefore emits at most ten snapshots a second, whatever the concurrency.
+The transport reports bytes per file. Those land in a map that is not part of the snapshot. A file's reported bytes never go backwards within one upload. An automatic retry that resends the body keeps showing the highest count reached so far until the new attempt passes it. Progress is emitted with a leading and trailing throttle of 100 ms, like uppy's throttled total progress. The first report commits at once, later reports inside the window set a dirty flag, and the timer commits once at the end of the window. Status changes commit immediately and carry the latest bytes. Progress therefore emits at most ten snapshots a second, whatever the concurrency.
 
 ## One-shot and uploader share one path
 
@@ -55,6 +59,7 @@ The transport reports bytes per file. Those land in a map that is not part of th
 ## Beyond `research/03-api/`
 
 - `uploader.upload()` also resolves `rejections`, matching the P07 one-shot result.
+- The snapshot carries `config: RestrictionConfig | null`.
 - `messages` lives on `createClient` as 04 shows, and the one-shot uses it too.
 - `retry.backoff` accepts only `"exponential"`. Its base is one second and it has no jitter.
 - `preview` and `sourceAccept` are left for P16 and P12, which consume them. `preview` stays `null`.

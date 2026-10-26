@@ -43,6 +43,7 @@ export interface Tracked {
 }
 
 export interface State {
+  readonly config: RestrictionConfig | null;
   readonly files: readonly Tracked[];
   readonly rejections: readonly Rejection[];
   readonly error: UploadError<Json> | null;
@@ -60,7 +61,12 @@ export interface Started {
   readonly grant: Grant;
 }
 
-export const initial: State = { error: null, files: [], rejections: [] };
+export const initial: State = {
+  config: null,
+  error: null,
+  files: [],
+  rejections: [],
+};
 
 const zero: Progress = {
   bytesPerSecond: 0,
@@ -203,7 +209,7 @@ export const admit = (
   const replace = config.maxFiles === 1 && accepted.length > 0;
 
   return {
-    error: state.error,
+    ...state,
     files: [
       ...(replace ? [] : state.files),
       ...accepted.map(({ file, id, meta }): Tracked => ({
@@ -449,8 +455,18 @@ export const failBatch = (state: State, error: UploadError<Json>): State => ({
   error,
 });
 
-export const clearError = (state: State): State =>
-  state.error === null ? state : { ...state, error: null };
+export const configured = (state: State, config: RestrictionConfig): State => ({
+  ...state,
+  config,
+  error: null,
+});
+
+export const reset = (state: State): State =>
+  state.files.length === 0 &&
+  state.rejections.length === 0 &&
+  state.error === null
+    ? state
+    : { ...initial, config: state.config };
 
 interface Share {
   readonly loaded: number;
@@ -537,6 +553,7 @@ export const snapshotOf = (
   const progress = aggregate(files);
 
   return {
+    config: state.config,
     error: state.error,
     files,
     progress:

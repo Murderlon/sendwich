@@ -6,15 +6,17 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { createClient } from "puppy/client";
 import type { Uploader, UploaderSnapshot } from "puppy/client";
 import { createPuppy, PuppyError, routeConfig } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
-import { expectTypeOf } from "vitest";
+import { expectTypeOf, vi } from "vitest";
 
 import type { UploadFailure } from "../../src/client/failure.js";
+import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
 import type { StoreOptions } from "../../src/client/store.js";
 import { openUploader } from "../../src/client/store.js";
@@ -160,7 +162,52 @@ const heldUntilAborted = (signal: AbortSignal): Promise<Response> =>
       { once: true }
     );
   });
+
+const gate = <A>() => {
+  const opened: ((value: A) => void)[] = [];
+
+  // @effect-diagnostics-next-line newPromise:off -- a transform the test releases by hand needs a Promise it resolves later
+  const promise = new Promise<A>((resolve) => {
+    opened.push(resolve);
+  });
+
+  return {
+    open: (value: A) => {
+      for (const resolve of opened) {
+        resolve(value);
+      }
+    },
+    promise,
+  };
+};
 // oxlint-enable promise/avoid-new
+
+const quiet = Effect.repeat(Effect.yieldNow, { times: 20 });
+
+const grantOne = (request: Request) =>
+  Effect.succeed<Reply>({
+    etag: null,
+    status: 200,
+    text: JSON.stringify(
+      request.method === "GET"
+        ? {
+            gallery: {
+              accept: [{ maxSize: 10_000, pattern: "image/png" }],
+              inputRequired: false,
+              maxFiles: 1,
+            },
+          }
+        : {
+            files: [
+              {
+                id: "server-1",
+                target: { kind: "handler", method: "PUT", url: endpoint },
+                token: "token",
+              },
+            ],
+          }
+    ),
+  });
 
 const storeOptions = (route: string): StoreOptions => ({
   attempts: 3,
@@ -569,34 +616,7 @@ describe("upload.<route>.uploader", () => {
             Effect.sync(() => puts.push(put)).pipe(
               Effect.andThen(Deferred.await(done))
             ),
-          send: (request) =>
-            Effect.succeed({
-              etag: null,
-              status: 200,
-              text: JSON.stringify(
-                request.method === "GET"
-                  ? {
-                      gallery: {
-                        accept: [{ maxSize: 10_000, pattern: "image/png" }],
-                        inputRequired: false,
-                        maxFiles: 1,
-                      },
-                    }
-                  : {
-                      files: [
-                        {
-                          id: "server-1",
-                          target: {
-                            kind: "handler",
-                            method: "PUT",
-                            url: endpoint,
-                          },
-                          token: "token",
-                        },
-                      ],
-                    }
-              ),
-            }),
+          send: grantOne,
         })
       );
 
@@ -654,9 +674,9 @@ describe("upload.<route>.uploader", () => {
         });
 
         avatar.subscribe(({ files }) => {
-          const status = files[0]?.status ?? "none";
+          const status = files[0]?.status;
 
-          if (statuses.at(-1) !== status) {
+          if (status !== undefined && statuses.at(-1) !== status) {
             statuses.push(status);
           }
         });
@@ -807,6 +827,10 @@ describe("upload.<route>.uploader", () => {
         config: routeConfig(router).gallery,
       });
 
+      expect(uploader.getSnapshot().config).toStrictEqual(
+        routeConfig(router).gallery
+      );
+
       uploader.add([pngFile("a.png")]);
 
       expect(
@@ -817,5 +841,337 @@ describe("upload.<route>.uploader", () => {
 
       expect(requests).toStrictEqual(["POST 200", "PUT 200"]);
     })
+  );
+
+  it.effect(
+    "sends nothing and keeps the clean initial snapshot until the first subscribe, then shows the route config",
+    () =>
+      Effect.gen(function* serverRender() {
+        const sent: string[] = [];
+
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+        const { requests, router, upload } = setup("u1", (request, forward) => {
+          sent.push(request.method);
+
+          return forward(request);
+        });
+
+        const relative = createClient<typeof router>().gallery.uploader();
+        const uploader = upload.gallery.uploader();
+        const rendered = uploader.getSnapshot();
+
+        yield* quiet;
+
+        const clean = {
+          config: null,
+          error: null,
+          files: [],
+          progress: {
+            bytesPerSecond: 0,
+            eta: null,
+            loaded: 0,
+            percent: 0,
+            total: 0,
+          },
+          refs: [],
+          rejections: [],
+          status: "idle",
+        };
+
+        expect(relative.getSnapshot()).toStrictEqual(clean);
+        expect(rendered).toStrictEqual(clean);
+        expect(uploader.getSnapshot()).toBe(rendered);
+        expect(sent).toStrictEqual([]);
+
+        const loaded = yield* until(uploader, ({ config }) => config !== null);
+
+        expect(loaded.config).toStrictEqual(routeConfig(router).gallery);
+        expect(requests).toStrictEqual(["GET 200"]);
+      })
+  );
+
+  it.effect(
+    "aborts the authorize POST and settles upload() when cancel, remove or reset empties the batch",
+    () =>
+      Effect.gen(function* emptyBatch() {
+        const commands = {
+          cancel: (
+            uploader: Uploader<unknown, unknown, unknown>,
+            id: string
+          ) => {
+            uploader.cancel(id);
+          },
+          remove: (
+            uploader: Uploader<unknown, unknown, unknown>,
+            id: string
+          ) => {
+            uploader.remove(id);
+          },
+          reset: (uploader: Uploader<unknown, unknown, unknown>) => {
+            uploader.reset();
+          },
+        };
+
+        const outcomes: unknown[] = [];
+
+        for (const [name, command] of Object.entries(commands)) {
+          const signals: AbortSignal[] = [];
+
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+          const { upload } = setup("u1", (request, forward) => {
+            if (request.method === "POST") {
+              signals.push(request.signal);
+
+              return heldUntilAborted(request.signal);
+            }
+
+            return forward(request);
+          });
+
+          const uploader = upload.gallery.uploader();
+
+          uploader.add([pngFile("a.png")]);
+
+          const added = yield* until(
+            uploader,
+            ({ files }) => files.length === 1
+          );
+
+          const done = yield* Effect.forkChild(run(uploader.upload));
+
+          yield* poll(() => signals.length === 1);
+          command(uploader, added.files[0]?.id ?? "");
+
+          const result = yield* Fiber.join(done);
+
+          outcomes.push({
+            aborted: signals.map((signal) => signal.aborted),
+            command: name,
+            files: uploader.getSnapshot().files.map((file) => file.status),
+            result,
+          });
+        }
+
+        const settled = {
+          completed: [],
+          error: null,
+          failed: [],
+          rejections: [],
+        };
+
+        expect(outcomes).toStrictEqual([
+          {
+            aborted: [true],
+            command: "cancel",
+            files: ["canceled"],
+            result: settled,
+          },
+          { aborted: [true], command: "remove", files: [], result: settled },
+          { aborted: [true], command: "reset", files: [], result: settled },
+        ]);
+      })
+  );
+
+  it.effect(
+    "delivers the latest snapshot last to every listener when a listener cancels during a notification",
+    () =>
+      Effect.gen(function* cancelInListener() {
+        const { requests, upload } = setup();
+        const uploader = upload.gallery.uploader();
+        const statuses: string[] = [];
+        let last = uploader.getSnapshot();
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file?.status === "uploading") {
+            uploader.cancel(file.id);
+          }
+        });
+
+        uploader.subscribe((snapshot) => {
+          last = snapshot;
+
+          const status = snapshot.files[0]?.status;
+
+          if (status !== undefined && statuses.at(-1) !== status) {
+            statuses.push(status);
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+        yield* run(uploader.upload);
+
+        expect(statuses).toStrictEqual(["idle", "queued", "canceled"]);
+        expect(last).toBe(uploader.getSnapshot());
+        expect(requests).toStrictEqual(["GET 200", "POST 200"]);
+      })
+  );
+
+  it.effect(
+    "skips a file canceled while an earlier transform runs and still auto-uploads the rest",
+    () =>
+      Effect.gen(function* cancelWhilePreparing() {
+        const { requests, upload } = setup();
+        const started: string[] = [];
+        const first = gate<File>();
+
+        const uploader = upload.gallery.uploader({
+          autoUpload: true,
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the transform hands back a gate's Promise
+          transform: (file) => {
+            started.push(file.name);
+
+            return file.name === "a.png" ? first.promise : gate<File>().promise;
+          },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* poll(() => started.length === 1);
+        uploader.cancel(uploader.getSnapshot().files[1]?.id);
+        first.open(pngFile("a.png"));
+
+        const done = yield* until(uploader, ({ status }) => status === "done");
+
+        expect(
+          done.files.map(({ name, status }) => ({ name, status }))
+        ).toStrictEqual([
+          { name: "a.png", status: "complete" },
+          { name: "b.png", status: "canceled" },
+        ]);
+        expect(started).toStrictEqual(["a.png"]);
+        expect(requests).toStrictEqual(["GET 200", "POST 200", "PUT 200"]);
+      })
+  );
+
+  it.effect(
+    "rethrows a throwing listener's error in a microtask and still notifies the rest and settles upload()",
+    () =>
+      Effect.gen(function* throwingListener() {
+        const thrown: unknown[] = [];
+        const scheduled = globalThis.queueMicrotask;
+
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi
+              .spyOn(globalThis, "queueMicrotask")
+              .mockImplementation((task) => {
+                scheduled(() => {
+                  const ran = Result.try(task);
+
+                  if (Result.isFailure(ran)) {
+                    thrown.push(ran.failure);
+                  }
+                });
+              })
+          ),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+            })
+        );
+
+        const { upload } = setup();
+        const uploader = upload.gallery.uploader();
+        const broke = new Error("the listener broke");
+        let after = "none";
+
+        uploader.subscribe(({ status }) => {
+          if (status === "done") {
+            throw broke;
+          }
+        });
+
+        uploader.subscribe(({ status }) => {
+          after = status;
+        });
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const result = yield* run(uploader.upload);
+
+        yield* quiet;
+
+        expect(result.completed.map((file) => file.name)).toStrictEqual([
+          "a.png",
+        ]);
+        expect(after).toBe("done");
+        expect(thrown).toStrictEqual([broke]);
+      })
+  );
+
+  it.effect(
+    "keeps a file's progress from going backwards while an automatic retry resends it",
+    () =>
+      Effect.gen(function* monotoneRetry() {
+        const puts: {
+          readonly put: Put;
+          readonly done: Deferred.Deferred<Reply, UploadFailure>;
+        }[] = [];
+
+        const uploader = yield* openUploader(storeOptions("gallery")).pipe(
+          Effect.provideService(Transport, {
+            put: (put) =>
+              Effect.gen(function* holdPut() {
+                const done = yield* Deferred.make<Reply, UploadFailure>();
+
+                puts.push({ done, put });
+
+                return yield* Deferred.await(done);
+              }),
+            send: grantOne,
+          })
+        );
+
+        const loaded: number[] = [];
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (
+            file?.status === "uploading" &&
+            loaded.at(-1) !== file.progress.loaded
+          ) {
+            loaded.push(file.progress.loaded);
+          }
+        });
+
+        const attempt = (index: number) =>
+          poll(() => puts.length > index).pipe(
+            Effect.flatMap(() => Effect.fromNullishOr(puts[index])),
+            Effect.orDie
+          );
+
+        uploader.add([pngFile("big.png", new Uint8Array(2000))]);
+
+        const done = yield* Effect.forkChild(run(uploader.upload));
+        const dropped = yield* attempt(0);
+
+        dropped.put.onLoaded(1500);
+        yield* Deferred.fail(dropped.done, networkFailure);
+        yield* TestClock.adjust("1 second");
+
+        const resent = yield* attempt(1);
+
+        resent.put.onLoaded(500);
+        yield* TestClock.adjust("100 millis");
+        resent.put.onLoaded(2000);
+        yield* Deferred.succeed(resent.done, {
+          etag: null,
+          status: 200,
+          text: JSON.stringify({
+            id: "server-1",
+            key: "gallery/big.png",
+            ref: "ref.big",
+            result: null,
+            url: null,
+          }),
+        });
+
+        const result = yield* Fiber.join(done);
+
+        expect(loaded).toStrictEqual([0, 1500, 2000]);
+        expect(result.completed.map((file) => file.name)).toStrictEqual([
+          "big.png",
+        ]);
+      })
   );
 });

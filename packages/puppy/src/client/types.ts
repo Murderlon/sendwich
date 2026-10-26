@@ -109,6 +109,7 @@ export type Messages = {
 };
 
 export interface UploaderSnapshot<Result, Meta, Data> {
+  readonly config: RestrictionConfig | null;
   readonly files: readonly UploadFile<Result, Meta, Data>[];
   readonly rejections: readonly Rejection[];
   readonly error: UploadError<Data> | null;

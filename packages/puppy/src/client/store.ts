@@ -32,9 +32,9 @@ import {
   admit,
   asFile,
   cancel,
-  clearError,
   clearRejections,
   complete,
+  configured,
   dismissRejection,
   fail,
   failBatch,
@@ -46,6 +46,7 @@ import {
   queue,
   refuseBatch,
   remove,
+  reset,
   setMeta,
   snapshotOf,
   unqueue,
@@ -145,11 +146,29 @@ export const openStore = Effect.fnUntraced(function* openStore(
   const loaded = new Map<string, number>();
   const configLock = yield* Semaphore.make(1);
   const admission = yield* Semaphore.make(1);
-  const restrictions = yield* Ref.make(Option.none<RestrictionConfig>());
+
+  const givenConfig = Schema.decodeUnknownEffect(routeConfigJson)({
+    [options.route]: options.config,
+  }).pipe(
+    Effect.flatMap((all) => Effect.fromOption(Record.get(all, options.route))),
+    Effect.mapError(() =>
+      serverFailure(
+        `The config option for "${options.route}" is not a puppy route config. Pass routeConfig(router).${options.route} from the server.`
+      )
+    )
+  );
+
+  const start: State =
+    options.config === undefined
+      ? initial
+      : {
+          ...initial,
+          config: Option.getOrNull(yield* Effect.option(givenConfig)),
+        };
 
   const held = yield* Ref.make<Held>({
-    snapshot: snapshotOf(initial, null),
-    state: initial,
+    snapshot: snapshotOf(start, null),
+    state: start,
   });
 
   let notified = Ref.getUnsafe(held).snapshot;
@@ -166,18 +185,42 @@ export const openStore = Effect.fnUntraced(function* openStore(
     Predicate.isFunction(options.input) ? options.input() : options.input
   );
 
-  const notify = Effect.sync(() => {
-    const { snapshot } = current();
+  let notifying = false;
 
-    if (snapshot === notified) {
+  const deliver = (listener: Listener, snapshot: Snapshot) => {
+    const delivered = Result.try(() => {
+      listener(snapshot);
+    });
+
+    if (Result.isFailure(delivered)) {
+      queueMicrotask(() => {
+        throw delivered.failure;
+      });
+    }
+  };
+
+  const notify = Effect.sync(() => {
+    if (notifying) {
       return;
     }
 
-    notified = snapshot;
+    notifying = true;
 
-    for (const listener of [...listeners, ...waiters]) {
-      listener(snapshot);
+    while (current().snapshot !== notified) {
+      const { snapshot } = current();
+
+      notified = snapshot;
+
+      for (const listener of [...listeners, ...waiters]) {
+        if (current().snapshot !== snapshot) {
+          break;
+        }
+
+        deliver(listener, snapshot);
+      }
     }
+
+    notifying = false;
   });
 
   const commit = (
@@ -257,7 +300,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
   const report = (id: string, bytes: number) =>
     Effect.suspend(() => {
-      loaded.set(id, bytes);
+      loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
 
       if (cooling) {
         dirty = true;
@@ -289,11 +332,6 @@ export const openStore = Effect.fnUntraced(function* openStore(
       const attempts = yield* Ref.make(0);
 
       const outcome = yield* Ref.update(attempts, (count) => count + 1).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            loaded.set(id, 0);
-          })
-        ),
         Effect.andThen(
           transport.put({
             file,
@@ -361,38 +399,22 @@ export const openStore = Effect.fnUntraced(function* openStore(
   );
 
   const loadConfig = configLock.withPermits(1)(
-    Ref.get(restrictions).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () =>
-            (options.config === undefined
-              ? endpointOf(options.url).pipe(
-                  Effect.flatMap((endpoint) =>
-                    fetchConfig(options.cache, endpoint, options.route)
-                  ),
-                  Effect.retry(policy)
-                )
-              : Schema.decodeUnknownEffect(routeConfigJson)({
-                  [options.route]: options.config,
-                }).pipe(
-                  Effect.flatMap((all) =>
-                    Effect.fromOption(Record.get(all, options.route))
-                  ),
-                  Effect.mapError(() =>
-                    serverFailure(
-                      `The config option for "${options.route}" is not a puppy route config. Pass routeConfig(router).${options.route} from the server.`
-                    )
-                  )
-                )
-            ).pipe(
-              Effect.tap((config) =>
-                Ref.set(restrictions, Option.some(config))
-              ),
-              Effect.tap(() => commit(clearError))
-            ),
-          onSome: Effect.succeed,
-        })
-      )
+    Effect.suspend(() =>
+      Option.match(Option.fromNullishOr(current().state.config), {
+        onNone: () =>
+          (options.config === undefined
+            ? endpointOf(options.url).pipe(
+                Effect.flatMap((endpoint) =>
+                  fetchConfig(options.cache, endpoint, options.route)
+                ),
+                Effect.retry(policy)
+              )
+            : givenConfig
+          ).pipe(
+            Effect.tap((config) => commit((state) => configured(state, config)))
+          ),
+        onSome: Effect.succeed,
+      })
     )
   );
 
@@ -480,11 +502,6 @@ export const openStore = Effect.fnUntraced(function* openStore(
       )
     );
 
-  const startBatch = (ids: ReadonlySet<string>) =>
-    commit((state) => queue(state, ids)).pipe(
-      Effect.andThen(FiberSet.run(tasks, batch(ids)))
-    );
-
   const waitFor = (ready: (snapshot: Snapshot) => boolean) =>
     Effect.callback<Snapshot>((resume) => {
       const waiter = (snapshot: Snapshot) => {
@@ -501,6 +518,26 @@ export const openStore = Effect.fnUntraced(function* openStore(
         waiters.delete(waiter);
       });
     });
+
+  const emptied = (ids: ReadonlySet<string>) =>
+    waitFor(
+      ({ files }) =>
+        !files.some(
+          (view) =>
+            ids.has(view.id) &&
+            (view.status === "queued" || view.status === "idle")
+        )
+    );
+
+  const startBatch = (ids: ReadonlySet<string>) =>
+    commit((state) => queue(state, ids)).pipe(
+      Effect.andThen(
+        FiberSet.run(
+          tasks,
+          batch(ids).pipe(Effect.raceFirst(emptied(ids)), Effect.asVoid)
+        )
+      )
+    );
 
   const admitFiles = (files: readonly File[]) =>
     Effect.gen(function* admitIncoming() {
@@ -546,13 +583,15 @@ export const openStore = Effect.fnUntraced(function* openStore(
         admitFiles(files)
       );
 
-      for (const { file, view } of current().state.files) {
-        if (added.has(view.id) && view.status === "preparing") {
-          yield* FiberMap.run(
-            jobs,
-            view.id,
-            prepare(view.id, file, config)
-          ).pipe(Effect.flatMap(Fiber.await));
+      for (const id of added) {
+        const target = current().state.files.find(
+          ({ view }) => view.id === id && view.status === "preparing"
+        );
+
+        if (target !== undefined) {
+          yield* FiberMap.run(jobs, id, prepare(id, target.file, config)).pipe(
+            Effect.flatMap(Fiber.await)
+          );
         }
       }
 
@@ -632,7 +671,14 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     run(store.command(transition));
   };
 
-  run(store.prefetch);
+  let primed = false;
+
+  const prime = () => {
+    if (!primed) {
+      primed = true;
+      run(store.prefetch);
+    }
+  };
 
   const uploader: Uploader<Json, Meta, Json> = {
     add: (files) => {
@@ -663,7 +709,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
       command((state) => remove(state, id));
     },
     reset: () => {
-      command(() => initial);
+      command(reset);
     },
     retry: (id) => {
       run(store.retry(id));
@@ -673,6 +719,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     },
     subscribe: (listener) => {
       store.listeners.add(listener);
+      prime();
 
       return () => {
         store.listeners.delete(listener);
