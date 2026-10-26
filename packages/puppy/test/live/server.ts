@@ -16,8 +16,9 @@ import {
   defineStorage,
   PuppyError,
   publicAccess,
+  RefError,
 } from "puppy/server";
-import type { ObjectHead, PutOptions, Storage } from "puppy/server";
+import type { FilesApi, ObjectHead, PutOptions, Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 const args = process.argv.slice(2);
@@ -302,7 +303,7 @@ const router = p.router({
     .authorize(() => {
       say("hook authorize route=avatar");
 
-      return {};
+      return { userId: "live-user" };
     })
     .onUploaded(hook("avatar")),
   collide: p
@@ -323,6 +324,87 @@ const router = p.router({
     })
     .onUploaded(hook("private")),
 });
+
+const filesOf = new Map<string, FilesApi<unknown>>(
+  Object.entries(router.files)
+);
+
+const settle = <Args extends readonly unknown[], A>(
+  fn: (...params: Args) => Promise<A>,
+  ...params: Args
+) =>
+  Effect.tryPromise({
+    catch: (cause) => new HarnessFailure({ cause }),
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the files API's Promise to Effect
+    try: () => fn(...params),
+  });
+
+const formAction = (
+  action: string,
+  files: FilesApi<unknown>,
+  form: FormData
+): Effect.Effect<unknown, HarnessFailure> => {
+  switch (action) {
+    case "delete": {
+      const key = form.get("key");
+
+      return settle(files.delete, Predicate.isString(key) ? key : "").pipe(
+        Effect.as({ deleted: true })
+      );
+    }
+
+    case "verify-all": {
+      return settle(files.verifyAll, form.getAll("ref"), { max: 10 });
+    }
+
+    default: {
+      return settle(files.verify, form.get("ref"));
+    }
+  }
+};
+
+const formOf = (text: string) => {
+  const form = new FormData();
+
+  for (const [name, value] of new URLSearchParams(text)) {
+    form.append(name, value);
+  }
+
+  return form;
+};
+
+const formResponse = (request: Request, action: string, route: string) =>
+  Effect.gen(function* answerForm() {
+    const files = filesOf.get(route);
+
+    if (files === undefined) {
+      return Response.json({ error: `no route ${route}` }, { status: 404 });
+    }
+
+    const text = yield* Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
+      () => request.text()
+    );
+
+    return yield* formAction(action, files, formOf(text)).pipe(
+      Effect.match({
+        onFailure: ({ cause }) =>
+          Response.json(
+            cause instanceof RefError ||
+              cause instanceof PuppyError ||
+              cause instanceof AlreadyExists
+              ? {
+                  code: cause instanceof AlreadyExists ? null : cause.code,
+                  error: cause.name,
+                  message: cause.message,
+                }
+              : { error: String(cause) },
+            { status: 400 }
+          ),
+        onSuccess: (value) => Response.json(value),
+      })
+    );
+  });
 
 const headersOf = (request: IncomingMessage) => {
   const headers = new Headers();
@@ -366,17 +448,25 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
       method,
     });
 
-    const response = yield* Effect.promise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
-      () =>
-        router.fetch(request, {
-          context: () => {
-            say("hook context");
+    const form =
+      /^\/form\/(?<action>verify|verify-all|delete)\/(?<route>[^/?]+)$/u.exec(
+        new URL(url).pathname
+      )?.groups;
 
-            return { session: sessionOf(incoming) };
-          },
-        })
-    );
+    const response =
+      form?.action === undefined || form.route === undefined
+        ? yield* Effect.promise(
+            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
+            () =>
+              router.fetch(request, {
+                context: () => {
+                  say("hook context");
+
+                  return { session: sessionOf(incoming) };
+                },
+              })
+          )
+        : yield* formResponse(request, form.action, form.route);
 
     const text = yield* Effect.promise(
       // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
