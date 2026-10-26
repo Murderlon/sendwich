@@ -1,0 +1,192 @@
+import * as Effect from "effect/Effect";
+import { flow } from "effect/Function";
+import * as Latch from "effect/Latch";
+import * as Stream from "effect/Stream";
+import { defineStorage } from "puppy/server";
+import type { PutOptions, Storage } from "puppy/server";
+
+export const secret = "a-test-secret-of-at-least-32-bytes";
+
+export const origin = "http://localhost";
+
+export const endpoint = `${origin}/api/upload`;
+
+export const png = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+
+export const jpeg = Uint8Array.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+]);
+
+export const declared = (size = png.byteLength, type = "image/png") => ({
+  meta: {},
+  name: "me.png",
+  relativePath: null,
+  size,
+  type,
+});
+
+export const authorizeRequest = (
+  route: string,
+  body: string,
+  headers: Readonly<Record<string, string>> | null = null
+) =>
+  new Request(`${endpoint}?route=${route}`, {
+    body,
+    headers: { "content-type": "application/json", ...(headers ?? { origin }) },
+    method: "POST",
+  });
+
+export const putRequest = (
+  url: string,
+  token: string,
+  ...chunks: readonly Uint8Array[]
+) =>
+  new Request(new URL(url, origin), {
+    body: Stream.toReadableStream(Stream.fromIterable(chunks)),
+    duplex: "half",
+    headers: { origin, "x-puppy-token": token },
+    method: "PUT",
+  });
+
+export const objectKey = (key: string) => !key.startsWith(".puppy/");
+
+export interface Hold {
+  readonly arrived: Effect.Effect<void>;
+  readonly release: Effect.Effect<void>;
+}
+
+export interface Probe {
+  readonly storage: Storage;
+  readonly puts: readonly string[];
+  readonly wrapErrors: () => void;
+  readonly crashAfter: (match: (key: string) => boolean) => void;
+  readonly crashBefore: (match: (key: string) => boolean) => void;
+  readonly hold: (match: (key: string) => boolean) => Hold;
+}
+
+type Fault =
+  | {
+      readonly kind: "after" | "before";
+      readonly match: (key: string) => boolean;
+    }
+  | {
+      readonly kind: "hold";
+      readonly match: (key: string) => boolean;
+      readonly arrived: Latch.Latch;
+      readonly release: Latch.Latch;
+    };
+
+export const probeStorage = (inner: Storage): Probe => {
+  const puts: string[] = [];
+  const faults: Fault[] = [];
+  let wrapping = false;
+
+  const write = (
+    key: string,
+    body: ReadableStream<Uint8Array>,
+    options: PutOptions
+  ) =>
+    Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the inner storage's Promise to Effect
+      () => inner.put(key, body, options)
+    );
+
+  const put = (
+    key: string,
+    body: ReadableStream<Uint8Array>,
+    options: PutOptions
+  ): Effect.Effect<void> =>
+    Effect.gen(function* faultyPut() {
+      puts.push(key);
+
+      const index = faults.findIndex((fault) => fault.match(key));
+      const [fault] = index === -1 ? [] : faults.splice(index, 1);
+
+      if (wrapping) {
+        return yield* write(key, body, options).pipe(
+          Effect.catchDefect(() =>
+            Effect.die(new Error("the probe storage replaced the stream error"))
+          )
+        );
+      }
+
+      if (fault === undefined) {
+        return yield* write(key, body, options);
+      }
+
+      if (fault.kind === "before") {
+        return yield* Effect.die(new Error(`crash before ${key}`));
+      }
+
+      if (fault.kind === "hold") {
+        yield* fault.arrived.open;
+        yield* fault.release.await;
+
+        return yield* write(key, body, options);
+      }
+
+      yield* write(key, body, options);
+
+      return yield* Effect.die(new Error(`crash after ${key}`));
+    });
+
+  return {
+    crashAfter: (match) => {
+      faults.push({ kind: "after", match });
+    },
+    crashBefore: (match) => {
+      faults.push({ kind: "before", match });
+    },
+    hold: (match) => {
+      const arrived = Latch.makeUnsafe();
+      const release = Latch.makeUnsafe();
+
+      faults.push({ arrived, kind: "hold", match, release });
+
+      return { arrived: arrived.await, release: Effect.asVoid(release.open) };
+    },
+    puts,
+    storage: defineStorage({
+      ...inner,
+      put: flow(put, Effect.runPromise),
+    }),
+    wrapErrors: () => {
+      wrapping = true;
+    },
+  };
+};
+
+export interface Exchange {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly body: unknown;
+}
+
+export const readResponse = (response: Response): Effect.Effect<Exchange> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
+    () => response.text()
+  ).pipe(
+    Effect.map((text) => {
+      const body: unknown = text === "" ? null : JSON.parse(text);
+
+      return { body, headers: response.headers, status: response.status };
+    })
+  );
+
+export const send = <Ctx>(
+  router: {
+    readonly fetch: (
+      request: Request,
+      options: { readonly context: () => Ctx }
+    ) => Promise<Response>;
+  },
+  request: Request,
+  context: () => Ctx
+): Effect.Effect<Exchange> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
+    () => router.fetch(request, { context })
+  ).pipe(Effect.flatMap(readResponse));

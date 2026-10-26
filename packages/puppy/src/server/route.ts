@@ -1,23 +1,57 @@
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
-import type { Json, RestrictionConfig, RouteConfigJson } from "#protocol";
-import { normalizeRestrictions } from "#protocol";
+import type {
+  AuthorizeResponse,
+  AuthorizedFile,
+  FileRejection,
+  Json,
+  RestrictionConfig,
+  RouteConfigJson,
+  WireFile,
+} from "#protocol";
+import {
+  authorizeRequest,
+  checkFile,
+  decodeJson,
+  isJson,
+  normalizeRestrictions,
+  routeParam,
+} from "#protocol";
 
 import type { StorageKey } from "./domain.js";
 import { storageKey } from "./domain.js";
 import type { PuppyError } from "./errors.js";
-import type { HookError } from "./failures.js";
-import { fromHook, InvalidHookResult } from "./failures.js";
-import type { StandardSchemaV1 } from "./standard-schema.js";
+import type {
+  HookError,
+  ReceiptCollision,
+  StorageFailure,
+} from "./failures.js";
+import {
+  BadRequest,
+  FileRefused,
+  fromHook,
+  InvalidHookResult,
+} from "./failures.js";
+import { claim, decodeGrant } from "./receipts.js";
+import type { CoreServices } from "./services.js";
+import { invokeUser, newUploadId } from "./services.js";
+import type {
+  StandardSchemaV1,
+  StandardSchemaV1Issue,
+} from "./standard-schema.js";
 import type { Storage } from "./storage.js";
 import { defineStorage } from "./storage.js";
+import { sealToken } from "./tickets.js";
 import type {
   AuthorizedRoute,
   DeclaredFile,
+  FetchOptions,
   HookArgs,
   KeyFile,
   MaybePromise,
@@ -80,6 +114,10 @@ export interface RouteValue extends AuthorizedRoute {
 export interface PuppyCore {
   readonly storage: Storage;
   readonly secrets: readonly [string, ...string[]];
+  readonly formatError: (
+    error: PuppyError
+  ) => Effect.Effect<Option.Option<Json>>;
+  readonly corsOrigins: ReadonlySet<string>;
 }
 
 export interface CoreRoute {
@@ -93,12 +131,18 @@ export interface CoreRouter {
   readonly puppy: PuppyCore;
   readonly routes: ReadonlyMap<string, CoreRoute>;
   readonly config: RouteConfigJson;
+  readonly configBody: string;
+  readonly configTag: string;
 }
 
 const drafts = new WeakMap<AuthorizedRoute, RouteDefinition>();
 
 export interface RouterHandle {
   readonly $types?: unknown;
+  readonly fetch: (
+    request: Request,
+    options: FetchOptions<never>
+  ) => Promise<Response>;
 }
 
 const routers = new WeakMap<RouterHandle, CoreRouter>();
@@ -245,7 +289,7 @@ const storagesClash = (left: Storage, right: Storage): boolean =>
 export const compileRouter = (
   puppy: PuppyCore,
   routes: RouteMap
-): RouterHandle => {
+): CoreRouter => {
   const compiled = Object.entries(routes).map(([name, value]) =>
     compileRoute(puppy, name, value)
   );
@@ -262,19 +306,32 @@ export const compileRouter = (
     }
   }
 
-  const router: RouterHandle = Object.freeze({});
+  const config = Object.freeze(
+    Object.fromEntries(
+      compiled.map((route) => [route.name, route.definition.restrictions])
+    )
+  );
 
-  routers.set(router, {
-    config: Object.freeze(
-      Object.fromEntries(
-        compiled.map((route) => [route.name, route.definition.restrictions])
-      )
-    ),
+  const configBody = JSON.stringify(config);
+
+  return {
+    config,
+    configBody,
+    configTag: `"${Hash.string(configBody)}"`,
     puppy,
     routes: new Map(compiled.map((route) => [route.name, route])),
-  });
+  };
+};
 
-  return router;
+export const registerRouter = <H extends RouterHandle>(
+  core: CoreRouter,
+  handle: H
+): H => {
+  const frozen = Object.freeze(handle);
+
+  routers.set(frozen, core);
+
+  return frozen;
 };
 
 export const coreRouter = (router: RouterHandle): CoreRouter => {
@@ -288,3 +345,220 @@ export const coreRouter = (router: RouterHandle): CoreRouter => {
 
   return core;
 };
+
+const authorizeBodyLimit = 1_000_000;
+
+const decodeAuthorize = decodeJson(authorizeRequest);
+
+const readBody = (request: Request): Effect.Effect<string, BadRequest> => {
+  let size = 0;
+
+  const tooLarge = new BadRequest({
+    field: undefined,
+    reason: `The authorize request body is larger than ${authorizeBodyLimit} bytes. Send fewer files or smaller meta in one batch.`,
+  });
+
+  return Stream.fromReadableStream({
+    evaluate: () => request.body ?? Stream.toReadableStream(Stream.empty),
+    onError: () =>
+      new BadRequest({
+        field: undefined,
+        reason: "The authorize request body could not be read. Send it again.",
+      }),
+  }).pipe(
+    Stream.mapEffect((chunk: Uint8Array) => {
+      size += chunk.byteLength;
+
+      return size > authorizeBodyLimit
+        ? Effect.fail(tooLarge)
+        : Effect.succeed(chunk);
+    }),
+    Stream.mkUint8Array,
+    Effect.map((body) => new TextDecoder().decode(body))
+  );
+};
+
+const issuePath = (path: StandardSchemaV1Issue["path"]): string =>
+  (path ?? [])
+    .map((segment) => {
+      const key = Predicate.isPropertyKey(segment) ? segment : segment.key;
+
+      return Predicate.isNumber(key) ? `[${key}]` : `.${String(key)}`;
+    })
+    .join("");
+
+const parseWith = (
+  standard: StandardSchemaV1,
+  stage: "input" | "fileMeta",
+  field: string,
+  value: Json | undefined
+): Effect.Effect<Json | undefined, BadRequest | HookError> =>
+  invokeUser(stage, standard["~standard"].validate, value).pipe(
+    Effect.flatMap((result) => {
+      if (result.issues !== undefined) {
+        const [issue] = result.issues;
+        const at = `${field}${issuePath(issue?.path)}`;
+
+        return Effect.fail(
+          new BadRequest({
+            field: at,
+            reason: `${at}: ${issue?.message ?? "is not valid"}`,
+          })
+        );
+      }
+
+      return isJson(result.value) || result.value === undefined
+        ? Effect.succeed(result.value)
+        : Effect.die(
+            new InvalidHookResult({
+              reason: `the ${stage} schema produced a value that is not JSON`,
+              stage,
+            })
+          );
+    })
+  );
+
+const refuse = (
+  route: CoreRoute,
+  file: WireFile,
+  index: number,
+  rejection: FileRejection
+): FileRefused =>
+  rejection.reason === "type"
+    ? new FileRefused({
+        code: "invalid_type",
+        field: `files[${index}].type`,
+        reason: `Route "${route.name}" does not accept ${file.type}. Upload a file of an accepted type.`,
+      })
+    : new FileRefused({
+        code: "too_large",
+        field: `files[${index}].size`,
+        reason: `"${file.name}" is ${file.size} bytes, over the ${rejection.maxSize}-byte limit for ${file.type}. Upload a smaller file.`,
+      });
+
+export const authorizeBatch = (
+  router: CoreRouter,
+  route: CoreRoute,
+  request: Request,
+  context: Effect.Effect<unknown, HookError>
+): Effect.Effect<
+  AuthorizeResponse,
+  BadRequest | FileRefused | HookError | ReceiptCollision | StorageFailure,
+  CoreServices
+> =>
+  Effect.gen(function* authorizeFiles() {
+    const body = yield* readBody(request).pipe(
+      Effect.flatMap((text) =>
+        Result.match(decodeAuthorize(text), {
+          onFailure: (error) =>
+            Effect.fail(
+              new BadRequest({
+                field: error.field ?? undefined,
+                reason: error.message,
+              })
+            ),
+          onSuccess: Effect.succeed,
+        })
+      )
+    );
+
+    const { restrictions } = route.definition;
+
+    if (body.files.length > restrictions.maxFiles) {
+      return yield* new BadRequest({
+        field: "files",
+        reason: `Route "${route.name}" takes at most ${restrictions.maxFiles} files in one batch, and ${body.files.length} were sent.`,
+      });
+    }
+
+    const accepted = yield* Effect.all(
+      body.files.map((file, index) =>
+        Result.match(checkFile(restrictions, file), {
+          onFailure: (rejection) =>
+            Effect.fail(refuse(route, file, index, rejection)),
+          onSuccess: ({ known }) => Effect.succeed({ file, known }),
+        })
+      )
+    );
+
+    const input = yield* Option.match(route.definition.input, {
+      onNone: () => Effect.undefined,
+      onSome: (schema) => parseWith(schema, "input", "input", body.input),
+    });
+
+    const declared = yield* Effect.all(
+      accepted.map(({ file, known }, index) =>
+        Option.match(route.definition.fileMeta, {
+          onNone: () => Effect.succeed<Json | undefined>({}),
+          onSome: (schema) =>
+            parseWith(schema, "fileMeta", `files[${index}].meta`, file.meta),
+        }).pipe(
+          Effect.map((meta) => ({
+            ext: known.ext,
+            meta: meta ?? {},
+            name: file.name,
+            relativePath: file.relativePath,
+            size: file.size,
+            type: known.type,
+          }))
+        )
+      )
+    );
+
+    const ctx = yield* context;
+
+    const claims = yield* Option.match(route.definition.authorize, {
+      onNone: () => Effect.succeed<Json>({}),
+      onSome: (authorize) =>
+        invokeUser("authorize", authorize, {
+          ctx,
+          files: declared,
+          input,
+          request,
+        }),
+    });
+
+    const target = {
+      kind: "handler",
+      method: "PUT",
+      url: `${new URL(request.url).pathname}?${routeParam}=${encodeURIComponent(route.name)}`,
+    } as const;
+
+    const grantFile = (file: (typeof declared)[number]) =>
+      Effect.gen(function* signFile() {
+        const id = yield* newUploadId;
+        const key = yield* route.key({ claims, file: { ...file, id }, input });
+
+        const signed = {
+          claims,
+          file,
+          id,
+          key,
+          route: route.name,
+          storageId: route.storage.id,
+          target: target.kind,
+        };
+
+        const grant = yield* Result.match(
+          decodeGrant(input === undefined ? signed : { ...signed, input }),
+          {
+            onFailure: (error) =>
+              Effect.die(
+                new InvalidHookResult({
+                  reason: `authorize returned claims that cannot be signed: ${error.message}`,
+                  stage: "authorize",
+                })
+              ),
+            onSuccess: Effect.succeed,
+          }
+        );
+
+        yield* claim(route, grant);
+
+        const token = yield* sealToken(router, grant);
+
+        return { id, target, token } satisfies AuthorizedFile;
+      });
+
+    return { files: yield* Effect.all(declared.map(grantFile)) };
+  });

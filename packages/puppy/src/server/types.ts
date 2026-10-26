@@ -150,12 +150,20 @@ export interface Route<Ctx, T extends RouteContract> extends AuthorizedRoute {
 
 export type RouteMap = Readonly<Record<string, AuthorizedRoute>>;
 
+export interface FetchOptions<Ctx> {
+  readonly context: () => MaybePromise<Ctx>;
+}
+
 export interface Router<Ctx, Routes extends RouteMap, Data> {
   readonly $types?: {
     readonly context: Ctx;
     readonly routes: { readonly [K in keyof Routes]: InferRoute<Routes[K]> };
     readonly errorData: Data;
   };
+  readonly fetch: (
+    request: Request,
+    options: FetchOptions<Ctx>
+  ) => Promise<Response>;
 }
 
 export type RouteConfig<R> =

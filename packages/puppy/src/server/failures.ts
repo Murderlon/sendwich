@@ -8,7 +8,10 @@ import type { RefErrorCode } from "./errors.js";
 import { PuppyError, RefError } from "./errors.js";
 
 export type HookStage =
+  | "context"
   | "authorize"
+  | "input"
+  | "fileMeta"
   | "key"
   | "onUploaded"
   | "onError"
@@ -32,8 +35,66 @@ export class InvalidHookResult extends Data.TaggedError("InvalidHookResult")<{
 }> {}
 
 export class CryptoFailure extends Data.TaggedError("CryptoFailure")<{
-  readonly operation: "sign" | "verify";
+  readonly operation: "sign" | "verify" | "digest";
   readonly cause: unknown;
+}> {}
+
+export type StorageOperation = "put" | "get" | "head" | "url";
+
+export class InvalidStorageResult extends Data.TaggedError(
+  "InvalidStorageResult"
+)<{
+  readonly storageId: string;
+  readonly operation: StorageOperation;
+  readonly key: string;
+  readonly reason: string;
+}> {}
+
+export class StorageFailure extends Data.TaggedError("StorageFailure")<{
+  readonly storageId: string;
+  readonly operation: StorageOperation;
+  readonly key: string;
+  readonly cause: unknown;
+}> {}
+
+export class Unroutable extends Data.TaggedError("Unroutable")<{
+  readonly status: 404 | 405;
+  readonly reason: string;
+}> {}
+
+export class OriginRejected extends Data.TaggedError("OriginRejected")<{
+  readonly origin: string | null;
+}> {}
+
+export class BodyTooLarge extends Data.TaggedError("BodyTooLarge")<{
+  readonly limit: number;
+}> {}
+
+export class ShortBody extends Data.TaggedError("ShortBody")<{
+  readonly expected: number;
+  readonly received: number;
+}> {}
+
+export type BodyFault = BodyTooLarge | ShortBody;
+
+export class TypeMismatch extends Data.TaggedError("TypeMismatch")<{
+  readonly declared: string;
+}> {}
+
+export class FileRefused extends Data.TaggedError("FileRefused")<{
+  readonly code: "invalid_type" | "too_large";
+  readonly reason: string;
+  readonly field: string;
+}> {}
+
+export class ReceiptCollision extends Data.TaggedError("ReceiptCollision")<{
+  readonly key: string;
+}> {}
+
+export type RejectionCode = "invalid_type" | "too_large" | "bad_input";
+
+export class UploadRejected extends Data.TaggedError("UploadRejected")<{
+  readonly code: RejectionCode;
 }> {}
 
 export class BadRequest extends Data.TaggedError("BadRequest")<{
@@ -51,7 +112,21 @@ export class RefRejected extends Data.TaggedError("RefRejected")<{
 
 export type HookError = HookRejected | HookFailed;
 
-export type CoreError = HookError | BadRequest | TokenRejected | RefRejected;
+export type UploadFailure =
+  | HookError
+  | BadRequest
+  | TokenRejected
+  | Unroutable
+  | OriginRejected
+  | BodyTooLarge
+  | ShortBody
+  | TypeMismatch
+  | FileRefused
+  | StorageFailure
+  | ReceiptCollision
+  | UploadRejected;
+
+export type CoreError = UploadFailure | RefRejected;
 
 export type PublicError = PuppyError | RefError;
 
@@ -60,17 +135,50 @@ const refMessages: Readonly<Record<RefRejected["code"], string>> = {
   invalid: "The upload ref is not valid. Post the ref the upload returned.",
 };
 
+const rejectionMessages: Readonly<Record<RejectionCode, string>> = {
+  bad_input:
+    "The file ended before its declared size. Upload the whole file again.",
+  invalid_type:
+    "The file content does not match its declared type. Upload a file of an accepted type.",
+  too_large:
+    "The file is larger than its declared size. Upload the file again with its real size.",
+};
+
 export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
   CoreError,
   PublicError
 >()({
   BadRequest: (error) =>
     new PuppyError("bad_input", error.reason, { field: error.field }),
+  BodyTooLarge: (error) =>
+    new PuppyError(
+      "too_large",
+      `The body is larger than the declared ${error.limit} bytes. Send exactly the bytes of the file you declared.`
+    ),
+  FileRefused: (error) =>
+    new PuppyError(error.code, error.reason, { field: error.field }),
   HookFailed: (error) =>
     new PuppyError("server", undefined, { cause: error.cause }),
   HookRejected: (error) =>
     new PuppyError(error.code, error.message, { field: error.field }),
+  OriginRejected: (error) =>
+    new PuppyError(
+      "forbidden",
+      `The request origin ${error.origin ?? "(none)"} is not allowed. Send uploads from the page's own origin, or list the origin in cors.origins.`
+    ),
+  ReceiptCollision: (error) =>
+    new PuppyError(
+      "server",
+      `The key "${error.key}" already belongs to another upload or object. Include file.id in the key that the route's key() returns, so every upload gets its own key.`
+    ),
   RefRejected: (error) => new RefError(error.code, refMessages[error.code]),
+  ShortBody: (error) =>
+    new PuppyError(
+      "bad_input",
+      `The body ended after ${error.received} of the declared ${error.expected} bytes. Upload the whole file again.`
+    ),
+  StorageFailure: (error) =>
+    new PuppyError("server", undefined, { cause: error }),
   TokenRejected: (error) =>
     error.reason === "expired"
       ? new PuppyError("expired")
@@ -78,6 +186,14 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
           "forbidden",
           "The upload token is not valid for this upload. Start the upload again."
         ),
+  TypeMismatch: (error) =>
+    new PuppyError(
+      "invalid_type",
+      `The file content is not ${error.declared}. Upload a real ${error.declared} file.`
+    ),
+  Unroutable: (error) => new PuppyError("bad_input", error.reason),
+  UploadRejected: (error) =>
+    new PuppyError(error.code, rejectionMessages[error.code]),
 });
 
 export const fromHook =

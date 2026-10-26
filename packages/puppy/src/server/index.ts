@@ -1,12 +1,25 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { DefaultErrorData } from "#protocol";
+import type { DefaultErrorData, Json } from "#protocol";
+import { isJson } from "#protocol";
 
-import { compileRouter, coreRouter, defineRoute } from "./route.js";
+import { toPromise } from "./edge.js";
+import type { PuppyError } from "./errors.js";
+import { fetchEffect } from "./http.js";
+import {
+  compileRouter,
+  coreRouter,
+  defineRoute,
+  registerRouter,
+} from "./route.js";
+import { invokeUser, webCryptoLayer } from "./services.js";
 import { defineStorage } from "./storage.js";
 import type {
+  FetchOptions,
   PublicAccess,
   Puppy,
   PuppyOptions,
@@ -44,6 +57,7 @@ export type {
 export type {
   AuthorizedRoute,
   DeclaredFile,
+  FetchOptions,
   HookArgs,
   InferRoute,
   JsonSafe,
@@ -96,21 +110,63 @@ const parseSecrets = (
   });
 };
 
+const parseOrigins = (origins: readonly string[]): ReadonlySet<string> =>
+  new Set(
+    origins.map((origin) => {
+      if (!URL.canParse(origin)) {
+        throw new TypeError(
+          `cors.origins lists "${origin}", which is not a URL origin. List origins such as "https://app.example.com".`
+        );
+      }
+
+      return new URL(origin).origin;
+    })
+  );
+
+const formatErrorWith =
+  <Data>(format: PuppyOptions<Data>["formatError"]) =>
+  (error: PuppyError): Effect.Effect<Option.Option<Json>> =>
+    format === undefined
+      ? Effect.succeedSome({ message: error.message })
+      : invokeUser("formatError", format, { error }).pipe(
+          Effect.map(Option.liftPredicate(isJson)),
+          Effect.orElseSucceed(Option.none<Json>)
+        );
+
 export const createPuppy =
   <Context>() =>
   <Data = DefaultErrorData>(
     options: PuppyOptions<Data>
   ): Puppy<Context, Data> => {
     const puppy = {
+      corsOrigins: parseOrigins(options.cors?.origins ?? []),
+      formatError: formatErrorWith(options.formatError),
       secrets: parseSecrets(options.secret),
       storage: defineStorage(options.storage),
     };
+
+    const layer = webCryptoLayer(globalThis.crypto);
 
     // SAFETY: the staged route types are a compile-time view of defineRoute's builder, and p.router rejects a route without authorize at runtime.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic hook types erase to the builder's runtime hook types here, the one seam between them
     return {
       route: defineRoute,
-      router: (routes) => compileRouter(puppy, routes),
+      router: (routes) => {
+        const core = compileRouter(puppy, routes);
+
+        return registerRouter(core, {
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and fetch only hands the edge's Promise to the caller
+          fetch: (request: Request, fetchOptions: FetchOptions<unknown>) =>
+            toPromise(
+              fetchEffect(
+                core,
+                request,
+                invokeUser("context", fetchOptions.context)
+              ),
+              layer
+            ),
+        });
+      },
     } as Puppy<Context, Data>;
   };
 

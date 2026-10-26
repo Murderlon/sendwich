@@ -1,8 +1,21 @@
 import * as Context from "effect/Context";
+import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
+import { Base64Url } from "effect/encoding";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
-import { CryptoFailure } from "./failures.js";
+import { AlreadyExists } from "./errors.js";
+import type { HookError, HookStage, StorageOperation } from "./failures.js";
+import {
+  CryptoFailure,
+  fromHook,
+  InvalidStorageResult,
+  StorageFailure,
+} from "./failures.js";
+import type { ByteRange, ObjectBody, ObjectHead, Storage } from "./storage.js";
+import type { MaybePromise } from "./types.js";
 
 export class Hmac extends Context.Service<
   Hmac,
@@ -19,6 +32,8 @@ export class Hmac extends Context.Service<
   }
 >()("puppy/server/Hmac") {}
 
+export type CoreServices = Hmac | Crypto.Crypto;
+
 const encoder = new TextEncoder();
 
 const subtleCall = <A>(
@@ -30,8 +45,10 @@ const subtleCall = <A>(
     try: call,
   }).pipe(Effect.orDie);
 
-export const webCryptoLayer = (host: typeof globalThis.crypto) => {
-  const importKey = (secret: string, operation: CryptoFailure["operation"]) =>
+export const webCryptoLayer = (
+  host: typeof globalThis.crypto
+): Layer.Layer<CoreServices> => {
+  const importKey = (secret: string, operation: "sign" | "verify") =>
     subtleCall(
       operation,
       // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the Web Crypto Promise to tryPromise
@@ -45,7 +62,7 @@ export const webCryptoLayer = (host: typeof globalThis.crypto) => {
         )
     );
 
-  return Layer.succeed(Hmac, {
+  const hmac = Layer.succeed(Hmac, {
     sign: (secret, message) =>
       importKey(secret, "sign").pipe(
         Effect.flatMap((key) =>
@@ -68,4 +85,159 @@ export const webCryptoLayer = (host: typeof globalThis.crypto) => {
         )
       ),
   });
+
+  const crypto = Layer.succeed(
+    Crypto.Crypto,
+    Crypto.make({
+      digest: (algorithm, data) =>
+        subtleCall(
+          "digest",
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the Web Crypto Promise to tryPromise
+          () => host.subtle.digest(algorithm, new Uint8Array(data))
+        ).pipe(Effect.map((digest) => new Uint8Array(digest))),
+      randomBytes: (size) => host.getRandomValues(new Uint8Array(size)),
+    })
+  );
+
+  return Layer.mergeAll(hmac, crypto);
+};
+
+export const newUploadId: Effect.Effect<string, never, Crypto.Crypto> =
+  Crypto.Crypto.pipe(
+    Effect.flatMap((crypto) => crypto.randomBytes(16)),
+    Effect.map(Base64Url.encode),
+    Effect.orDie
+  );
+
+export const invokeUser = <Args extends readonly unknown[], A>(
+  stage: HookStage,
+  hook: (...args: Args) => MaybePromise<A>,
+  ...args: Args
+): Effect.Effect<A, HookError> =>
+  Effect.tryPromise({
+    catch: fromHook(stage),
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the hook's result to tryPromise
+    try: () => Promise.resolve(hook(...args)),
+  });
+
+export type PutOutcome = "written" | "exists";
+
+export interface StoragePort {
+  readonly id: string;
+  readonly put: (
+    key: string,
+    body: ReadableStream<Uint8Array>,
+    options: {
+      readonly size: number;
+      readonly type: string;
+      readonly uploadId: string;
+    }
+  ) => Effect.Effect<PutOutcome, StorageFailure>;
+  readonly get: (
+    key: string,
+    range?: ByteRange
+  ) => Effect.Effect<ObjectBody | null, StorageFailure>;
+  readonly head: (
+    key: string
+  ) => Effect.Effect<ObjectHead | null, StorageFailure>;
+  readonly url: (key: string) => Effect.Effect<string | null, StorageFailure>;
+}
+
+const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const objectHead = Schema.NullOr(
+  Schema.Struct({
+    size: byteCount,
+    type: Schema.String,
+    uploadId: Schema.NullOr(Schema.String),
+  })
+);
+
+const objectBody = Schema.NullOr(
+  Schema.Struct({
+    body: Schema.declare(
+      (value): value is ReadableStream<Uint8Array> =>
+        value instanceof ReadableStream,
+      { expected: "a ReadableStream" }
+    ),
+    size: byteCount,
+    type: Schema.String,
+  })
+);
+
+const decodeHead = Schema.decodeUnknownResult(objectHead);
+
+const decodeBody = Schema.decodeUnknownResult(objectBody);
+
+const decodeUrl = Schema.decodeUnknownResult(Schema.NullOr(Schema.String));
+
+export const storagePort = (storage: Storage): StoragePort => {
+  const call = <R, A>(
+    operation: StorageOperation,
+    key: string,
+    run: (signal: AbortSignal) => Promise<R>,
+    decode: (value: R) => Result.Result<A, Schema.SchemaError>
+  ): Effect.Effect<A, StorageFailure> =>
+    Effect.tryPromise({
+      catch: (cause) =>
+        new StorageFailure({ cause, key, operation, storageId: storage.id }),
+      try: run,
+    }).pipe(
+      Effect.flatMap((value) =>
+        Result.match(decode(value), {
+          onFailure: (error) =>
+            Effect.die(
+              new InvalidStorageResult({
+                key,
+                operation,
+                reason: error.message,
+                storageId: storage.id,
+              })
+            ),
+          onSuccess: Effect.succeed,
+        })
+      )
+    );
+
+  return {
+    get: (key, range) =>
+      call(
+        "get",
+        key,
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
+        () => storage.get(key, range === undefined ? undefined : { range }),
+        decodeBody
+      ),
+    head: (key) =>
+      call(
+        "head",
+        key,
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
+        () => storage.head(key),
+        decodeHead
+      ),
+    id: storage.id,
+    put: (key, body, options) =>
+      call(
+        "put",
+        key,
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
+        (signal) =>
+          storage.put(key, body, { ...options, ifAbsent: true, signal }),
+        () => Result.succeed<PutOutcome>("written")
+      ).pipe(
+        Effect.catchIf(
+          (failure) => failure.cause instanceof AlreadyExists,
+          () => Effect.succeed<PutOutcome>("exists")
+        )
+      ),
+    url: (key) =>
+      call(
+        "url",
+        key,
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
+        () => storage.url(key),
+        decodeUrl
+      ),
+  };
 };
