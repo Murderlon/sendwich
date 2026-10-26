@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the live harness is a Node process, and its disk storage must survive kill -9
-import * as fs from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the live harness is a Node process that serves the router over node:http
 import { createServer } from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the live harness is a Node process that serves the router over node:http
@@ -19,6 +17,7 @@ import {
   RefError,
 } from "puppy/server";
 import type { FilesApi, ObjectHead, PutOptions, Storage } from "puppy/server";
+import { fsStorage } from "puppy/storage/fs";
 import { memoryStorage } from "puppy/storage/memory";
 
 const args = process.argv.slice(2);
@@ -124,101 +123,13 @@ const nullStorage = (): Storage => {
   });
 };
 
-const diskStorage = (directory: string): Storage => {
-  fs.mkdirSync(directory, { recursive: true });
-
-  const pathOf = (key: string) => `${directory}/${encodeURIComponent(key)}`;
-
-  const read = (key: string) =>
-    Effect.sync(() => {
-      if (!fs.existsSync(pathOf(key))) {
-        return null;
-      }
-
-      const file = fs.readFileSync(pathOf(key));
-      const split = file.indexOf(10);
-
-      const [type = "", uploadId = ""] = file
-        .subarray(0, split)
-        .toString("utf-8")
-        .split(" ");
-
-      return {
-        bytes: new Uint8Array(file.subarray(split + 1)),
-        type,
-        uploadId,
-      };
-    });
-
-  const put = (
-    key: string,
-    body: ReadableStream<Uint8Array>,
-    { type, uploadId }: PutOptions
-  ) =>
-    Stream.mkUint8Array(bytesOf(body)).pipe(
-      Effect.flatMap((bytes) =>
-        Effect.try({
-          catch: (cause) =>
-            Predicate.hasProperty(cause, "code") && cause.code === "EEXIST"
-              ? new AlreadyExists(key)
-              : new HarnessFailure({ cause }),
-          try: () => {
-            const temporary = `${pathOf(key)}.${uploadId}.tmp`;
-
-            fs.writeFileSync(
-              temporary,
-              Buffer.concat([Buffer.from(`${type} ${uploadId}\n`), bytes])
-            );
-            fs.linkSync(temporary, pathOf(key));
-            fs.rmSync(temporary);
-          },
-        })
-      )
-    );
-
-  return defineStorage({
-    delete: keyed((key) =>
-      Effect.sync(() => {
-        fs.rmSync(pathOf(key), { force: true });
-      })
-    ),
-    get: keyed((key) =>
-      Effect.map(read(key), (object) =>
-        object === null
-          ? null
-          : {
-              body: Stream.toReadableStream(Stream.make(object.bytes)),
-              size: object.bytes.byteLength,
-              type: object.type,
-            }
-      )
-    ),
-    head: keyed((key) =>
-      Effect.map(read(key), (object) =>
-        object === null
-          ? null
-          : {
-              size: object.bytes.byteLength,
-              type: object.type,
-              uploadId: object.uploadId,
-            }
-      )
-    ),
-    id: "disk",
-    mount: "/files",
-    put: flow(put, Effect.runPromise),
-    url: keyed((key) =>
-      Effect.succeed(
-        `/files/${key.split("/").map(encodeURIComponent).join("/")}`
-      )
-    ),
-  });
-};
-
 const storageFor = (name: string): Storage => {
   switch (name) {
-    case "disk": {
-      return diskStorage(option("dir", ".puppy-live"));
+    case "fs": {
+      return fsStorage({
+        directory: option("dir", ".puppy-live"),
+        publicUrl: "/files",
+      });
     }
 
     case "null": {
@@ -287,7 +198,7 @@ const router = p.router({
   attachments: p
     .route({
       accept: {
-        "application/pdf": { maxSize: "300MB" },
+        "application/pdf": { maxSize: "500MB" },
         "image/*": { maxSize: "8MB" },
       },
       maxFiles: 10,
