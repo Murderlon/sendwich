@@ -1,0 +1,48 @@
+import { createPuppy, PuppyError, publicAccess } from "puppy/server";
+import { memoryStorage } from "puppy/storage/memory";
+
+const p = createPuppy<{ readonly session: string | null }>()({
+  secret: "the-live-harness-secret-of-at-least-32-bytes",
+  storage: memoryStorage(),
+});
+
+const hook =
+  (route: string) =>
+  ({ file }: { readonly file: { readonly key: string } }) => ({
+    route,
+    savedKey: file.key,
+  });
+
+const router = p.router({
+  attachments: p
+    .route({
+      accept: {
+        "application/pdf": { maxSize: "300MB" },
+        "image/*": { maxSize: "8MB" },
+      },
+      maxFiles: 10,
+    })
+    .authorize(() => ({}))
+    .onUploaded(hook("attachments")),
+  avatar: p
+    .route({ accept: ["image/png"], maxSize: "4MB" })
+    .authorize(() => ({}))
+    .onUploaded(hook("avatar")),
+  collide: p
+    .route({ accept: ["image/png"] })
+    .authorize(publicAccess)
+    .key(() => "collide/fixed.png")
+    .onUploaded(hook("collide")),
+  private: p
+    .route({ accept: ["image/png"] })
+    .authorize(({ ctx }) => {
+      if (ctx.session === null) {
+        throw new PuppyError("forbidden", "Sign in to upload");
+      }
+
+      return { session: ctx.session };
+    })
+    .onUploaded(hook("private")),
+});
+
+export type HarnessRouter = typeof router;

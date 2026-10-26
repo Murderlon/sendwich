@@ -1,0 +1,53 @@
+import { readFileSync } from "node:fs";
+import { basename, extname } from "node:path";
+import { parseArgs } from "node:util";
+
+import { createClient } from "puppy/client";
+
+import type { HarnessRouter } from "./router.mts";
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    "abort-ms": { type: "string" },
+    route: { default: "avatar", type: "string" },
+    url: { type: "string" },
+  },
+});
+
+const types: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+};
+
+const files = positionals.map(
+  (path) =>
+    new File([readFileSync(path)], basename(path), {
+      type: types[extname(path)] ?? "application/octet-stream",
+    })
+);
+
+const upload = createClient<HarnessRouter>({ url: values.url });
+const controller = new AbortController();
+
+if (values["abort-ms"] !== undefined) {
+  setTimeout(() => controller.abort(), Number(values["abort-ms"]));
+}
+
+type RouteName = keyof NonNullable<HarnessRouter["$types"]>["routes"];
+
+const route = values.route as RouteName;
+
+const result = await upload[route].upload(files, {
+  onProgress: ({ percent }) => console.log(`progress ${percent}%`),
+  signal: controller.signal,
+});
+
+console.log(
+  JSON.stringify(
+    result,
+    (key, value) => (value instanceof File ? `File(${value.name})` : value),
+    2
+  )
+);
