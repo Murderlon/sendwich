@@ -15,6 +15,8 @@ import { memoryStorage } from "puppy/storage/memory";
 
 import type { Json } from "#protocol";
 
+import { RefRejected } from "../../src/server/failures.js";
+import { verifyRef } from "../../src/server/files.js";
 import { fetchEffect } from "../../src/server/http.js";
 import { coreRouter } from "../../src/server/route.js";
 import { webCryptoLayer } from "../../src/server/services.js";
@@ -65,6 +67,8 @@ const authorized = Schema.decodeUnknownEffect(
     ]),
   })
 );
+
+const refOf = Schema.decodeUnknownEffect(Schema.Struct({ ref: Schema.String }));
 
 const withResult = Schema.Struct({
   result: Schema.Struct({ call: Schema.Finite }),
@@ -167,6 +171,21 @@ const harness = () => {
     state.core = build();
   };
 
+  const verify = (route: Route, outcome: Outcome) =>
+    refOf(outcome.body).pipe(
+      Effect.orDie,
+      Effect.flatMap(({ ref }) =>
+        Effect.suspend(() => {
+          const core = state.core.routes.get(route);
+
+          return core === undefined
+            ? Effect.die(`route ${route} is missing`)
+            : verifyRef(state.core, core, ref);
+        })
+      ),
+      Effect.provide(webCryptoLayer(globalThis.crypto))
+    );
+
   const grant = (route: Route) =>
     authorize(route).pipe(
       Effect.filterOrElse(
@@ -185,6 +204,7 @@ const harness = () => {
     restart,
     status,
     storage,
+    verify,
   };
 };
 
@@ -330,7 +350,7 @@ describe("receipt schedules", () => {
     })
   );
 
-  it.effect("6. a deleted file keeps its key reserved and replays", () =>
+  it.effect("6. a deleted file stays reserved and its ref fails", () =>
     Effect.gen(function* deleteThenReuse() {
       const h = harness();
       const grant = yield* h.grant("fixed");
@@ -345,6 +365,9 @@ describe("receipt schedules", () => {
       expect(r1.body).toMatchObject(call(1));
       expect(r2).toBe(500);
       expect(r3.body).toMatchObject(call(1));
+      expect(yield* Effect.flip(h.verify("fixed", r3))).toStrictEqual(
+        new RefRejected({ code: "invalid" })
+      );
       expect(yield* h.owner(grant.key)).toBeNull();
       expect(h.hooks.calls).toBe(1);
     })

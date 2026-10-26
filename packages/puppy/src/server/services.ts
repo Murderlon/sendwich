@@ -140,7 +140,11 @@ export interface StoragePort {
   readonly head: (
     key: string
   ) => Effect.Effect<ObjectHead | null, StorageFailure>;
-  readonly url: (key: string) => Effect.Effect<string | null, StorageFailure>;
+  readonly url: (
+    key: string,
+    expiresIn?: number
+  ) => Effect.Effect<string | null, StorageFailure>;
+  readonly delete: (key: string) => Effect.Effect<void, StorageFailure>;
 }
 
 const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -200,6 +204,14 @@ export const storagePort = (storage: Storage): StoragePort => {
     );
 
   return {
+    delete: (key) =>
+      call(
+        "delete",
+        key,
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
+        () => storage.delete(key),
+        () => Result.void
+      ),
     get: (key, range) =>
       call(
         "get",
@@ -231,12 +243,13 @@ export const storagePort = (storage: Storage): StoragePort => {
           () => Effect.succeed<PutOutcome>("exists")
         )
       ),
-    url: (key) =>
+    url: (key, expiresIn) =>
       call(
         "url",
         key,
         // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
-        () => storage.url(key),
+        () =>
+          storage.url(key, expiresIn === undefined ? undefined : { expiresIn }),
         decodeUrl
       ),
   };

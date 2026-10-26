@@ -150,6 +150,50 @@ export interface Route<Ctx, T extends RouteContract> extends AuthorizedRoute {
 
 export type RouteMap = Readonly<Record<string, AuthorizedRoute>>;
 
+export type UploadBody =
+  | ReadableStream<Uint8Array>
+  | Blob
+  | Uint8Array
+  | Response;
+
+export type FormValue = Exclude<ReturnType<FormData["get"]>, null>;
+
+export type UrlExpiry = number | `${number}${"s" | "m" | "h" | "d"}`;
+
+export interface StoredFile {
+  readonly key: string;
+  readonly url: string | null;
+  readonly size: number;
+  readonly type: string;
+}
+
+export interface VerifiedFile<Claims> extends StoredFile {
+  readonly id: string;
+  readonly claims: Claims;
+  readonly delete: () => Promise<void>;
+}
+
+export interface FilesApi<Claims> {
+  readonly put: (
+    key: string,
+    body: UploadBody,
+    options: { readonly type: string }
+  ) => Promise<StoredFile>;
+  readonly url: (
+    key: string,
+    options?: { readonly expiresIn?: UrlExpiry }
+  ) => Promise<string | null>;
+  readonly head: (
+    key: string
+  ) => Promise<{ readonly size: number; readonly type: string } | null>;
+  readonly delete: (key: string) => Promise<void>;
+  readonly verify: (value: FormValue | null) => Promise<VerifiedFile<Claims>>;
+  readonly verifyAll: (
+    values: readonly FormValue[],
+    options: { readonly min?: number; readonly max?: number }
+  ) => Promise<readonly VerifiedFile<Claims>[]>;
+}
+
 export interface FetchOptions<Ctx> {
   readonly context: () => MaybePromise<Ctx>;
 }
@@ -164,6 +208,9 @@ export interface Router<Ctx, Routes extends RouteMap, Data> {
     request: Request,
     options: FetchOptions<Ctx>
   ) => Promise<Response>;
+  readonly files: {
+    readonly [K in keyof Routes]: FilesApi<InferRoute<Routes[K]>["claims"]>;
+  };
 }
 
 export type RouteConfig<R> =

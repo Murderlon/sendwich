@@ -9,6 +9,7 @@ import { isJson } from "#protocol";
 
 import { toPromise } from "./edge.js";
 import type { PuppyError } from "./errors.js";
+import { filesApi } from "./files.js";
 import { fetchEffect } from "./http.js";
 import {
   compileRouter,
@@ -58,6 +59,8 @@ export type {
   AuthorizedRoute,
   DeclaredFile,
   FetchOptions,
+  FilesApi,
+  FormValue,
   HookArgs,
   InferRoute,
   JsonSafe,
@@ -73,7 +76,11 @@ export type {
   RouteMap,
   RouteOptions,
   Router,
+  StoredFile,
+  UploadBody,
   UploadedFile,
+  UrlExpiry,
+  VerifiedFile,
 } from "./types.js";
 
 const minimumSecretBytes = 32;
@@ -165,6 +172,7 @@ export const createPuppy =
               ),
               layer
             ),
+          files: filesApi(core, layer),
         });
       },
     } as Puppy<Context, Data>;

@@ -169,6 +169,18 @@ const createOnce = <A>(
     );
 };
 
+export const isReserved = (
+  store: StoragePort,
+  key: string
+): Effect.Effect<boolean, StorageFailure> =>
+  store.head(manifestKey(key)).pipe(Effect.map((head) => head !== null));
+
+export const completed = (
+  store: StoragePort,
+  id: string
+): Effect.Effect<Option.Option<Complete>, StorageFailure> =>
+  read(store, completeKey(id), complete);
+
 export const claim = (
   route: CoreRoute,
   owner: Grant

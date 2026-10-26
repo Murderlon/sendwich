@@ -5,7 +5,7 @@ import * as Match from "effect/Match";
 import type { ServerErrorCode } from "#protocol";
 
 import type { RefErrorCode } from "./errors.js";
-import { PuppyError, RefError } from "./errors.js";
+import { AlreadyExists, PuppyError, RefError } from "./errors.js";
 
 export type HookStage =
   | "context"
@@ -39,7 +39,7 @@ export class CryptoFailure extends Data.TaggedError("CryptoFailure")<{
   readonly cause: unknown;
 }> {}
 
-export type StorageOperation = "put" | "get" | "head" | "url";
+export type StorageOperation = "put" | "get" | "head" | "url" | "delete";
 
 export class InvalidStorageResult extends Data.TaggedError(
   "InvalidStorageResult"
@@ -107,7 +107,17 @@ export class TokenRejected extends Data.TaggedError("TokenRejected")<{
 }> {}
 
 export class RefRejected extends Data.TaggedError("RefRejected")<{
-  readonly code: Extract<RefErrorCode, "invalid" | "expired">;
+  readonly code: Exclude<RefErrorCode, "count">;
+}> {}
+
+export class RefCount extends Data.TaggedError("RefCount")<{
+  readonly min: number;
+  readonly max: number;
+  readonly received: number;
+}> {}
+
+export class KeyTaken extends Data.TaggedError("KeyTaken")<{
+  readonly key: string;
 }> {}
 
 export type HookError = HookRejected | HookFailed;
@@ -126,13 +136,17 @@ export type UploadFailure =
   | ReceiptCollision
   | UploadRejected;
 
-export type CoreError = UploadFailure | RefRejected;
+export type CoreError = UploadFailure | RefRejected | RefCount | KeyTaken;
 
-export type PublicError = PuppyError | RefError;
+export type PublicError = PuppyError | RefError | AlreadyExists;
 
 const refMessages: Readonly<Record<RefRejected["code"], string>> = {
   expired: "The upload ref expired. Upload the file again.",
   invalid: "The upload ref is not valid. Post the ref the upload returned.",
+  missing:
+    "No upload ref was posted. Upload the file, then post the ref the upload returned.",
+  wrong_route:
+    "The upload ref belongs to another route. Verify it with the files API of the route that uploaded it.",
 };
 
 const rejectionMessages: Readonly<Record<RejectionCode, string>> = {
@@ -161,6 +175,7 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
     new PuppyError("server", undefined, { cause: error.cause }),
   HookRejected: (error) =>
     new PuppyError(error.code, error.message, { field: error.field }),
+  KeyTaken: (error) => new AlreadyExists(error.key),
   OriginRejected: (error) =>
     new PuppyError(
       "forbidden",
@@ -170,6 +185,13 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
     new PuppyError(
       "server",
       `The key "${error.key}" already belongs to another upload or object. Include file.id in the key that the route's key() returns, so every upload gets its own key.`
+    ),
+  RefCount: (error) =>
+    new RefError(
+      "count",
+      error.received < error.min
+        ? `Post at least ${error.min} upload refs, and ${error.received} were posted.`
+        : `Post at most ${error.max} upload refs, and ${error.received} were posted.`
     ),
   RefRejected: (error) => new RefError(error.code, refMessages[error.code]),
   ShortBody: (error) =>

@@ -186,7 +186,7 @@ const checkedBody = Effect.fnUntraced(function* checkBody(
 
 export const publishHandler = (
   store: StoragePort,
-  grant: Grant,
+  grant: Pick<Grant, "file" | "id" | "key">,
   body: ReadableStream<Uint8Array> | null
 ): Effect.Effect<
   Verdict | Extract<PutOutcome, "exists">,
