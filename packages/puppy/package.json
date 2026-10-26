@@ -8,46 +8,56 @@
   "type": "module",
   "imports": {
     "#protocol": {
+      "@puppy/source": "./src/protocol/index.ts",
       "types": "./dist/protocol/index.d.ts",
-      "import": "./dist/protocol/index.js"
+      "default": "./dist/protocol/index.js"
     }
   },
   "exports": {
     "./server": {
+      "@puppy/source": "./src/server/index.ts",
       "types": "./dist/server/index.d.ts",
-      "import": "./dist/server/index.js"
+      "default": "./dist/server/index.js"
     },
     "./storage/fs": {
+      "@puppy/source": "./src/storage/fs/index.ts",
       "types": "./dist/storage/fs/index.d.ts",
-      "import": "./dist/storage/fs/index.js"
+      "default": "./dist/storage/fs/index.js"
     },
     "./storage/memory": {
+      "@puppy/source": "./src/storage/memory/index.ts",
       "types": "./dist/storage/memory/index.d.ts",
-      "import": "./dist/storage/memory/index.js"
+      "default": "./dist/storage/memory/index.js"
     },
     "./client": {
+      "@puppy/source": "./src/client/index.ts",
       "types": "./dist/client/index.d.ts",
-      "import": "./dist/client/index.js"
+      "default": "./dist/client/index.js"
     },
     "./dom": {
+      "@puppy/source": "./src/dom/index.ts",
       "types": "./dist/dom/index.d.ts",
-      "import": "./dist/dom/index.js"
+      "default": "./dist/dom/index.js"
     },
     "./image": {
+      "@puppy/source": "./src/image/index.ts",
       "types": "./dist/image/index.d.ts",
-      "import": "./dist/image/index.js"
+      "default": "./dist/image/index.js"
     },
     "./next": {
+      "@puppy/source": "./src/next/index.ts",
       "types": "./dist/next/index.d.ts",
-      "import": "./dist/next/index.js"
+      "default": "./dist/next/index.js"
     },
     "./node": {
+      "@puppy/source": "./src/node/index.ts",
       "types": "./dist/node/index.d.ts",
-      "import": "./dist/node/index.js"
+      "default": "./dist/node/index.js"
     },
     "./fastify": {
+      "@puppy/source": "./src/fastify/index.ts",
       "types": "./dist/fastify/index.d.ts",
-      "import": "./dist/fastify/index.js"
+      "default": "./dist/fastify/index.js"
     }
   },
   "scripts": {

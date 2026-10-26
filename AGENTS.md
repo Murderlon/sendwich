@@ -43,6 +43,7 @@ Rules the table implies:
 - **Built-in storages use the public `Storage` interface.** `fsStorage` and `memoryStorage` are written with `defineStorage`, exactly like a user's R2 storage. When one needs more than the interface offers, the interface is missing it.
 - **The server is the authority.** Every limit the client checks, the server checks again while streaming. Client restrictions come from the route config, never declared twice.
 - **Shared code has one home.** Code both ends need goes in `#protocol`. Everything else lives in the one entry that uses it. A file outside an entry directory fails `puppy-boundaries/known-zone`.
+- **Workspace code resolves to source.** Every `exports` and `imports` entry lists the `@puppy/source` condition first, pointing at `src/<entry>/index.ts`, and every package names it in its tsconfig `customConditions` and its Vitest `resolve.conditions` and `ssr.resolve.conditions`. Typecheck and tests then never read a stale `dist`. The tarball ships only `dist`, so consumers resolve `types` and `default`.
 - Tests live in `packages/<package>/test/` and may import anything.
 
 ## Terms
