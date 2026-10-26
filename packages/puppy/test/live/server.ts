@@ -115,6 +115,7 @@ const nullStorage = (): Storage => {
               ),
               size: head.size,
               type: head.type,
+              uploadId: head.uploadId,
             };
       })
     ),

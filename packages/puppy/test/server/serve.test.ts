@@ -1,12 +1,15 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { createPuppy, publicAccess } from "puppy/server";
+import * as Stream from "effect/Stream";
+import { createPuppy, defineStorage, publicAccess } from "puppy/server";
+import type { ServeRule, Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 import {
   authorizeRequest,
   declared,
+  headOf,
   png,
   putRequest,
   removeObject,
@@ -46,8 +49,20 @@ const svg = new TextEncoder().encode(
 
 const uploader = () => ({ user: "u1" });
 
-const setup = () => {
-  const storage = memoryStorage({ mount: "/files" });
+type Claims = Readonly<{ userId: string }>;
+
+const ownerOnly: ServeRule<Context, Claims> = ({ ctx, claims }) =>
+  claims.userId === ctx.user;
+
+const setup = ({
+  storage = memoryStorage({ mount: "/files" }),
+  attachments = ownerOnly,
+  context = (user: string | null): Context => ({ user }),
+}: {
+  readonly storage?: Storage;
+  readonly attachments?: ServeRule<Context, Claims>;
+  readonly context?: (user: string | null) => Context;
+} = {}) => {
   const p = createPuppy<Context>()({ secret, storage });
 
   const router = p.router({
@@ -102,11 +117,11 @@ const setup = () => {
           new Request(`http://localhost${path}`, { headers, method }),
           {
             authorize: {
-              attachments: ({ ctx, claims }) => claims.userId === ctx.user,
+              attachments,
               avatar: publicAccess,
               publicLogo: publicAccess,
             },
-            context: () => ({ user }),
+            context: () => context(user),
           }
         )
     ).pipe(
@@ -132,7 +147,21 @@ const safe = {
   "x-content-type-options": "nosniff",
 };
 
-const missing = { body: new Uint8Array(), headers: safe, status: 404 };
+const refused = { ...safe, "cache-control": "no-store" };
+
+const missing = { body: new Uint8Array(), headers: refused, status: 404 };
+
+const logged = () => {
+  const lines = vi.spyOn(console, "error");
+  const infos = vi.spyOn(console, "log");
+
+  return () =>
+    [...lines.mock.calls, ...infos.mock.calls].flat().map(String).join("\n");
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("router.serve", () => {
   it.effect("serves a completed PNG inline with the safe headers", () =>
@@ -230,6 +259,112 @@ describe("router.serve", () => {
     })
   );
 
+  it.effect("404s an object replaced while the rule runs", () =>
+    Effect.gen(function* replacedDuringRule() {
+      const storage = memoryStorage({ mount: "/files" });
+      const replaced = { key: "" };
+
+      const { serve, upload } = setup({
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this rule only hands the storage's Promises to serve
+        attachments: () =>
+          storage
+            .put(replaced.key, Stream.toReadableStream(Stream.make(png)), {
+              ifAbsent: false,
+              signal: new AbortController().signal,
+              size: png.byteLength,
+              type: "image/png",
+              uploadId: "foreign",
+            })
+            .then(() => true),
+        storage,
+      });
+
+      const done = yield* upload("attachments", png, "image/png");
+      replaced.key = done.key;
+
+      expect(yield* serve(done.url, "u1")).toStrictEqual(missing);
+      expect(yield* headOf(storage, done.key)).toStrictEqual({
+        size: png.byteLength,
+        type: "image/png",
+        uploadId: "foreign",
+      });
+    })
+  );
+
+  it.effect("404s a throwing rule or context and logs the cause", () =>
+    Effect.gen(function* throwing() {
+      const output = logged();
+
+      const rule = setup({
+        attachments: () => {
+          throw new Error("the session store is down");
+        },
+      });
+
+      const ruleDone = yield* rule.upload("attachments", png, "image/png");
+
+      expect(yield* rule.serve(ruleDone.url, "u1")).toStrictEqual(missing);
+      expect(
+        yield* rule.serve("/files/attachments/u1/absent.png")
+      ).toStrictEqual(missing);
+
+      const context = setup({
+        context: () => {
+          throw new Error("the cookie jar is down");
+        },
+      });
+
+      const contextDone = yield* context.upload(
+        "attachments",
+        png,
+        "image/png"
+      );
+
+      expect(yield* context.serve(contextDone.url, "u1")).toStrictEqual(
+        missing
+      );
+      expect(output()).toContain("the session store is down");
+      expect(output()).toContain("the cookie jar is down");
+    })
+  );
+
+  it.effect("logs a storage failure and answers 500", () =>
+    Effect.gen(function* broken() {
+      const output = logged();
+      const inner = memoryStorage({ mount: "/files" });
+      let reads = true;
+
+      const { serve, upload } = setup({
+        storage: defineStorage({
+          ...inner,
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this get only hands memory's Promise or a rejection to serve
+          get: (key, options) =>
+            reads
+              ? inner.get(key, options)
+              : Promise.reject(new Error("the bucket is gone")),
+        }),
+      });
+
+      const done = yield* upload("avatar", png, "image/png");
+
+      reads = false;
+
+      const failed = yield* serve(done.url);
+
+      expect(failed.status).toBe(500);
+      expect(failed.headers).toStrictEqual({
+        ...refused,
+        "content-type": "application/json",
+      });
+      expect(JSON.parse(new TextDecoder().decode(failed.body))).toStrictEqual({
+        code: "server",
+        message: "The file could not be read. Try again.",
+        retryable: true,
+      });
+      expect(output()).toContain("the bucket is gone");
+    })
+  );
+
   it.effect("answers a byte range with 206 and a bad range with 416", () =>
     Effect.gen(function* ranged() {
       const { serve, upload } = setup();
@@ -248,7 +383,7 @@ describe("router.serve", () => {
         yield* serve(done.url, null, { range: "bytes=100-" })
       ).toStrictEqual({
         body: new Uint8Array(),
-        headers: { ...safe, "content-range": "bytes */100" },
+        headers: { ...refused, "content-range": "bytes */100" },
         status: 416,
       });
     })

@@ -288,7 +288,7 @@ export const fsStorage = ({
       Effect.gen(function* readBody() {
         const file = yield* open(key);
 
-        const { offset, size, type } = yield* inspect(file).pipe(
+        const { offset, size, type, uploadId } = yield* inspect(file).pipe(
           Effect.onError(() => close(file))
         );
 
@@ -296,7 +296,7 @@ export const fsStorage = ({
           strategy: { highWaterMark: 1 },
         });
 
-        return { body, size, type };
+        return { body, size, type, uploadId };
       }),
       readMisses
     );

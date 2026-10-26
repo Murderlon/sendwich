@@ -66,6 +66,7 @@ const readAll = (storage: ReturnType<typeof effects>, key: string) =>
       bytes: chunks.flatMap((chunk) => [...chunk]),
       size: object.size,
       type: object.type,
+      uploadId: object.uploadId,
     };
   });
 
@@ -132,6 +133,7 @@ export const storageConformance = (
           bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
           size: 8,
           type: "image/png",
+          uploadId: "upl_1",
         });
       })
     );

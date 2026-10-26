@@ -9,10 +9,8 @@ export interface ObjectHead {
   readonly uploadId: string | null;
 }
 
-export interface ObjectBody {
+export interface ObjectBody extends ObjectHead {
   readonly body: ReadableStream<Uint8Array>;
-  readonly size: number;
-  readonly type: string;
 }
 
 export interface ByteRange {

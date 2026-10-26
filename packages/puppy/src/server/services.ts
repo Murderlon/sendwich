@@ -166,6 +166,7 @@ const objectBody = Schema.NullOr(
     ),
     size: byteCount,
     type: Schema.String,
+    uploadId: Schema.NullOr(Schema.String),
   })
 );
 

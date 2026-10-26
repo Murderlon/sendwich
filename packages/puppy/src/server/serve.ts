@@ -8,14 +8,14 @@ import { lookupType, servesInline } from "#protocol";
 
 import type { Bytes } from "./content.js";
 import { storageKey } from "./domain.js";
-import { puppyError } from "./edge.js";
+import { logRedacted } from "./edge.js";
 import type { HookError } from "./failures.js";
-import { HookRejected, StorageFailure } from "./failures.js";
+import { StorageFailure } from "./failures.js";
 import { completed, reservation } from "./receipts.js";
 import type { CoreRouter } from "./route.js";
 import type { StoragePort } from "./services.js";
 import { invokeUser, storagePort } from "./services.js";
-import type { Storage } from "./storage.js";
+import type { ObjectHead, Storage } from "./storage.js";
 import type {
   FetchOptions,
   MaybePromise,
@@ -55,18 +55,29 @@ const safeHeaders = {
   "x-content-type-options": "nosniff",
 };
 
+const refusalHeaders = { ...safeHeaders, "cache-control": "no-store" };
+
 const status = (
   code: 404 | 405 | 416,
   headers: Readonly<Record<string, string>> = {}
 ) =>
   new Response(null, {
-    headers: { ...safeHeaders, ...headers },
+    headers: { ...refusalHeaders, ...headers },
     status: code,
   });
 
 const notFound = () => status(404);
 
 const isTrue = Schema.is(Schema.Literal(true));
+
+const isWitnessed = (
+  object: ObjectHead | null,
+  uploadId: string,
+  facts: Bytes
+): boolean =>
+  object?.uploadId === uploadId &&
+  object.size === facts.size &&
+  object.type === facts.type;
 
 const isPublicAccess = (
   rule: ServeRule<unknown, unknown>
@@ -245,6 +256,15 @@ const fileResponse = (
       return notFound();
     }
 
+    if (!isWitnessed(object, uploadId, facts)) {
+      yield* Effect.tryPromise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the stream's cancel Promise to tryPromise
+        () => object.body.cancel()
+      ).pipe(Effect.ignore);
+
+      return notFound();
+    }
+
     return new Response(
       part
         ? sliced(store, key, object.body, span.start, span.end)
@@ -258,7 +278,7 @@ const lookup = (
   serve: ServeMap,
   request: Request,
   context: Effect.Effect<unknown, HookError>
-): Effect.Effect<Response, StorageFailure | HookError> =>
+): Effect.Effect<Response, StorageFailure> =>
   Effect.gen(function* serveFile() {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return status(405, { allow: "GET, HEAD" });
@@ -295,25 +315,24 @@ const lookup = (
     const head = yield* store.head(key.value);
     const facts = Option.getOrNull(done)?.bytes;
 
-    if (
-      facts === undefined ||
-      head?.uploadId !== grant.value.id ||
-      head.size !== facts.size ||
-      head.type !== facts.type
-    ) {
+    if (facts === undefined || !isWitnessed(head, grant.value.id, facts)) {
       return notFound();
     }
 
-    const isPublic = rule.value === "public";
+    const access = rule.value;
+    const isPublic = access === "public";
 
     const allowed =
-      isPublic ||
-      isTrue(
-        yield* invokeUser("serve", rule.value, {
-          claims: grant.value.claims,
-          ctx: yield* context,
-        })
-      );
+      access === "public" ||
+      (yield* context.pipe(
+        Effect.flatMap((ctx) =>
+          invokeUser("serve", access, { claims: grant.value.claims, ctx })
+        ),
+        Effect.map(isTrue),
+        Effect.catch((error) =>
+          Effect.logError(Cause.fail(error)).pipe(Effect.as(false))
+        )
+      ));
 
     return allowed
       ? yield* fileResponse(
@@ -334,26 +353,20 @@ export const serveEffect = (
   context: Effect.Effect<unknown, HookError>
 ): Effect.Effect<Response> =>
   lookup(router, serve, request, context).pipe(
-    Effect.catchCause((cause) => {
-      if (Cause.hasInterruptsOnly(cause)) {
-        return Effect.interrupt;
-      }
-
-      const denied = Cause.findErrorOption(cause).pipe(
-        Option.exists((failure) => failure instanceof HookRejected)
-      );
-
-      return Effect.succeed(
-        denied
-          ? notFound()
-          : Response.json(
-              {
-                code: "server",
-                message: puppyError(cause).message,
-                retryable: true,
-              },
-              { headers: safeHeaders, status: 500 }
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : logRedacted(cause).pipe(
+            Effect.as(
+              Response.json(
+                {
+                  code: "server",
+                  message: "The file could not be read. Try again.",
+                  retryable: true,
+                },
+                { headers: refusalHeaders, status: 500 }
+              )
             )
-      );
-    })
+          )
+    )
   );

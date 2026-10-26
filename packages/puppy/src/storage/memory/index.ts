@@ -110,6 +110,7 @@ export const memoryStorage = (options?: {
             ),
             size: object.bytes.byteLength,
             type: object.type,
+            uploadId: object.uploadId,
           };
     });
 

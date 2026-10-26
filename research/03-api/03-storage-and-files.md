@@ -24,7 +24,7 @@ export const myStorage = defineStorage({
   put:    async (key, body /* ReadableStream */, { size, type, signal, ifAbsent, uploadId }) => { ... },
           // ifAbsent: throw AlreadyExists instead of overwriting, and keep the existing object.
           // Publish bytes and uploadId together, atomically and durably: nothing visible if body errors or signal aborts
-  get:    async (key, { range }) => ({ body, size, type }) /* or null. range support optional */,
+  get:    async (key, { range }) => ({ body, size, type, uploadId }) /* or null. range support optional. uploadId: the one put stored with these bytes */,
   head:   async (key) => ({ size, type, uploadId }) /* or null. uploadId: null for objects written without one */,
   delete: async (key) => { ... },
   url:    async (key, { expiresIn }) => `https://cdn.example.com/${key}` /* or null when private */,
