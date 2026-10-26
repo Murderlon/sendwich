@@ -258,6 +258,93 @@ describe("upload.<route>.upload", () => {
   );
 
   it.effect(
+    "cancels the PUT response body when the signal aborts while it arrives",
+    () =>
+      Effect.gen(function* uploadAbortedMidBody() {
+        const { fetch, router } = setup();
+        const controller = new AbortController();
+        const cancelled: unknown[] = [];
+
+        const upload = createClient<typeof router>({
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+          fetch: (request) =>
+            request.method === "PUT"
+              ? Promise.resolve(
+                  new Response(
+                    new ReadableStream<Uint8Array>({
+                      cancel: (reason) => {
+                        cancelled.push(reason);
+                      },
+                      pull: () => {
+                        controller.abort();
+                      },
+                      start: (body) => {
+                        body.enqueue(new TextEncoder().encode("{"));
+                      },
+                    }),
+                    { status: 200 }
+                  )
+                )
+              : fetch(request),
+          url: endpoint,
+        });
+
+        const exit = yield* Effect.exit(
+          run(upload.avatar.upload, [pngFile()], { signal: controller.signal })
+        );
+
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+          name: "AbortError",
+        });
+        expect(cancelled).toHaveLength(1);
+      })
+  );
+
+  it.effect(
+    "puts an unreadable upload target in the batch error as a server error",
+    () =>
+      Effect.gen(function* uploadToBrokenTarget() {
+        const { fetch, router } = setup();
+
+        const upload = createClient<typeof router>({
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+          fetch: (request) =>
+            request.method === "POST"
+              ? fetch(request)
+                  .then(
+                    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this callback only chains the body's Promise
+                    (response) => response.text()
+                  )
+                  .then(
+                    (text) =>
+                      new Response(
+                        text.replace(/"url":"[^"]*"/u, '"url":"http://["'),
+                        {
+                          status: 200,
+                        }
+                      )
+                  )
+              : fetch(request),
+          url: endpoint,
+        });
+
+        const result = yield* run(upload.avatar.upload, [pngFile()]);
+
+        expect(result).toStrictEqual({
+          completed: [],
+          error: {
+            code: "server",
+            message:
+              'The upload endpoint authorized an upload target puppy cannot read: "http://[". Check that the url points at the puppy router.',
+            retryable: false,
+          },
+          failed: [],
+          rejections: [],
+        });
+      })
+  );
+
+  it.effect(
     "reports upload progress through XMLHttpRequest when the platform has one",
     () =>
       Effect.gen(function* uploadWithXhr() {

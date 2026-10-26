@@ -63,15 +63,19 @@ const send =
       // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fetch's Promise to tryPromise
       try: (signal) => fetcher(new Request(request, { signal })),
     }).pipe(
-      Effect.flatMap((response) =>
-        Effect.tryPromise({
-          catch: () => networkFailure,
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to tryPromise
-          try: () => response.text(),
-        }).pipe(
+      Effect.flatMap(({ body, headers, status }) =>
+        (body === null
+          ? Stream.empty
+          : Stream.fromReadableStream({
+              evaluate: () => body,
+              onError: () => networkFailure,
+            })
+        ).pipe(
+          Stream.decodeText,
+          Stream.mkString,
           Effect.map((text): Reply => ({
-            etag: response.headers.get("etag"),
-            status: response.status,
+            etag: headers.get("etag"),
+            status,
             text,
           }))
         )

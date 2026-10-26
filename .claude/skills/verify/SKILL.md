@@ -11,12 +11,14 @@ puppy is a library. Its user is an app developer who installs the tarball, serve
 
 1. Build once per head: `pnpm install --frozen-lockfile && pnpm build`. The harness and the tarball both read `packages/puppy/dist`, so rebuild after every source change.
 2. Pick a scratch dir outside the repo, such as `S=/tmp/verify-<slug>`, and an evidence dir that survives cleanup.
-3. Start the server harness and wait for its ready line:
+3. Create the scratch dir, start the server harness, and wait up to 10 seconds for its ready line. On a timeout the snippet prints the log tail and fails:
 
    ```sh
+   mkdir -p "$S"
    node packages/puppy/test/live/server.ts --storage memory --port 0 > "$S/harness.log" 2>&1 &
    echo $! > "$S/harness.pid"
-   until grep -q "ready on" "$S/harness.log"; do sleep 0.1; done
+   timeout 10 sh -c 'until grep -q "ready on" "$1/harness.log"; do sleep 0.1; done' sh "$S" \
+     || { tail -n 20 "$S/harness.log"; false; }
    URL=$(grep -o "http://[0-9.:]*" "$S/harness.log")
    ```
 

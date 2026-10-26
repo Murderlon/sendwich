@@ -10,7 +10,6 @@ import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
 import type {
-  AuthorizedFile,
   FileRejection,
   Json,
   RestrictionConfig,
@@ -297,7 +296,22 @@ const authorize = (batch: Batch, endpoint: URL, accepted: readonly Entry[]) =>
       );
     }
 
-    return Array.zipWith(prepared, files, (file, grant) => ({
+    const targets = yield* Effect.all(
+      files.map((grant) =>
+        Effect.try({
+          catch: () =>
+            serverFailure(
+              `The upload endpoint authorized an upload target puppy cannot read: "${grant.target.url}". Check that the url points at the puppy router.`
+            ),
+          try: () => ({
+            token: grant.token,
+            url: new URL(grant.target.url, endpoint),
+          }),
+        })
+      )
+    );
+
+    return Array.zipWith(prepared, targets, (file, grant) => ({
       ...file,
       grant,
     }));
@@ -330,7 +344,6 @@ const progressOf = (
 };
 
 const putFile = (
-  endpoint: URL,
   {
     entry: { file, id },
     grant,
@@ -338,7 +351,7 @@ const putFile = (
   }: {
     readonly entry: Entry;
     readonly meta: Json;
-    readonly grant: AuthorizedFile;
+    readonly grant: { readonly token: string; readonly url: URL };
   },
   onLoaded: (loaded: number) => void
 ): Effect.Effect<
@@ -362,7 +375,7 @@ const putFile = (
         file,
         onLoaded,
         token: grant.token,
-        url: new URL(grant.target.url, endpoint),
+        url: grant.url,
       })
     ),
     Effect.flatMap((reply) => read(completedResponse, reply)),
@@ -414,7 +427,7 @@ export const uploadBatch = (
       );
 
       const settled = yield* Effect.all(
-        authorized.map((file, index) => putFile(endpoint, file, report(index))),
+        authorized.map((file, index) => putFile(file, report(index))),
         { concurrency }
       );
 
