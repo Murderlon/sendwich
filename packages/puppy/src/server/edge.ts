@@ -17,6 +17,23 @@ const publicError = (cause: Cause.Cause<CoreError>): PublicError =>
     onSome: toPublic,
   });
 
+export const logRedacted = (
+  cause: Cause.Cause<CoreError>
+): Effect.Effect<void> => {
+  if (Cause.hasInterruptsOnly(cause)) {
+    return Effect.void;
+  }
+
+  const error = publicError(cause);
+
+  return Cause.hasDies(cause) ||
+    (error instanceof PuppyError &&
+      error.code === "server" &&
+      error.cause !== undefined)
+    ? Effect.logError(cause)
+    : Effect.void;
+};
+
 export const puppyError = (cause: Cause.Cause<UploadFailure>): PuppyError => {
   const error = publicError(cause);
 
@@ -30,6 +47,7 @@ export const toPromise = <A>(
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
+      Effect.tapCause(logRedacted),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt

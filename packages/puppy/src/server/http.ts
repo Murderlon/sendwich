@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 
 import { errorPolicy, routeParam, tokenHeader } from "#protocol";
 
-import { puppyError } from "./edge.js";
+import { logRedacted, puppyError } from "./edge.js";
 import type { PuppyError } from "./errors.js";
 import type { HookError, UploadFailure } from "./failures.js";
 import { OriginRejected, TokenRejected, Unroutable } from "./failures.js";
@@ -243,6 +243,8 @@ const errorResponse = (
   cause: Cause.Cause<UploadFailure>
 ): Effect.Effect<Response> =>
   Effect.gen(function* respondWithError() {
+    yield* logRedacted(cause);
+
     const error = puppyError(cause);
 
     const unroutable = Cause.findErrorOption(cause).pipe(

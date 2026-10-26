@@ -54,10 +54,26 @@ const decodeKey = Schema.decodeUnknownEffect(safeKey);
 const codeIs = (cause: unknown, code: string) =>
   Predicate.hasProperty(cause, "code") && cause.code === code;
 
-const absent = <A>(effect: Effect.Effect<A, DiskFailure>) =>
+const pathMessage =
+  "Cannot use puppy storage path. Use ordinary directories and files without symlinks, and shorten long path segments.";
+
+const keyMessage =
+  "Invalid puppy storage key. Use a relative path with non-empty segments and no dot segments, backslashes or control characters.";
+
+const metadataMessage =
+  "Invalid puppy file metadata. Restore or delete the damaged object.";
+
+const abortMessage = "The upload was aborted. Start the upload again.";
+
+const readMisses = ["ENOENT", "ENOTDIR", "EISDIR"];
+
+const absent = <A>(
+  effect: Effect.Effect<A, DiskFailure>,
+  codes: readonly string[] = ["ENOENT"]
+) =>
   effect.pipe(
     Effect.catchIf(
-      (error) => codeIs(error.cause, "ENOENT"),
+      (error) => codes.some((code) => codeIs(error.cause, code)),
       () => Effect.succeed(null)
     )
   );
@@ -78,7 +94,7 @@ const whenAborted = (signal: AbortSignal): Effect.Effect<never, DiskFailure> =>
     const abort = () => {
       resume(
         Effect.fail(
-          new DiskFailure({ cause: signal.reason, message: "Upload aborted" })
+          new DiskFailure({ cause: signal.reason, message: abortMessage })
         )
       );
     };
@@ -96,9 +112,11 @@ const whenAborted = (signal: AbortSignal): Effect.Effect<never, DiskFailure> =>
 
 export const fsStorage = ({
   directory,
+  id,
   publicUrl,
 }: {
   readonly directory: string;
+  readonly id?: string;
   readonly publicUrl?: string;
 }): Storage => {
   const root = path.resolve(directory);
@@ -107,10 +125,13 @@ export const fsStorage = ({
   const mount =
     baseUrl !== undefined && baseUrl.startsWith("/") ? baseUrl : undefined;
 
-  const failure = (cause: unknown) =>
+  const failure = (
+    cause: unknown,
+    message = `Cannot access puppy storage directory "${root}". Check that it exists and is writable by the server.`
+  ) =>
     new DiskFailure({
       cause,
-      message: `Cannot access puppy storage directory "${directory}". Check that it exists and is writable by the server.`,
+      message,
     });
 
   const io = <Args extends readonly unknown[], A>(
@@ -118,7 +139,15 @@ export const fsStorage = ({
     ...args: Args
   ) =>
     Effect.tryPromise({
-      catch: failure,
+      catch: (cause) =>
+        failure(
+          cause,
+          ["ELOOP", "EISDIR", "ENOTDIR", "ENAMETOOLONG"].some((code) =>
+            codeIs(cause, code)
+          )
+            ? pathMessage
+            : undefined
+        ),
       // oxlint-disable-next-line typescript/promise-function-async -- this thunk hands the Node filesystem Promise to Effect
       try: () => run(...args),
     }).pipe(Effect.uninterruptible);
@@ -130,7 +159,9 @@ export const fsStorage = ({
     key: string,
     create: boolean
   ) {
-    yield* decodeKey(key).pipe(Effect.mapError(failure));
+    yield* decodeKey(key).pipe(
+      Effect.mapError((cause) => failure(cause, keyMessage))
+    );
 
     if (create) {
       yield* io(fs.mkdir, root, { recursive: true });
@@ -154,9 +185,9 @@ export const fsStorage = ({
 
       const stat = yield* io(fs.lstat, current);
 
-      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      if (stat.isSymbolicLink() || (create && !stat.isDirectory())) {
         return yield* Effect.fail(
-          failure(`Unsafe storage parent "${current}"`)
+          failure(`Unsafe storage parent "${current}"`, pathMessage)
         );
       }
     }
@@ -213,13 +244,15 @@ export const fsStorage = ({
       length > maxMetadata ||
       prefixSize + length > stat.size
     ) {
-      return yield* Effect.fail(failure("Invalid puppy file header"));
+      return yield* Effect.fail(
+        failure("Invalid puppy file header", metadataMessage)
+      );
     }
 
     const header = yield* readPrefix(file, length, prefixSize);
 
     const meta = yield* decodeMetadata(header.toString("utf-8")).pipe(
-      Effect.mapError(failure)
+      Effect.mapError((cause) => failure(cause, metadataMessage))
     );
 
     const offset = prefixSize + length;
@@ -246,7 +279,8 @@ export const fsStorage = ({
 
           return { size, type, uploadId };
         })
-      )
+      ),
+      readMisses
     );
 
   const get = (key: string) =>
@@ -263,7 +297,8 @@ export const fsStorage = ({
         });
 
         return { body, size, type };
-      })
+      }),
+      readMisses
     );
 
   const put = Effect.fnUntraced(function* putObject(
@@ -284,7 +319,10 @@ export const fsStorage = ({
 
     if (header.length > maxMetadata) {
       return yield* Effect.fail(
-        failure("Puppy object metadata exceeds 64 KiB")
+        failure(
+          "Puppy object metadata exceeds 64 KiB",
+          "Puppy object metadata exceeds 64 KiB. Shorten the type or uploadId."
+        )
       );
     }
 
@@ -298,7 +336,7 @@ export const fsStorage = ({
           io(fs.open, temporary, "wx", 0o600),
           (handle) =>
             close(handle).pipe(
-              Effect.andThen(
+              Effect.ensuring(
                 io(fs.rm, temporary, { force: true }).pipe(Effect.orDie)
               )
             )
@@ -307,17 +345,21 @@ export const fsStorage = ({
         yield* io(file.writeFile.bind(file), Buffer.concat([prefix, header]));
         yield* Stream.fromReadableStream({
           evaluate: () => body,
-          onError: failure,
+          onError: (cause) =>
+            failure(
+              cause,
+              "Cannot read the upload body. Send the complete file again."
+            ),
         }).pipe(
           Stream.runForEach((chunk) => io(file.writeFile.bind(file), chunk)),
-          Effect.raceFirst(
-            whenAborted(options.signal).pipe(Effect.mapError(failure))
-          )
+          Effect.raceFirst(whenAborted(options.signal))
         );
         yield* io(file.sync.bind(file));
 
         if (options.signal.aborted) {
-          return yield* Effect.fail(failure(options.signal.reason));
+          return yield* Effect.fail(
+            failure(options.signal.reason, abortMessage)
+          );
         }
 
         yield* io(
@@ -350,7 +392,7 @@ export const fsStorage = ({
 
   const url = (key: string) =>
     decodeKey(key).pipe(
-      Effect.mapError(failure),
+      Effect.mapError((cause) => failure(cause, keyMessage)),
       Effect.as(
         baseUrl === undefined
           ? null
@@ -362,7 +404,7 @@ export const fsStorage = ({
     delete: flow(remove, Effect.asVoid, publicResult),
     get: flow(get, publicResult),
     head: flow(head, publicResult),
-    id: `fs:${directory}`,
+    id: id ?? `fs:${root}`,
     mount,
     put: flow(put, publicResult),
     url: flow(url, publicResult),

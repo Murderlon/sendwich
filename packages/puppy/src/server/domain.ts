@@ -15,6 +15,10 @@ const keyProblem = (key: string): string | true => {
     return `The key "${key}" holds a backslash or a control character. Use "/" between segments and printable characters only.`;
   }
 
+  if (key.split("/").includes("")) {
+    return `The key "${key}" holds an empty segment. Return a path without repeated or trailing "/".`;
+  }
+
   if (key.split("/").some((segment) => segment === ".." || segment === ".")) {
     return `The key "${key}" holds a "." or ".." segment. Return a path that stays inside the storage.`;
   }
