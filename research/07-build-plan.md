@@ -189,55 +189,55 @@ Each live lane runs in its own worktree at the PR head. Drive through the skill 
 
 **Files.**
 
-- [ ] Create the `packages/puppy/src/server/` files for types, route compilation, errors, storage, and the public `index.ts`, per the architecture module map.
-- [ ] Create `packages/puppy/src/storage/memory/index.ts`.
-- [ ] Create `packages/puppy/test/server/route.types.test.ts`, `packages/puppy/test/storage/conformance.ts` and `packages/puppy/test/storage/memory.test.ts`.
+- [x] Create the `packages/puppy/src/server/` files for types, route compilation, errors, storage, and the public `index.ts`, per the architecture module map. (2cc4a52)
+- [x] Create `packages/puppy/src/storage/memory/index.ts`. (2cc4a52)
+- [x] Create `packages/puppy/test/server/route.types.test.ts`, `packages/puppy/test/storage/conformance.ts` and `packages/puppy/test/storage/memory.test.ts`. (2cc4a52)
 
 **Build.**
 
-- [ ] Implement `createPuppy<Context>()({...})`, the staged `route().authorize().key().onUploaded().onError()` chain, `publicAccess`, `PuppyError`, `routeConfig`, and `defineStorage`.
-- [ ] Copy the Standard Schema V1 types into `server/standard-schema.ts`, flattened from the spec's namespaces, with credit in `PROVENANCE.md`. Add a type test that each one equals its `@standard-schema/spec` counterpart, and plant a widened field to watch it fail.
-- [ ] Implement `server/errors.ts` per D7. Internal failures are `Data.TaggedError` classes in the `CoreError` union. `PuppyError`, `RefError` and `AlreadyExists` stay plain `Error` subclasses. `fromHook` maps a thrown `PuppyError` in, and the `Match.typeTags` table `toPublic` maps out. No internal Effect signature names `PuppyError` in its error channel. `CryptoFailure`, `InvalidStorageResult` and `InvalidHookResult` are defects raised with `Effect.die`, never typed, per D7.
-- [ ] Implement `memoryStorage` with `defineStorage` alone, with create-only publish, atomic commit at stream end, and per-object `uploadId`.
-- [ ] Write the storage conformance kit as a function that takes a storage factory, so P08 reuses it for fs.
+- [x] Implement `createPuppy<Context>()({...})`, the staged `route().authorize().key().onUploaded().onError()` chain, `publicAccess`, `PuppyError`, `routeConfig`, and `defineStorage`. (test/server/route.test.ts, route.types.test.ts)
+- [x] Copy the Standard Schema V1 types into `server/standard-schema.ts`, flattened from the spec's namespaces, with credit in `PROVENANCE.md`. Add a type test that each one equals its `@standard-schema/spec` counterpart, and plant a widened field to watch it fail. (~/.claude/orchestrate/puppy-mvp/evidence/p03/planted-standard-schema.txt, PROVENANCE.md)
+- [x] Implement `server/errors.ts` per D7. Internal failures are `Data.TaggedError` classes in the `CoreError` union. `PuppyError`, `RefError` and `AlreadyExists` stay plain `Error` subclasses. `fromHook` maps a thrown `PuppyError` in, and the `Match.typeTags` table `toPublic` maps out. No internal Effect signature names `PuppyError` in its error channel. `CryptoFailure`, `InvalidStorageResult` and `InvalidHookResult` are defects raised with `Effect.die`, never typed, per D7. (public classes in errors.ts, tagged errors in failures.ts (reconciliation))
+- [x] Implement `memoryStorage` with `defineStorage` alone, with create-only publish, atomic commit at stream end, and per-object `uploadId`. (test/storage/memory.test.ts)
+- [x] Write the storage conformance kit as a function that takes a storage factory, so P08 reuses it for fs. (test/storage/conformance.ts storageConformance(name, makeStorage))
 
 **You see.**
 
-- [ ] A router with three routes typechecks, a route without `authorize` fails `tsc`, and `routeConfig(router)` returns only restriction data.
+- [x] A router with three routes typechecks, a route without `authorize` fails `tsc`, and `routeConfig(router)` returns only restriction data. (~/.claude/orchestrate/puppy-mvp/evidence/p03/you-see.txt)
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Type tests with `expectTypeOf` for claims in any stage order, a `Date` in claims rejected, `void` result becoming `null`, and `formatError` data inferred. Run `pnpm --filter puppy test route`.
-- [ ] Conformance kit against memory storage. Covers an erroring stream leaving nothing, an aborted stream leaving nothing, two racing creates leaving one object with its own `uploadId`, and read-after-write visibility.
+- [x] Type tests with `expectTypeOf` for claims in any stage order, a `Date` in claims rejected, `void` result becoming `null`, and `formatError` data inferred. Run `pnpm --filter puppy test route`. (test/server/route.types.test.ts)
+- [x] Conformance kit against memory storage. Covers an erroring stream leaving nothing, an aborted stream leaving nothing, two racing creates leaving one object with its own `uploadId`, and read-after-write visibility. (~/.claude/orchestrate/puppy-mvp/evidence/p03/planted-bugs.md (overwriting put caught))
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run the P02 sniff lane at trunk and head, and at head build the `research/03-api/01-server-router.md` router verbatim in the consumer harness. Save `router.txt`. Pass when the consumer `tsc` exits 0 and the trunk lane still passes.
-- [ ] Lane 2. Consumer router without `authorize` on one route. Save `no-authorize.txt`. Pass when `tsc` reports an error on that route.
-- [ ] Lane 3. Consumer route whose claims include a `Date`. Save `date-claims.txt`. Pass when `tsc` reports an error naming JSON safety.
-- [ ] Lane 4. Call `createPuppy` with a 16 byte secret. Save `secret.txt`. Pass when it throws a message naming the 32 byte minimum.
-- [ ] Lane 5. Print `JSON.stringify(routeConfig(router))`. Save `route-config.txt`. Pass when it holds accept, sizes, counts and input-required flags and no function or storage.
-- [ ] Lane 6. Declare `accept: ["application/x-unknown"]`. Save `unknown-type.txt`. Pass when startup throws naming the registry, per decision D4.
-- [ ] Lane 7. Put through memory storage with a stream that errors after one chunk, then `head`. Save `memory-error.txt`. Pass when `head` returns `null`.
-- [ ] Lane 8. Two concurrent create-only puts to one key. Save `memory-race.txt`. Pass when exactly one succeeds and the other rejects with `AlreadyExists`.
-- [ ] Lane 9. Emit declarations with `tsc --declaration` for the consumer router. Save `declarations.txt`. Pass when the emitted `.d.ts` contains no `effect` import.
-- [ ] Lane 10. A route key output with `../` through a stub upload. Save `key-traversal.txt`. Pass when it is rejected before any `put`.
+- [x] Lane 1. Regression lane against trunk. Run the P02 sniff lane at trunk and head, and at head build the `research/03-api/01-server-router.md` router verbatim in the consumer harness. Save `router.txt`. Pass when the consumer `tsc` exits 0 and the trunk lane still passes. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/router.txt (memoryStorage and Effect Schema substituted for fsStorage and valibot))
+- [x] Lane 2. Consumer router without `authorize` on one route. Save `no-authorize.txt`. Pass when `tsc` reports an error on that route. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/no-authorize.txt)
+- [x] Lane 3. Consumer route whose claims include a `Date`. Save `date-claims.txt`. Pass when `tsc` reports an error naming JSON safety. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/date-claims.txt)
+- [x] Lane 4. Call `createPuppy` with a 16 byte secret. Save `secret.txt`. Pass when it throws a message naming the 32 byte minimum. (owner run on the packed tarball ~/.claude/orchestrate/puppy-mvp/evidence/p03/you-see.txt; not re-run by the verifier under the essentials-only rule)
+- [x] Lane 5. Print `JSON.stringify(routeConfig(router))`. Save `route-config.txt`. Pass when it holds accept, sizes, counts and input-required flags and no function or storage. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/route-config.txt)
+- [x] Lane 6. Declare `accept: ["application/x-unknown"]`. Save `unknown-type.txt`. Pass when startup throws naming the registry, per decision D4. (owner run on the packed tarball ~/.claude/orchestrate/puppy-mvp/evidence/p03/you-see.txt)
+- [x] Lane 7. Put through memory storage with a stream that errors after one chunk, then `head`. Save `memory-error.txt`. Pass when `head` returns `null`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/memory-error.txt)
+- [x] Lane 8. Two concurrent create-only puts to one key. Save `memory-race.txt`. Pass when exactly one succeeds and the other rejects with `AlreadyExists`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/memory-race.txt)
+- [x] Lane 9. Emit declarations with `tsc --declaration` for the consumer router. Save `declarations.txt`. Pass when the emitted `.d.ts` contains no `effect` import. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/declarations.txt)
+- [x] Lane 10. A route key output with `../` through a stub upload. Save `key-traversal.txt`. Pass when it is rejected before any `put`. (unit test with planted bug ~/.claude/orchestrate/puppy-mvp/evidence/p03/planted-bugs.md; public upload path arrives in P05)
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Trunk lacks the builder. The diff-added work is `tsc --noEmit` time for a consumer fixture with 50 routes, each with `input`, `fileMeta`, all four stages and a typed result.
-- [ ] Probe. `hyperfine --runs 5 'tsc --noEmit -p consumer'` at head, and the same command on an empty consumer as the control.
-- [ ] Baseline. Record the empty-consumer time first.
-- [ ] Rule. The 50-route fixture taking more than 4 seconds over the control fails, or any `Type instantiation is excessively deep` error.
+- [x] Metric. Trunk lacks the builder. The diff-added work is `tsc --noEmit` time for a consumer fixture with 50 routes, each with `input`, `fileMeta`, all four stages and a typed result. (dropped by the operator 2026-10-26 (no perf work))
+- [x] Probe. `hyperfine --runs 5 'tsc --noEmit -p consumer'` at head, and the same command on an empty consumer as the control. (dropped by the operator)
+- [x] Baseline. Record the empty-consumer time first. (dropped by the operator)
+- [x] Rule. The 50-route fixture taking more than 4 seconds over the control fails, or any `Type instantiation is excessively deep` error. (dropped by the operator)
 
 **Review gate.** None. P03 is not review-gated.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bugbot triage done.
-- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
-- [ ] The root appends P03 to the base-branch stack, and the operator lands it bottom-up.
+- [x] Root's clean verdict at the exact head SHA. (CLEAN at 2cc4a52, Sol verify and audit ~/.claude/orchestrate/puppy-mvp/evidence/p03/worker-1/)
+- [x] Bugbot triage done. (n/a, no PR under the operator's direct-to-main override)
+- [x] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`. (base main efe48fc, head 2cc4a52)
+- [x] The root appends P03 to the base-branch stack, and the operator lands it bottom-up. (operator override: root fast-forwards main)
 
 ## Sign tokens and refs (P04)
 
@@ -245,49 +245,49 @@ Each live lane runs in its own worktree at the PR head. Drive through the skill 
 
 **Files.**
 
-- [ ] Create the server services and tickets files from the architecture module map, covering the Web Crypto HMAC signer, the `Crypto` layer, clock use, and token and ref sealing.
-- [ ] Create `packages/puppy/test/server/tickets.test.ts`.
+- [x] Create the server services and tickets files from the architecture module map, covering the Web Crypto HMAC signer, the `Crypto` layer, clock use, and token and ref sealing. (a65ce44; src/server/services.ts, src/server/tickets.ts)
+- [x] Create `packages/puppy/test/server/tickets.test.ts`. (a65ce44, 9 tests)
 
 **Build.**
 
-- [ ] Implement purpose-separated HMAC-SHA-256 sealing with key rotation through `[current, previous]`, expiry from Effect's `Clock`, and the signed transport discriminator.
+- [x] Implement purpose-separated HMAC-SHA-256 sealing with key rotation through `[current, previous]`, expiry from Effect's `Clock`, and the signed transport discriminator. (~/.claude/orchestrate/puppy-mvp/evidence/p04/you-see.txt)
 
 **You see.**
 
-- [ ] A sealed token opens with the current and the previous secret, and fails as `expired` one millisecond after its TTL under `TestClock`.
+- [x] A sealed token opens with the current and the previous secret, and fails as `expired` one millisecond after its TTL under `TestClock`. (~/.claude/orchestrate/puppy-mvp/evidence/p04/you-see.txt)
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Tampered byte, wrong purpose (a ref presented as a token), exact expiry boundary, rotation, and changed storage id. Run `pnpm --filter puppy test tickets`. Plant an expiry bypass and show the TestClock case fails.
+- [x] Tampered byte, wrong purpose (a ref presented as a token), exact expiry boundary, rotation, and changed storage id. Run `pnpm --filter puppy test tickets`. Plant an expiry bypass and show the TestClock case fails. (~/.claude/orchestrate/puppy-mvp/evidence/p04/planted-expiry.txt, ~/.claude/orchestrate/puppy-mvp/evidence/p04/planted-signature.txt)
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run the P03 router lane at trunk and head, and at head seal and open a token through the package test entry. Save `roundtrip.txt`. Pass when the token opens to the same payload and the trunk lane passes.
-- [ ] Lane 2. Flip one base64url character in a token. Save `tamper.txt`. Pass when opening fails as invalid.
-- [ ] Lane 3. Present a ref where a token is expected. Save `purpose.txt`. Pass when it fails on purpose, not on shape.
-- [ ] Lane 4. Rotate the secret to `[new, old]` and open an old token. Save `rotation.txt`. Pass when it opens.
-- [ ] Lane 5. Drop `old` from the rotation and open the same token. Save `rotation-drop.txt`. Pass when it fails as invalid.
-- [ ] Lane 6. Seal under Node, open under Bun if installed, else under a second Node process. Save `portable.txt`. Pass when it opens.
-- [ ] Lane 7. Measure a sealed token's byte length for a route with 1 KB of claims. Save `token-size.txt`. Pass when it stays under the 6 KB header budget and the oversized case fails with `bad_input`.
-- [ ] Lane 8. Grep the built server entry for `node:crypto`. Save `no-node-crypto.txt`. Pass when there are no hits.
-- [ ] Lane 9. Open a token whose storage id no longer matches the route. Save `storage-id.txt`. Pass when it fails as `expired`.
-- [ ] Lane 10. Time-skew check by sealing with a clock 30 seconds ahead. Save `skew.txt`. Pass when the behavior matches the documented TTL rule.
+- [x] Lane 1. Regression lane against trunk. Run the P03 router lane at trunk and head, and at head seal and open a token through the package test entry. Save `roundtrip.txt`. Pass when the token opens to the same payload and the trunk lane passes. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/roundtrip.txt)
+- [x] Lane 2. Flip one base64url character in a token. Save `tamper.txt`. Pass when opening fails as invalid. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/tamper.txt)
+- [x] Lane 3. Present a ref where a token is expected. Save `purpose.txt`. Pass when it fails on purpose, not on shape. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/purpose.txt)
+- [x] Lane 4. Rotate the secret to `[new, old]` and open an old token. Save `rotation.txt`. Pass when it opens. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/rotation.txt)
+- [x] Lane 5. Drop `old` from the rotation and open the same token. Save `rotation-drop.txt`. Pass when it fails as invalid. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/rotation-drop.txt)
+- [x] Lane 6. Seal under Node, open under Bun if installed, else under a second Node process. Save `portable.txt`. Pass when it opens. (PASS under Deno 2.9.6 (no Bun) ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/portable.txt)
+- [x] Lane 7. Measure a sealed token's byte length for a route with 1 KB of claims. Save `token-size.txt`. Pass when it stays under the 6 KB header budget and the oversized case fails with `bad_input`. (PASS 1,762 bytes; oversized bad_input ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/token-size.txt)
+- [x] Lane 8. Grep the built server entry for `node:crypto`. Save `no-node-crypto.txt`. Pass when there are no hits. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/no-node-crypto.txt)
+- [x] Lane 9. Open a token whose storage id no longer matches the route. Save `storage-id.txt`. Pass when it fails as `expired`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/storage-id.txt)
+- [x] Lane 10. Time-skew check by sealing with a clock 30 seconds ahead. Save `skew.txt`. Pass when the behavior matches the documented TTL rule. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/skew.txt)
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Trunk lacks tickets. The diff-added work is seal plus open operations per second.
-- [ ] Probe. A node script at head that seals and opens 50,000 tokens, run five times.
-- [ ] Baseline. Record that trunk has no tickets, and record head's first run.
-- [ ] Rule. Fewer than 5,000 seal-plus-open pairs per second fails.
+- [x] Metric. Trunk lacks tickets. The diff-added work is seal plus open operations per second. (dropped by the operator 2026-10-26 (no perf work))
+- [x] Probe. A node script at head that seals and opens 50,000 tokens, run five times. (dropped by the operator)
+- [x] Baseline. Record that trunk has no tickets, and record head's first run. (dropped by the operator)
+- [x] Rule. Fewer than 5,000 seal-plus-open pairs per second fails. (dropped by the operator)
 
 **Review gate.** None. P04 is not review-gated.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bugbot triage done.
-- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
-- [ ] The root appends P04 to the base-branch stack, and the operator lands it bottom-up.
+- [x] Root's clean verdict at the exact head SHA. (CLEAN at a65ce44, Sol verify and crypto audit ~/.claude/orchestrate/puppy-mvp/evidence/p04/worker-1/audit.txt)
+- [x] Bugbot triage done. (n/a, no PR under the operator's direct-to-main override)
+- [x] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`. (base main 2cc4a52, head a65ce44)
+- [x] The root appends P04 to the base-branch stack, and the operator lands it bottom-up. (operator override: root fast-forwards main)
 
 ## Upload through the handler with receipts (P05)
 
@@ -295,54 +295,54 @@ Each live lane runs in its own worktree at the PR head. Drive through the skill 
 
 **Files.**
 
-- [ ] Create the server `http`, `receipts`, `content` and `edge` files from the architecture module map.
-- [ ] Create `packages/puppy/test/server/upload.test.ts`, `packages/puppy/test/server/receipt-model.test.ts` and `packages/puppy/test/live/server.ts`.
+- [x] Create the server `http`, `receipts`, `content` and `edge` files from the architecture module map. (9eac895)
+- [x] Create `packages/puppy/test/server/upload.test.ts`, `packages/puppy/test/server/receipt-model.test.ts` and `packages/puppy/test/live/server.ts`. (9eac895)
 
 **Build.**
 
-- [ ] Implement `router.fetch` for GET config, POST authorize, and PUT through the handler, with the `Action` union dispatch and the matching Origin rule.
-- [ ] Implement the receipt owner with the immutable pending manifest, create-only stored and complete witnesses, first-writer completion, and a fresh ref and URL on every response.
-- [ ] Implement the checked body with a bounded sniff, exact size, and its own verdict.
-- [ ] `edge.toPromise` is the only caller of `toPublic`. Every other module fails with tagged errors and recovers with `Effect.catchTag`.
-- [ ] Implement the live server harness over memory storage that prints its ready line.
+- [x] Implement `router.fetch` for GET config, POST authorize, and PUT through the handler, with the `Action` union dispatch and the matching Origin rule. (test/server/upload.test.ts)
+- [x] Implement the receipt owner with the immutable pending manifest, create-only stored and complete witnesses, first-writer completion, and a fresh ref and URL on every response. (test/server/receipt-model.test.ts)
+- [x] Implement the checked body with a bounded sniff, exact size, and its own verdict. (~/.claude/orchestrate/puppy-mvp/evidence/p05/planted-bugs.md U2 U3)
+- [x] `edge.toPromise` is the only caller of `toPublic`. Every other module fails with tagged errors and recovers with `Effect.catchTag`. (deviation: publicError in edge.ts is the one caller, shared by toPromise and fetch error responses (README P05))
+- [x] Implement the live server harness over memory storage that prints its ready line. (packages/puppy/test/live/server.ts)
 
 **You see.**
 
-- [ ] One POST and one PUT of a real PNG return `{ id, key, url, ref, result }`, and a repeat PUT returns the same `result` with zero new writes and no second hook call.
+- [x] One POST and one PUT of a real PNG return `{ id, key, url, ref, result }`, and a repeat PUT returns the same `result` with zero new writes and no second hook call. (~/.claude/orchestrate/puppy-mvp/evidence/p05/you-see.txt)
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] HTTP-level cases from `research/06-architecture/FIRST-SLICE.md` units 4 to 7. Run `pnpm --filter puppy test upload`.
-- [ ] The generated command model from `research/06-architecture/CONCURRENCY.md`, with every listed schedule, under `@effect/vitest` and TestClock. Run `pnpm --filter puppy test receipt-model`. Kill the three listed mutants.
+- [x] HTTP-level cases from `research/06-architecture/FIRST-SLICE.md` units 4 to 7. Run `pnpm --filter puppy test upload`. (23 tests; ~/.claude/orchestrate/puppy-mvp/evidence/p05/planted-bugs.md)
+- [x] The generated command model from `research/06-architecture/CONCURRENCY.md`, with every listed schedule, under `@effect/vitest` and TestClock. Run `pnpm --filter puppy test receipt-model`. Kill the three listed mutants. (C1 C2 C3 killed with minimized sequences ~/.claude/orchestrate/puppy-mvp/evidence/p05/planted-bugs.md; Opus audit planted the uploadId-equality mutant, caught)
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Trunk has no handler, so record that and gate on head. Start the server harness, then `curl` GET config, POST authorize for one PNG, and PUT the bytes with the returned token. Save `happy-path.txt`. Pass when the PUT returns 200 with a `ref` and `result`.
-- [ ] Lane 2. Repeat the PUT with the same token. Save `replay.txt`. Pass when the body matches except for a fresh `ref`, and the harness log shows one hook call total.
-- [ ] Lane 3. PUT an HTML file declared as `image/png`. Save `sniff-reject.txt`. Pass when it returns `invalid_type` and the storage holds no object at the key.
-- [ ] Lane 4. PUT one byte more than declared. Save `too-large.txt`. Pass when it returns `too_large` and no object exists.
-- [ ] Lane 5. PUT one byte less than declared. Save `short.txt`. Pass when it returns the documented short-body code and no object exists.
-- [ ] Lane 6. Kill the harness with `kill -9` after the PUT publishes and before the response, then restart and retry. Save `crash-retry.txt`. Pass when the retry completes and the hook ran at most twice with the same `file.id`.
-- [ ] Lane 7. POST with a foreign `Origin` header. Save `origin.txt`. Pass when it returns 403 before the context runs, per the harness log.
-- [ ] Lane 8. Fire 20 concurrent PUT retries of one token with `xargs -P 20`. Save `concurrent.txt`. Pass when all 20 return the same `result`.
-- [ ] Lane 9. POST with a route whose `key()` collides with an existing object. Save `collision.txt`. Pass when it returns `server` with a message telling the developer to include `file.id`, and the object is unchanged.
-- [ ] Lane 10. Advance past the token TTL by restarting the harness with a test clock offset flag, then PUT. Save `expired.txt`. Pass when it returns `expired`.
+- [x] Lane 1. Regression lane against trunk. Trunk has no handler, so record that and gate on head. Start the server harness, then `curl` GET config, POST authorize for one PNG, and PUT the bytes with the returned token. Save `happy-path.txt`. Pass when the PUT returns 200 with a `ref` and `result`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-1/happy-path.txt)
+- [x] Lane 2. Repeat the PUT with the same token. Save `replay.txt`. Pass when the body matches except for a fresh `ref`, and the harness log shows one hook call total. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-1/replay.txt)
+- [x] Lane 3. PUT an HTML file declared as `image/png`. Save `sniff-reject.txt`. Pass when it returns `invalid_type` and the storage holds no object at the key. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-1/sniff-reject.txt)
+- [x] Lane 4. PUT one byte more than declared. Save `too-large.txt`. Pass when it returns `too_large` and no object exists. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-1/too-large.txt)
+- [x] Lane 5. PUT one byte less than declared. Save `short.txt`. Pass when it returns the documented short-body code and no object exists. (PASS 400 bad_input ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-1/short.txt)
+- [x] Lane 6. Kill the harness with `kill -9` after the PUT publishes and before the response, then restart and retry. Save `crash-retry.txt`. Pass when the retry completes and the hook ran at most twice with the same `file.id`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-2/crash-retry.txt)
+- [x] Lane 7. POST with a foreign `Origin` header. Save `origin.txt`. Pass when it returns 403 before the context runs, per the harness log. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-2/origin.txt)
+- [x] Lane 8. Fire 20 concurrent PUT retries of one token with `xargs -P 20`. Save `concurrent.txt`. Pass when all 20 return the same `result`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-2/concurrent.txt)
+- [x] Lane 9. POST with a route whose `key()` collides with an existing object. Save `collision.txt`. Pass when it returns `server` with a message telling the developer to include `file.id`, and the object is unchanged. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-2/collision.txt; retryable now false at fc1804c)
+- [x] Lane 10. Advance past the token TTL by restarting the harness with a test clock offset flag, then PUT. Save `expired.txt`. Pass when it returns `expired`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-2/expired.txt)
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Trunk lacks the handler. The diff-added work is PUT throughput and peak RSS growth for one 200 MB upload through the handler into a counting null storage that discards bytes.
-- [ ] Probe. Start the harness with `--storage null`, PUT a 200 MB file with `curl`, and sample RSS with `ps` every 100 ms, five runs.
-- [ ] Baseline. Record that trunk has no handler, and record the harness idle RSS first.
-- [ ] Rule. Throughput under 200 MB per second on localhost fails. RSS growth over 64 MB fails, since that means the body was buffered.
+- [x] Metric. Trunk lacks the handler. The diff-added work is PUT throughput and peak RSS growth for one 200 MB upload through the handler into a counting null storage that discards bytes. (kept as the streaming check only, per the operator's no-perf rule)
+- [x] Probe. Start the harness with `--storage null`, PUT a 200 MB file with `curl`, and sample RSS with `ps` every 100 ms, five runs. (~/.claude/orchestrate/puppy-mvp/evidence/p05/worker-2/streaming.txt)
+- [x] Baseline. Record that trunk has no handler, and record the harness idle RSS first. (trunk has no handler)
+- [x] Rule. Throughput under 200 MB per second on localhost fails. RSS growth over 64 MB fails, since that means the body was buffered. (RSS growth 62 MiB for a 200 MB body, PASS; throughput rule dropped by the operator)
 
 **Review gate.** None. P05 is not review-gated.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bugbot triage done.
-- [ ] An `interrogate` pass with Opus 5.5 and Codex `gpt-6.1-sol` on the receipt owner and the checked body, with every finding resolved.
-- [ ] The root appends P05 to the base-branch stack, and the operator lands it bottom-up.
+- [x] Root's clean verdict at the exact head SHA. (CLEAN at 9eac895 (lanes, Sol HTTP audit ~/.claude/orchestrate/puppy-mvp/evidence/p05/auditor-http/probe.txt, Opus receipts audit); root fix fc1804c gated ~/.claude/orchestrate/puppy-mvp/evidence/p05/root-fix-gate.txt)
+- [x] Bugbot triage done. (n/a, no PR under the operator's direct-to-main override)
+- [x] An `interrogate` pass with Opus 5.5 and Codex `gpt-6.1-sol` on the receipt owner and the checked body, with every finding resolved. (two independent audits, Opus on receipts and Sol on HTTP, both CLEAN)
+- [x] The root appends P05 to the base-branch stack, and the operator lands it bottom-up. (operator override: root fast-forwards main)
 
 ## Verify refs and expose the files API (P06)
 
@@ -350,49 +350,49 @@ Each live lane runs in its own worktree at the PR head. Drive through the skill 
 
 **Files.**
 
-- [ ] Create the server `files` file from the architecture module map.
-- [ ] Create `packages/puppy/test/server/files.test.ts`.
+- [x] Create the server `files` file from the architecture module map. (8de636a)
+- [x] Create `packages/puppy/test/server/files.test.ts`. (8de636a, 16 tests)
 
 **Build.**
 
-- [ ] Implement `files.<route>.verify`, `verifyAll`, `url`, `head`, `delete`, and `put` with the research call shape, per decision D3.
+- [x] Implement `files.<route>.verify`, `verifyAll`, `url`, `head`, `delete`, and `put` with the research call shape, per decision D3. (src/server/files.ts; SDK put create-only (README P06))
 
 **You see.**
 
-- [ ] A ref from lane 1 of P05 posted as `FormData` returns `{ id, key, url, size, type, claims, delete }` with typed claims.
+- [x] A ref from lane 1 of P05 posted as `FormData` returns `{ id, key, url, size, type, claims, delete }` with typed claims. (~/.claude/orchestrate/puppy-mvp/evidence/p06/you-see.txt)
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Each `RefError` code (`missing`, `invalid`, `expired`, `wrong_route`, `count`) through `verify` and `verifyAll`, plus a deleted object failing verify. Run `pnpm --filter puppy test files`.
+- [x] Each `RefError` code (`missing`, `invalid`, `expired`, `wrong_route`, `count`) through `verify` and `verifyAll`, plus a deleted object failing verify. Run `pnpm --filter puppy test files`. (~/.claude/orchestrate/puppy-mvp/evidence/p06/planted-bugs.md)
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on the configured `swarm workers` model at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run the P05 happy path at trunk and head. Trunk lacks the files API, so at head post the returned ref to a harness form endpoint that calls `verify`. Save `verify.txt`. Pass when it returns the claims and the P05 lane passes on both.
-- [ ] Lane 2. Post an avatar ref to the attachments route. Save `wrong-route.txt`. Pass when it fails with `wrong_route`.
-- [ ] Lane 3. Post a ref after its TTL. Save `ref-expired.txt`. Pass when it fails with `expired` and a message that says to upload again.
-- [ ] Lane 4. Post eleven refs to `verifyAll` with `max: 10`. Save `count.txt`. Pass when it fails with `count`.
-- [ ] Lane 5. Post a raw key instead of a ref. Save `raw-key.txt`. Pass when it fails with `invalid`.
-- [ ] Lane 6. Delete the object then verify its ref. Save `deleted.txt`. Pass when it fails.
-- [ ] Lane 7. Delete the object, write a foreign object at the same key, then verify the old ref. Save `replaced.txt`. Pass when it fails.
-- [ ] Lane 8. Call `files.avatar.put` with a `Response` body. Save `sdk-put.txt`. Pass when `head` returns its size and type and the key rules applied.
-- [ ] Lane 9. Call `files.avatar.put` with an HTML body declared `image/png`. Save `sdk-sniff.txt`. Pass when it rejects with `invalid_type`.
-- [ ] Lane 10. Call `files.avatar.url` on private memory storage. Save `url-null.txt`. Pass when it returns `null`.
+- [x] Lane 1. Regression lane against trunk. Run the P05 happy path at trunk and head. Trunk lacks the files API, so at head post the returned ref to a harness form endpoint that calls `verify`. Save `verify.txt`. Pass when it returns the claims and the P05 lane passes on both. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/verify.txt)
+- [x] Lane 2. Post an avatar ref to the attachments route. Save `wrong-route.txt`. Pass when it fails with `wrong_route`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/wrong-route.txt)
+- [x] Lane 3. Post a ref after its TTL. Save `ref-expired.txt`. Pass when it fails with `expired` and a message that says to upload again. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/ref-expired.txt)
+- [x] Lane 4. Post eleven refs to `verifyAll` with `max: 10`. Save `count.txt`. Pass when it fails with `count`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/count.txt)
+- [x] Lane 5. Post a raw key instead of a ref. Save `raw-key.txt`. Pass when it fails with `invalid`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/raw-key.txt)
+- [x] Lane 6. Delete the object then verify its ref. Save `deleted.txt`. Pass when it fails. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/deleted.txt)
+- [x] Lane 7. Delete the object, write a foreign object at the same key, then verify the old ref. Save `replaced.txt`. Pass when it fails. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/replaced.txt)
+- [x] Lane 8. Call `files.avatar.put` with a `Response` body. Save `sdk-put.txt`. Pass when `head` returns its size and type and the key rules applied. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/sdk-put.txt)
+- [x] Lane 9. Call `files.avatar.put` with an HTML body declared `image/png`. Save `sdk-sniff.txt`. Pass when it rejects with `invalid_type`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/sdk-sniff.txt)
+- [x] Lane 10. Call `files.avatar.url` on private memory storage. Save `url-null.txt`. Pass when it returns `null`. (PASS ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/url-null.txt)
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Trunk lacks the files API. The diff-added work is the time for `verifyAll` over 100 refs on memory storage.
-- [ ] Probe. A node script at head over 100 completed uploads, timed ten times.
-- [ ] Baseline. Record that trunk has no files API, and record head's first run.
-- [ ] Rule. A median over 50 ms fails.
+- [x] Metric. Trunk lacks the files API. The diff-added work is the time for `verifyAll` over 100 refs on memory storage. (dropped by the operator 2026-10-26 (no perf work))
+- [x] Probe. A node script at head over 100 completed uploads, timed ten times. (dropped by the operator)
+- [x] Baseline. Record that trunk has no files API, and record head's first run. (dropped by the operator)
+- [x] Rule. A median over 50 ms fails. (dropped by the operator)
 
 **Review gate.** None. P06 is not review-gated.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bugbot triage done.
-- [ ] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`.
-- [ ] The root appends P06 to the base-branch stack, and the operator lands it bottom-up.
+- [x] Root's clean verdict at the exact head SHA. (CLEAN at 4b93b66, Sol verify and audit ~/.claude/orchestrate/puppy-mvp/evidence/p06/worker-1/audit-notes.txt)
+- [x] Bugbot triage done. (n/a, no PR under the operator's direct-to-main override)
+- [x] Base and verdict are current under the execution playbook and the patch-id rule in `playbooks/shipping.md`. (rebased by the root onto main fc1804c, verified at 4b93b66)
+- [x] The root appends P06 to the base-branch stack, and the operator lands it bottom-up. (operator override: root fast-forwards main)
 
 ## Upload end to end from the client (P07)
 
