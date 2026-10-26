@@ -1,0 +1,191 @@
+import type {
+  Accept,
+  DefaultErrorData,
+  JsonSafe,
+  RestrictionConfig,
+  Size,
+} from "#protocol";
+
+import type { PuppyError } from "./errors.js";
+import type { StandardSchemaV1 } from "./standard-schema.js";
+import type { Storage } from "./storage.js";
+
+export type { JsonSafe } from "#protocol";
+
+export type MaybePromise<A> = A | Promise<A>;
+
+export type SchemaInput<S> =
+  S extends StandardSchemaV1<infer I, unknown> ? I : undefined;
+
+export type SchemaOutput<S> =
+  S extends StandardSchemaV1<unknown, infer O> ? O : undefined;
+
+export type SchemaMeta<S> =
+  S extends StandardSchemaV1<unknown, infer O> ? O : EmptyRecord;
+
+export type CheckedSchema<S> =
+  S extends StandardSchemaV1<infer I, infer O>
+    ? StandardSchemaV1<I, O & JsonSafe<O>>
+    : S;
+
+export interface RouteOptions {
+  readonly accept: Accept;
+  readonly maxSize?: Size;
+  readonly maxFiles?: number;
+  readonly storage?: Storage;
+  readonly input?: StandardSchemaV1;
+  readonly fileMeta?: StandardSchemaV1;
+}
+
+export interface DeclaredFile<Meta> {
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+  readonly meta: Meta;
+  readonly relativePath: string | null;
+}
+
+export interface KeyFile<Meta> extends DeclaredFile<Meta> {
+  readonly id: string;
+  readonly ext: string;
+}
+
+export interface UploadedFile<Meta> extends Omit<
+  KeyFile<Meta>,
+  "relativePath"
+> {
+  readonly key: string;
+  readonly url: string | null;
+}
+
+export interface HookArgs<Input, Meta, Claims> {
+  readonly claims: Claims;
+  readonly input: Input;
+  readonly file: UploadedFile<Meta>;
+}
+
+export interface RouteContract {
+  readonly inputIn: unknown;
+  readonly inputOut: unknown;
+  readonly metaIn: unknown;
+  readonly metaOut: unknown;
+  readonly claims: unknown;
+  readonly result: unknown;
+}
+
+export declare const authorized: unique symbol;
+
+export declare const routeTypes: unique symbol;
+
+declare const publicAccessTag: unique symbol;
+
+export type EmptyRecord = Readonly<Record<string, never>>;
+
+export interface PublicAccess {
+  (): EmptyRecord;
+  readonly [publicAccessTag]: true;
+}
+
+export interface AuthorizedRoute {
+  readonly [authorized]: true;
+}
+
+export type InferRoute<R> = R extends {
+  readonly [routeTypes]: infer T extends RouteContract;
+}
+  ? T
+  : never;
+
+// oxlint-disable-next-line typescript/no-invalid-void-type -- a hook with no return statement infers void, which the research maps to a null result
+export type NormalizeResult<R> = R extends void ? null : R;
+
+export interface RouteBuilder<Ctx, InputIn, Input, MetaIn, Meta> {
+  readonly authorize: <Claims>(
+    fn: (args: {
+      readonly ctx: Ctx;
+      readonly request: Request;
+      readonly input: Input;
+      readonly files: readonly DeclaredFile<Meta>[];
+    }) => MaybePromise<Claims & JsonSafe<Claims>>
+  ) => Route<
+    Ctx,
+    {
+      inputIn: InputIn;
+      inputOut: Input;
+      metaIn: MetaIn;
+      metaOut: Meta;
+      claims: Claims;
+      result: null;
+    }
+  >;
+}
+
+export interface Route<Ctx, T extends RouteContract> extends AuthorizedRoute {
+  readonly [routeTypes]: T;
+  readonly key: (
+    fn: (args: {
+      readonly claims: T["claims"];
+      readonly input: T["inputOut"];
+      readonly file: KeyFile<T["metaOut"]>;
+    }) => string
+  ) => Route<Ctx, T>;
+  readonly onUploaded: <Result>(
+    fn: (
+      args: HookArgs<T["inputOut"], T["metaOut"], T["claims"]> & {
+        readonly request: Request;
+      }
+    ) => MaybePromise<
+      // oxlint-disable-next-line typescript/no-invalid-void-type -- a hook with no return statement infers void and skips the JSON check
+      Result & (Result extends void ? unknown : JsonSafe<Result>)
+    >
+  ) => Route<Ctx, Omit<T, "result"> & { result: NormalizeResult<Result> }>;
+  readonly onError: (
+    fn: (
+      args: HookArgs<T["inputOut"], T["metaOut"], T["claims"]> & {
+        readonly error: PuppyError;
+      }
+    ) => MaybePromise<void>
+  ) => Route<Ctx, T>;
+}
+
+export type RouteMap = Readonly<Record<string, AuthorizedRoute>>;
+
+export interface Router<Ctx, Routes extends RouteMap, Data> {
+  readonly $types?: {
+    readonly context: Ctx;
+    readonly routes: { readonly [K in keyof Routes]: InferRoute<Routes[K]> };
+    readonly errorData: Data;
+  };
+}
+
+export type RouteConfig<R> =
+  R extends Router<infer _C, infer Routes, infer _D>
+    ? { readonly [K in keyof Routes]: RestrictionConfig }
+    : never;
+
+export interface Puppy<Ctx, Data> {
+  readonly route: <const C extends RouteOptions>(
+    config: C & {
+      input?: CheckedSchema<C["input"]>;
+      fileMeta?: CheckedSchema<C["fileMeta"]>;
+    }
+  ) => RouteBuilder<
+    Ctx,
+    SchemaInput<C["input"]>,
+    SchemaOutput<C["input"]>,
+    SchemaInput<C["fileMeta"]>,
+    SchemaMeta<C["fileMeta"]>
+  >;
+  readonly router: <const Routes extends RouteMap>(
+    routes: Routes
+  ) => Router<Ctx, Routes, Data>;
+}
+
+export interface PuppyOptions<Data = DefaultErrorData> {
+  readonly storage: Storage;
+  readonly secret: string | readonly [string, ...string[]] | undefined;
+  readonly cors?: { readonly origins: readonly string[] };
+  readonly formatError?: (args: {
+    readonly error: PuppyError;
+  }) => Data & JsonSafe<Data>;
+}
