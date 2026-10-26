@@ -1,0 +1,76 @@
+import { expect, it } from "vitest";
+
+import { isJson } from "#protocol";
+
+class Point {
+  readonly x = 1;
+}
+
+interface Loop {
+  self?: Loop;
+}
+
+interface Nest {
+  readonly value?: Nest;
+}
+
+const cycle: Loop = {};
+
+cycle.self = cycle;
+
+const shared = { tag: "a" };
+
+const sparse: number[] = [];
+
+sparse[2] = 1;
+
+const deep = (levels: number): Nest => {
+  let value: Nest = {};
+
+  for (let level = 1; level < levels; level += 1) {
+    value = { value };
+  }
+
+  return value;
+};
+
+it.each([
+  ["null", null],
+  ["a boolean", false],
+  ["a negative fraction", -1.5],
+  ["an empty string", ""],
+  ["nested arrays and objects", { list: [1, "two", null, { three: true }] }],
+  [
+    "an object without a prototype",
+    Object.assign(Object.create(null), { a: 1 }),
+  ],
+  ["a value shared twice without a cycle", { first: shared, second: shared }],
+  ["64 levels", deep(64)],
+])("accepts %s as JSON", (_, value) => {
+  expect(isJson(value)).toBe(true);
+});
+
+it.each([
+  ["undefined", undefined],
+  ["NaN", Number.NaN],
+  ["Infinity", Number.POSITIVE_INFINITY],
+  ["a bigint", 1n],
+  ["a symbol", Symbol("s")],
+  ["a function", () => 1],
+  // @effect-diagnostics-next-line globalDate:off -- isJson must reject the Date a hook author returns by mistake.
+  ["a Date", new Date(0)],
+  ["a Map", new Map()],
+  ["a class instance", new Point()],
+  ["a sparse array", sparse],
+  ["an array holding undefined", [undefined]],
+  ["a cycle", cycle],
+  [
+    "a getter",
+    Object.defineProperty({}, "x", { enumerable: true, get: () => 1 }),
+  ],
+  ["a symbol key", { [Symbol("k")]: 1 }],
+  ["a __proto__ own key", JSON.parse('{"__proto__":{"admin":true}}')],
+  ["65 levels", deep(65)],
+])("rejects %s", (_, value) => {
+  expect(isJson(value)).toBe(false);
+});
