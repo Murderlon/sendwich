@@ -8,7 +8,6 @@ import { tokenHeader } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
 import { networkFailure } from "./failure.js";
-import type { ClientOptions } from "./types.js";
 
 export interface Reply {
   readonly status: number;
@@ -32,7 +31,7 @@ export class Transport extends Context.Service<Transport, TransportPort>()(
   "puppy/client/Transport"
 ) {}
 
-type Fetch = NonNullable<ClientOptions["fetch"]>;
+type Fetch = (request: Request) => Promise<Response>;
 
 interface XhrLike {
   readonly status: number;
@@ -162,14 +161,12 @@ const platformFetch: Fetch = (request) =>
   // @effect-diagnostics-next-line globalFetch:off -- the default transport is the platform fetch, read when an upload starts so SSR imports touch no global
   fetch(request);
 
-export const transportFor = (injected: Fetch | undefined): TransportPort => {
-  const fetcher = injected ?? platformFetch;
-
-  return {
-    put: Option.match(injected === undefined ? browserXhr() : Option.none(), {
-      onNone: () => fetchPut(fetcher),
-      onSome: xhrPut,
-    }),
-    send: send(fetcher),
-  };
-};
+export const transportFor = (
+  fetcher: Fetch = platformFetch
+): TransportPort => ({
+  put: Option.match(browserXhr(), {
+    onNone: () => fetchPut(fetcher),
+    onSome: xhrPut,
+  }),
+  send: send(fetcher),
+});

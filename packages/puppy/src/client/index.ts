@@ -97,6 +97,7 @@ export const createClient = <R extends RouterTypes>(
   const cache = Ref.makeUnsafe(Option.none<CachedConfig>());
   const ids = Ref.makeUnsafe(0);
   const messages = { ...defaultMessages, ...options.messages };
+  const transport = transportFor();
   const url = options.url ?? "/api/upload";
 
   const routeClient = (route: string) => ({
@@ -112,6 +113,7 @@ export const createClient = <R extends RouterTypes>(
                 cache,
                 concurrency: 3,
                 config: undefined,
+                headers: options.headers,
                 ids,
                 input: batch.input,
                 messages,
@@ -129,10 +131,7 @@ export const createClient = <R extends RouterTypes>(
 
               return yield* store.upload;
             })
-          ).pipe(
-            Effect.orDie,
-            Effect.provideService(Transport, transportFor(options.fetch))
-          ),
+          ).pipe(Effect.orDie, Effect.provideService(Transport, transport)),
           batch.signal
         )
       ),
@@ -148,6 +147,7 @@ export const createClient = <R extends RouterTypes>(
         cache,
         concurrency,
         config: uploader.config,
+        headers: options.headers,
         ids,
         input: uploader.input,
         messages,
@@ -162,9 +162,7 @@ export const createClient = <R extends RouterTypes>(
       };
 
       return Effect.runSync(
-        openUploader(store).pipe(
-          Effect.provideService(Transport, transportFor(options.fetch))
-        )
+        openUploader(store).pipe(Effect.provideService(Transport, transport))
       );
     },
   });

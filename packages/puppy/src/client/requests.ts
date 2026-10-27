@@ -17,11 +17,11 @@ import {
   wireError,
 } from "#protocol";
 
-import { serverFailure, UploadFailure } from "./failure.js";
+import { messageOf, serverFailure, UploadFailure } from "./failure.js";
 import type { Grant, Tracked } from "./lifecycle.js";
 import type { Reply } from "./transport.js";
 import { Transport } from "./transport.js";
-import type { UploadError } from "./types.js";
+import type { ClientOptions, UploadError } from "./types.js";
 
 export interface CachedConfig {
   readonly etag: string;
@@ -117,6 +117,39 @@ export const read = <A, I>(
         })
       );
 
+export type HeadersOption = ClientOptions["headers"];
+
+const headersFailure = (cause: unknown) =>
+  serverFailure(
+    `puppy/client could not build request headers from the headers option of createClient: ${messageOf(cause)}. Return an object of header names to string values.`
+  );
+
+const headersWith = (
+  option: HeadersOption,
+  own: Readonly<Record<string, string>>
+) =>
+  Effect.tryPromise({
+    catch: headersFailure,
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the headers option may answer with an object or a Promise
+    try: () =>
+      Promise.resolve(Predicate.isFunction(option) ? option() : option),
+  }).pipe(
+    Effect.flatMap((custom) =>
+      Effect.try({
+        catch: headersFailure,
+        try: () => {
+          const headers = new Headers(custom);
+
+          for (const [name, value] of Object.entries(own)) {
+            headers.set(name, value);
+          }
+
+          return headers;
+        },
+      })
+    )
+  );
+
 export const endpointOf = (url: string) =>
   Effect.try({
     catch: () =>
@@ -140,20 +173,22 @@ export const endpointOf = (url: string) =>
 export const fetchConfig = (
   cache: Ref.Ref<Option.Option<CachedConfig>>,
   endpoint: URL,
-  route: string
+  route: string,
+  option: HeadersOption
 ) =>
   Effect.gen(function* fetchRouteConfig() {
     const transport = yield* Transport;
     const cached = yield* Ref.get(cache);
 
-    const reply = yield* transport.send(
-      new Request(endpoint, {
-        headers: Option.match(cached, {
-          onNone: () => ({}),
-          onSome: ({ etag }) => ({ "if-none-match": etag }),
-        }),
+    const headers = yield* headersWith(
+      option,
+      Option.match(cached, {
+        onNone: () => ({}),
+        onSome: ({ etag }) => ({ "if-none-match": etag }),
       })
     );
+
+    const reply = yield* transport.send(new Request(endpoint, { headers }));
 
     const config =
       reply.status === 304 && Option.isSome(cached)
@@ -178,7 +213,8 @@ export const authorize = (
   endpoint: URL,
   route: string,
   input: Json | undefined,
-  files: readonly Tracked[]
+  files: readonly Tracked[],
+  option: HeadersOption
 ): Effect.Effect<ReadonlyMap<string, Grant>, UploadFailure, Transport> =>
   Effect.gen(function* authorizeBatch() {
     const transport = yield* Transport;
@@ -205,15 +241,13 @@ export const authorize = (
 
     target.searchParams.set(routeParam, route);
 
+    const headers = yield* headersWith(option, {
+      "content-type": "application/json",
+      origin: endpoint.origin,
+    });
+
     const reply = yield* transport.send(
-      new Request(target, {
-        body,
-        headers: {
-          "content-type": "application/json",
-          origin: endpoint.origin,
-        },
-        method: "POST",
-      })
+      new Request(target, { body, headers, method: "POST" })
     );
 
     const granted = yield* read(authorizeResponse, reply, "POST");

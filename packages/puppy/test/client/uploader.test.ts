@@ -103,12 +103,13 @@ const setup = (user: string | null = "u1", intercept = passThrough) => {
   // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the injected fetch only hands the intercept's Promise to the client
   const fetch = (request: Request) => intercept(request, forward);
 
+  vi.stubGlobal("fetch", fetch);
+
   return {
     fetch,
     requests,
     router,
     upload: createClient<typeof router>({
-      fetch,
       messages: {
         size: ({ file, maxSize }) =>
           `${file.name} is too big. Pick a photo under ${maxSize / 1000} KB.`,

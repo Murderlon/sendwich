@@ -21,7 +21,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { CompletedResponse, Json, RestrictionConfig } from "#protocol";
 import { completedResponse, routeConfigJson } from "#protocol";
 
-import { serverFailure, UploadFailure } from "./failure.js";
+import { messageOf, serverFailure, UploadFailure } from "./failure.js";
 import type {
   Incoming,
   Meta,
@@ -58,7 +58,7 @@ import {
   snapshotOf,
   unqueue,
 } from "./lifecycle.js";
-import type { CachedConfig } from "./requests.js";
+import type { CachedConfig, HeadersOption } from "./requests.js";
 import {
   authorize,
   endpointOf,
@@ -81,6 +81,7 @@ export interface StoreOptions {
   readonly url: string;
   readonly route: string;
   readonly cache: Ref.Ref<Option.Option<CachedConfig>>;
+  readonly headers?: HeadersOption;
   readonly ids: Ref.Ref<number>;
   readonly messages: Messages;
   readonly config: unknown;
@@ -124,11 +125,6 @@ interface Sent {
   readonly outcome: Result.Result<CompletedResponse, UploadFailure>;
   readonly tries: number;
 }
-
-const messageOf = (cause: unknown) =>
-  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
-    ? cause.message
-    : String(cause);
 
 const transformFailure = (file: File, cause: unknown) =>
   new UploadFailure({
@@ -379,7 +375,12 @@ export const openStore = Effect.fnUntraced(function* openStore(
           (options.config === undefined
             ? endpointOf(options.url).pipe(
                 Effect.flatMap((endpoint) =>
-                  fetchConfig(options.cache, endpoint, options.route)
+                  fetchConfig(
+                    options.cache,
+                    endpoint,
+                    options.route,
+                    options.headers
+                  )
                 ),
                 Effect.retry(policy)
               )
@@ -481,7 +482,8 @@ export const openStore = Effect.fnUntraced(function* openStore(
           endpoint,
           options.route,
           input,
-          sending
+          sending,
+          options.headers
         ).pipe(Effect.retry(policy));
 
         yield* commit((state) => granted(state, grants));

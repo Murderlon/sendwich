@@ -1,4 +1,5 @@
 import * as Data from "effect/Data";
+import * as Predicate from "effect/Predicate";
 
 import type { Json } from "#protocol";
 
@@ -16,6 +17,11 @@ export const networkFailure = new UploadFailure({
     retryable: true,
   },
 });
+
+export const messageOf = (cause: unknown) =>
+  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
+    ? cause.message
+    : String(cause);
 
 export const serverFailure = (message: string) =>
   new UploadFailure({ error: { code: "server", message, retryable: false } });

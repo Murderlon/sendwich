@@ -83,13 +83,15 @@ export const session = (cookie: string | undefined) => ({
   user: cookie === "session=alice" ? "alice" : null,
 });
 
+const platformFetch = globalThis.fetch;
+
 export const fetchWeb = flow(
   (request: Request) =>
     Effect.promise(
       // oxlint-disable-next-line typescript/promise-function-async -- the test hands the platform Promise into Effect
       () =>
-        // @effect-diagnostics-next-line globalFetchInEffect:off -- fetch is the test's real HTTP transport
-        fetch(request)
+        // @effect-diagnostics-next-line globalFetchInEffect:off -- fetch is the test's real HTTP transport, pinned before tests stub the global
+        platformFetch(request)
     ),
   Effect.runPromise
 );

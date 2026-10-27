@@ -221,5 +221,9 @@ export type Client<R extends RouterTypes> = {
 export interface ClientOptions {
   readonly url?: string;
   readonly messages?: Partial<Messages>;
-  readonly fetch?: (request: Request) => Promise<Response>;
+  readonly headers?:
+    | Readonly<Record<string, string>>
+    | (() =>
+        | Readonly<Record<string, string>>
+        | Promise<Readonly<Record<string, string>>>);
 }

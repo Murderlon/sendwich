@@ -86,11 +86,13 @@ const setup = (user: string | null = "u1") => {
       return response;
     });
 
+  vi.stubGlobal("fetch", fetch);
+
   return {
     fetch,
     requests,
     router,
-    upload: createClient<typeof router>({ fetch, url: endpoint }),
+    upload: createClient<typeof router>({ url: endpoint }),
   };
 };
 
@@ -236,17 +238,16 @@ describe("upload.<route>.upload", () => {
         const { fetch, router } = setup();
         const controller = new AbortController();
 
-        const upload = createClient<typeof router>({
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
-          fetch: (request) => {
-            if (request.method === "PUT") {
-              controller.abort();
-            }
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+        vi.stubGlobal("fetch", (request: Request) => {
+          if (request.method === "PUT") {
+            controller.abort();
+          }
 
-            return fetch(request);
-          },
-          url: endpoint,
+          return fetch(request);
         });
+
+        const upload = createClient<typeof router>({ url: endpoint });
 
         const exit = yield* Effect.exit(
           run(upload.avatar.upload, [pngFile()], { signal: controller.signal })
@@ -266,29 +267,29 @@ describe("upload.<route>.upload", () => {
         const controller = new AbortController();
         const cancelled: unknown[] = [];
 
-        const upload = createClient<typeof router>({
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
-          fetch: (request) =>
-            request.method === "PUT"
-              ? Promise.resolve(
-                  new Response(
-                    new ReadableStream<Uint8Array>({
-                      cancel: (reason) => {
-                        cancelled.push(reason);
-                      },
-                      pull: () => {
-                        controller.abort();
-                      },
-                      start: (body) => {
-                        body.enqueue(new TextEncoder().encode("{"));
-                      },
-                    }),
-                    { status: 200 }
-                  )
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+        vi.stubGlobal("fetch", (request: Request) =>
+          request.method === "PUT"
+            ? Promise.resolve(
+                new Response(
+                  new ReadableStream<Uint8Array>({
+                    cancel: (reason) => {
+                      cancelled.push(reason);
+                    },
+                    pull: () => {
+                      controller.abort();
+                    },
+                    start: (body) => {
+                      body.enqueue(new TextEncoder().encode("{"));
+                    },
+                  }),
+                  { status: 200 }
                 )
-              : fetch(request),
-          url: endpoint,
-        });
+              )
+            : fetch(request)
+        );
+
+        const upload = createClient<typeof router>({ url: endpoint });
 
         const exit = yield* Effect.exit(
           run(upload.avatar.upload, [pngFile()], { signal: controller.signal })
@@ -307,27 +308,27 @@ describe("upload.<route>.upload", () => {
       Effect.gen(function* uploadToBrokenTarget() {
         const { fetch, router } = setup();
 
-        const upload = createClient<typeof router>({
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
-          fetch: (request) =>
-            request.method === "POST"
-              ? fetch(request)
-                  .then(
-                    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this callback only chains the body's Promise
-                    (response) => response.text()
-                  )
-                  .then(
-                    (text) =>
-                      new Response(
-                        text.replace(/"url":"[^"]*"/u, '"url":"http://["'),
-                        {
-                          status: 200,
-                        }
-                      )
-                  )
-              : fetch(request),
-          url: endpoint,
-        });
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+        vi.stubGlobal("fetch", (request: Request) =>
+          request.method === "POST"
+            ? fetch(request)
+                .then(
+                  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this callback only chains the body's Promise
+                  (response) => response.text()
+                )
+                .then(
+                  (text) =>
+                    new Response(
+                      text.replace(/"url":"[^"]*"/u, '"url":"http://["'),
+                      {
+                        status: 200,
+                      }
+                    )
+                )
+            : fetch(request)
+        );
+
+        const upload = createClient<typeof router>({ url: endpoint });
 
         const result = yield* run(upload.avatar.upload, [pngFile()]);
 
@@ -434,6 +435,81 @@ describe("upload.<route>.upload", () => {
 
         expect(result.completed).toHaveLength(1);
         expect(progress).toStrictEqual([50, 100]);
+      })
+  );
+
+  it.effect(
+    "sends the headers option, read per request, on the config GET and the authorize POST but never on the PUT",
+    () =>
+      Effect.gen(function* uploadWithHeaders() {
+        const { fetch, router } = setup();
+        const seen: string[] = [];
+        let issued = 0;
+
+        vi.stubGlobal(
+          "fetch",
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only hands the router's Promise on
+          (request: Request) => {
+            seen.push(
+              `${request.method} ${request.headers.get("authorization") ?? "none"} ${request.headers.get("content-type") ?? "none"}`
+            );
+
+            return fetch(request);
+          }
+        );
+
+        const upload = createClient<typeof router>({
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the test proves the headers option may answer with a Promise
+          headers: () => {
+            issued += 1;
+
+            return Promise.resolve({
+              authorization: `Bearer t${issued}`,
+              "content-type": "text/plain",
+            });
+          },
+          url: endpoint,
+        });
+
+        const result = yield* run(upload.avatar.upload, [pngFile()]);
+
+        expect(result.error).toBeNull();
+        expect(result.completed).toHaveLength(1);
+        expect(seen).toStrictEqual([
+          "GET Bearer t1 text/plain",
+          "POST Bearer t2 application/json",
+          "PUT none none",
+        ]);
+      })
+  );
+
+  it.effect(
+    "puts a headers option that throws in the batch error and sends nothing",
+    () =>
+      Effect.gen(function* uploadWithBrokenHeaders() {
+        const { requests, router } = setup();
+
+        const upload = createClient<typeof router>({
+          headers: () => {
+            throw new Error("the token store is down");
+          },
+          url: endpoint,
+        });
+
+        const result = yield* run(upload.avatar.upload, [pngFile()]);
+
+        expect(result).toStrictEqual({
+          completed: [],
+          error: {
+            code: "server",
+            message:
+              "puppy/client could not build request headers from the headers option of createClient: the token store is down. Return an object of header names to string values.",
+            retryable: false,
+          },
+          failed: [],
+          rejections: [],
+        });
+        expect(requests).toStrictEqual([]);
       })
   );
 });

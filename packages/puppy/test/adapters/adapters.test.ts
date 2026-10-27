@@ -14,6 +14,7 @@ import { puppyFastify } from "puppy/fastify";
 import { toNextFileHandler, toNextHandler } from "puppy/next";
 import { toNodeFileHandler, toNodeHandler } from "puppy/node";
 import { publicAccess } from "puppy/server";
+import { vi } from "vitest";
 
 import { expressServer } from "./express.js";
 import {
@@ -240,7 +241,7 @@ describe("framework adapters", () => {
           expect(contexts).toStrictEqual([]);
 
           const upload = createClient<typeof router>({
-            fetch: withSession,
+            headers: { cookie: "session=alice" },
             url: `${url}/api/upload`,
           });
 
@@ -377,12 +378,16 @@ describe("framework adapters", () => {
           context: () => ({ user: null }),
         });
 
-        const upload = createClient<typeof router>({
+        vi.stubGlobal(
+          "fetch",
           // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-          fetch: (request) =>
+          (request: Request) =>
             request.method === "GET"
               ? handlers.GET(request)
-              : handlers.POST(request),
+              : handlers.POST(request)
+        );
+
+        const upload = createClient<typeof router>({
           url: "http://localhost/api/upload",
         });
 
@@ -516,15 +521,19 @@ describe("framework adapters", () => {
           "x-forwarded-proto": "https",
         });
 
-        const upload = createClient<typeof router>({
+        vi.stubGlobal(
+          "fetch",
           // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-          fetch: (request) => {
+          (request: Request) => {
             const next = asNextStart(request);
 
             return next.method === "PUT"
               ? handlers.PUT(next)
               : handlers.POST(next);
-          },
+          }
+        );
+
+        const upload = createClient<typeof router>({
           url: `${publicOrigin}/api/upload`,
         });
 
@@ -583,11 +592,12 @@ describe("framework adapters", () => {
           )
         );
 
+        vi.stubGlobal(
+          "fetch",
+          flow(fromPublicOrigin((yield* tlsProxy(express.url)).url), fetchWeb)
+        );
+
         const trusted = createClient<typeof router>({
-          fetch: flow(
-            fromPublicOrigin((yield* tlsProxy(express.url)).url),
-            fetchWeb
-          ),
           url: `${publicOrigin}/api/upload`,
         });
 
@@ -608,11 +618,12 @@ describe("framework adapters", () => {
           )
         );
 
+        vi.stubGlobal(
+          "fetch",
+          flow(fromPublicOrigin((yield* tlsProxy(plain.url)).url), fetchWeb)
+        );
+
         const untrusted = createClient<typeof router>({
-          fetch: flow(
-            fromPublicOrigin((yield* tlsProxy(plain.url)).url),
-            fetchWeb
-          ),
           url: `${publicOrigin}/api/upload`,
         });
 

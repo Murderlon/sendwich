@@ -9,6 +9,7 @@ import type { UploadRouter } from "~/server/uploads"     // type-only import, no
 
 export const upload = createClient<UploadRouter>({
   url: "/api/upload",                                    // default
+  headers: async () => ({ authorization: `Bearer ${await getToken()}` }),  // or a static object. Sent on the config GET and authorize POST, never on the PUT
   messages: {                                            // partial overrides, typed per rejection reason
     size: ({ file, maxSize }) => `${file.name} is larger than ${formatBytes(maxSize)}`,
     type: ({ file }) => `${file.name} isn't a supported file type`,
