@@ -35,6 +35,6 @@
   },
   "peerDependencies": {
     "puppy": "workspace:*",
-    "react": "catalog:"
+    "react": "^19.0.0"
   }
 }

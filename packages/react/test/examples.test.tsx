@@ -3,14 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { createClient } from "puppy/client";
 import type { RouteConfig } from "puppy/server";
-import { StrictMode } from "react";
+import { Activity, StrictMode, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { commands, userEvent } from "vitest/browser";
 
-import { useUploader } from "../src/index.js";
+import { useDropzone, useUploader } from "../src/index.js";
 import { AvatarField, ProfileForm, TicketAttachments } from "./examples.js";
 import type { ServerLog, UploadRouter } from "./router.js";
 
@@ -482,6 +482,296 @@ describe("useUploader", () => {
         )
       ).toStrictEqual(renders.map(() => 0));
       expect(counts.at(-1)).toBe(1);
+    })
+  );
+});
+
+type Handle = Pick<
+  ReturnType<typeof useUploader>,
+  "add" | "getSnapshot" | "upload"
+>;
+
+const countedAvatar = () => {
+  const upload = createClient<UploadRouter>();
+  const tally = { built: 0, destroyed: 0 };
+
+  return {
+    route: {
+      uploader: (...options: Parameters<typeof upload.avatar.uploader>) => {
+        const built = upload.avatar.uploader(...options);
+
+        tally.built += 1;
+
+        return {
+          ...built,
+          destroy: () => {
+            tally.destroyed += 1;
+            built.destroy();
+          },
+        };
+      },
+    },
+    tally,
+  };
+};
+
+const pasteFile = (file: File) => {
+  const event = new ClipboardEvent("paste", {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: transferOf([file]),
+  });
+
+  document.dispatchEvent(event);
+
+  return event.defaultPrevented;
+};
+
+describe("lifecycle", () => {
+  it.live(
+    "ignores commands after the final unmount and starts no request",
+    () =>
+      Effect.gen(function* afterUnmount() {
+        yield* server.reset;
+        const config = yield* server.avatarConfig;
+        const { route, tally } = countedAvatar();
+        const handles: Handle[] = [];
+
+        const Probe = () => {
+          const uploader = useUploader(route, { autoUpload: true, config });
+
+          handles.push(uploader);
+
+          return <p>{uploader.files.length}</p>;
+        };
+
+        const { unmount } = yield* mount(<Probe />);
+
+        const [handle] = handles;
+
+        unmount();
+        handle?.add([png("now.png")]);
+        yield* Effect.sleep("10 millis");
+        handle?.add([png("late.png")]);
+        yield* Effect.sleep("300 millis");
+        const log = yield* server.log;
+
+        expect([
+          tally,
+          handle?.getSnapshot().files.map((file) => file.name),
+          log.puts,
+        ]).toStrictEqual([{ built: 1, destroyed: 1 }, [], 0]);
+      })
+  );
+
+  it.live(
+    "leaves an upload pending across unmount with no unhandled rejection",
+    () =>
+      Effect.gen(function* pendingAcrossUnmount() {
+        yield* server.reset;
+        yield* server.fault(0, true);
+        const upload = createClient<UploadRouter>();
+        const handles: Handle[] = [];
+        const outcomes: string[] = [];
+        const escaped: string[] = [];
+
+        const record = (event: Event) => {
+          escaped.push(event.type);
+        };
+
+        const Probe = () => {
+          const uploader = useUploader(upload.attachments, {
+            input: { ticketId: "t-4" },
+          });
+
+          handles.push(uploader);
+
+          return <p>{uploader.files.length}</p>;
+        };
+
+        const { container, unmount } = yield* mount(<Probe />);
+
+        handles.at(-1)?.add([png("held.png")]);
+        yield* eventually(
+          () => container.textContent,
+          (text) => text === "1"
+        );
+        window.addEventListener("unhandledrejection", record);
+        handles
+          .at(-1)
+          ?.upload()
+          .then(() => {
+            outcomes.push("resolved");
+          })
+          .catch(() => {
+            outcomes.push("rejected");
+          });
+        yield* Effect.repeat(server.log, {
+          until: (current) => current.puts === 1,
+        }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+        unmount();
+
+        const log = yield* Effect.repeat(server.log, {
+          until: (current) => current.abortedPuts === 1,
+        }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+
+        yield* Effect.sleep("200 millis");
+        window.removeEventListener("unhandledrejection", record);
+
+        expect([log.abortedPuts, outcomes, escaped]).toStrictEqual([1, [], []]);
+      })
+  );
+
+  it.live("builds a fresh uploader when a hidden Activity shows again", () =>
+    Effect.gen(function* activity() {
+      const config = yield* server.avatarConfig;
+      const { route, tally } = countedAvatar();
+      const handles: Handle[] = [];
+
+      const Probe = () => {
+        const uploader = useUploader(route, { config });
+
+        handles.push(uploader);
+
+        return <p>{uploader.files.length}</p>;
+      };
+
+      const { container, rerender } = yield* mount(
+        <Activity mode="visible">
+          <Probe />
+        </Activity>
+      );
+
+      rerender(
+        <Activity mode="hidden">
+          <Probe />
+        </Activity>
+      );
+      yield* Effect.sleep("10 millis");
+      rerender(
+        <Activity mode="visible">
+          <Probe />
+        </Activity>
+      );
+      handles.at(-1)?.add([png("shown.png")]);
+
+      const shown = yield* eventually(
+        () => container.textContent,
+        (text) => text === "1"
+      );
+
+      expect([shown, tally]).toStrictEqual(["1", { built: 2, destroyed: 1 }]);
+    })
+  );
+
+  it.live("reads the new input in a child's layout effect", () =>
+    Effect.gen(function* childLayoutUpload() {
+      yield* server.reset;
+      const upload = createClient<UploadRouter>();
+      const handles: Handle[] = [];
+
+      const Child = ({
+        start,
+        tick,
+      }: {
+        readonly start: Handle["upload"];
+        readonly tick: number;
+      }) => {
+        useLayoutEffect(() => {
+          if (tick > 0) {
+            start().catch(() => null);
+          }
+        }, [start, tick]);
+
+        return null;
+      };
+
+      const Tickets = ({ tick }: { readonly tick: number }) => {
+        const uploader = useUploader(upload.attachments, {
+          input: { ticketId: `t-${tick}` },
+        });
+
+        handles.push(uploader);
+
+        return (
+          <>
+            <p>{uploader.files.length}</p>
+            <Child start={uploader.upload} tick={tick} />
+          </>
+        );
+      };
+
+      const { container, rerender } = yield* mount(<Tickets tick={0} />);
+
+      handles.at(-1)?.add([png("ticket.png")]);
+      yield* eventually(
+        () => container.textContent,
+        (text) => text === "1"
+      );
+      rerender(<Tickets tick={1} />);
+
+      const log = yield* Effect.repeat(server.log, {
+        until: (current) => current.inputs.length > 0,
+      }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+
+      expect(log.inputs).toStrictEqual([{ ticketId: "t-1" }]);
+    })
+  );
+
+  it.live("keeps paste and open() off while the dropzone is disabled", () =>
+    Effect.gen(function* disabledZone() {
+      const config = yield* server.avatarConfig;
+      const opens: (() => void)[] = [];
+
+      const Zone = ({ disabled }: { readonly disabled: boolean }) => {
+        const uploader = useUploader(createClient<UploadRouter>().avatar, {
+          config,
+        });
+
+        const dz = useDropzone(uploader, { disabled, paste: true });
+
+        opens.push(dz.open);
+
+        return (
+          <div {...dz.rootProps}>
+            <input {...dz.inputProps} />
+            <p>{uploader.files.map((file) => file.name).join(",")}</p>
+          </div>
+        );
+      };
+
+      const { container, rerender } = yield* mount(<Zone disabled />);
+      const pastedWhileDisabled = pasteFile(png("off.png"));
+
+      opens.at(-1)?.();
+      const pickersWhileDisabled = pickers();
+
+      yield* Effect.sleep("100 millis");
+
+      const whileDisabled = [
+        pastedWhileDisabled,
+        pickersWhileDisabled,
+        container.textContent,
+      ];
+
+      rerender(<Zone disabled={false} />);
+      const pastedWhileEnabled = pasteFile(png("on.png"));
+
+      opens.at(-1)?.();
+      const pickersWhileEnabled = pickers();
+
+      const listed = yield* eventually(
+        () => container.textContent,
+        (text) => text === "on.png"
+      );
+
+      expect([
+        whileDisabled,
+        [pastedWhileEnabled, pickersWhileEnabled, listed],
+      ]).toStrictEqual([
+        [false, 0, ""],
+        [true, 1, "on.png"],
+      ]);
     })
   );
 });

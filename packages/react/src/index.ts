@@ -1,11 +1,10 @@
 import * as Predicate from "effect/Predicate";
 import type { Uploader, UploaderSnapshot } from "puppy/client";
-import { createDropzone, openPicker, paste } from "puppy/dom";
+import { createDropzone, paste } from "puppy/dom";
 import type { Dropzone, DropzoneSnapshot, DropzoneUploader } from "puppy/dom";
 import {
-  useCallback,
   useEffect,
-  useLayoutEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -71,37 +70,49 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
 ): Omit<Uploader<Result, Meta, Data>, "destroy"> => {
   const blank = blankSnapshot<Result, Meta, Data>(latest.current?.config);
   let uploader: Uploader<Result, Meta, Data> | null = null;
+  let destroyed = false;
+  let unmounted = false;
   let subscribers = 0;
 
-  const live = () => {
-    if (uploader === null) {
-      const read = () => latest.current ?? {};
+  const read = () => latest.current ?? {};
 
-      const options: LiveOptions = {
-        ...read(),
-        input: () => {
-          const { input } = read();
+  const build = () => {
+    const options: LiveOptions = {
+      ...read(),
+      input: () => {
+        const { input } = read();
 
-          return isGetter(input) ? input() : input;
-        },
-        onBeforeAdd: (file) => read().onBeforeAdd?.(file) ?? file,
-        onBeforeUpload: (
-          batch
-        ): false | undefined | Promise<false | undefined> =>
-          read().onBeforeUpload?.(batch),
-        onFileComplete: (file) => {
-          read().onFileComplete?.(file);
-        },
-      };
+        return isGetter(input) ? input() : input;
+      },
+      onBeforeAdd: (file) => read().onBeforeAdd?.(file) ?? file,
+      onBeforeUpload: (batch): false | undefined | Promise<false | undefined> =>
+        read().onBeforeUpload?.(batch),
+      onFileComplete: (file) => {
+        read().onFileComplete?.(file);
+      },
+    };
 
-      const args: readonly unknown[] = [options];
+    const args: readonly unknown[] = [options];
 
-      // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every route's uploader accepts.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime value can carry it
-      uploader = route.uploader(...(args as Options));
-    }
+    destroyed = false;
+    // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every route's uploader accepts.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime value can carry it
+    uploader = route.uploader(...(args as Options));
 
     return uploader;
+  };
+
+  const destroyUnmounted = () => {
+    if (unmounted && uploader !== null && !destroyed) {
+      destroyed = true;
+      uploader.destroy();
+    }
+  };
+
+  const live = () => {
+    destroyUnmounted();
+
+    return uploader ?? build();
   };
 
   return {
@@ -132,7 +143,11 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
     },
     sourceAccept: latest.current?.sourceAccept ?? null,
     subscribe: (listener) => {
-      const stop = live().subscribe(listener);
+      unmounted = false;
+
+      const stop = (
+        uploader === null || destroyed ? build() : uploader
+      ).subscribe(listener);
 
       subscribers += 1;
 
@@ -141,8 +156,8 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
         subscribers -= 1;
 
         if (subscribers === 0) {
-          uploader?.destroy();
-          uploader = null;
+          unmounted = true;
+          queueMicrotask(destroyUnmounted);
         }
       };
     },
@@ -163,7 +178,7 @@ export const useUploader = <
   const latest = useRef(liveOf(options));
   const [uploader] = useState(() => lazyUploader(route, latest));
 
-  useLayoutEffect(() => {
+  useInsertionEffect(() => {
     latest.current = liveOf(options);
   });
 
@@ -284,18 +299,14 @@ export const useDropzone = (
   );
 
   useEffect(
-    () => (pasting ? paste(document, { add }) : undefined),
-    [pasting, add]
+    () => (pasting && !disabled ? paste(document, { add }) : undefined),
+    [pasting, disabled, add]
   );
-
-  const open = useCallback(() => {
-    openPicker({ add, getSnapshot, sourceAccept, subscribe }, { signal });
-  }, [add, getSnapshot, sourceAccept, subscribe, signal]);
 
   return {
     inputProps: { ...input, ...handlers.input },
     isDragging: state === "dragging",
-    open,
+    open: zone.open,
     rootProps: { ...root, ...handlers.root },
   };
 };
