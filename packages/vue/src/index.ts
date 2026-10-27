@@ -1,7 +1,6 @@
-import * as Effect from "effect/Effect";
 import type { Uploader, UploaderSnapshot } from "puppy/client";
 import type { DropzoneOptions, DropzoneUploader } from "puppy/dom";
-import { createDropzone, openPicker, paste } from "puppy/dom";
+import { createDropzone, paste } from "puppy/dom";
 import type { MaybeRefOrGetter } from "vue";
 import {
   computed,
@@ -97,13 +96,7 @@ export function useUploader<Input>(
     retry: store.retry,
     setMeta: store.setMeta,
     status: toRef(() => snapshot.value.status),
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromise's Promise to the caller
-    upload: () =>
-      Effect.runPromise(
-        Effect.tryPromise(store.upload).pipe(
-          Effect.catchCause(() => Effect.never)
-        )
-      ),
+    upload: store.upload,
   });
 
   stores.set(toRaw(uploader), store);
@@ -148,7 +141,7 @@ export const useDropzone = <Result, Meta, Data>(
     sync();
     cleanups.push(zone.subscribe(sync));
 
-    if (options.paste === true) {
+    if (options.paste === true && options.disabled !== true) {
       cleanups.push(paste(document, store));
     }
   });
@@ -167,9 +160,7 @@ export const useDropzone = <Result, Meta, Data>(
       onChange: zone.input.change,
     })),
     isDragging: computed(() => snapshot.value.state === "dragging"),
-    open: () => {
-      openPicker(store, { signal: picking.signal });
-    },
+    open: zone.open,
     rootProps: computed(() => ({ ...snapshot.value.root, ...listeners })),
   };
 };

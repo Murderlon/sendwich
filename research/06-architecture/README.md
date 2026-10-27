@@ -297,6 +297,16 @@ Accepted by the P15 owner on 2026-10-27 under the program's autonomy grant. Each
 - **Playground.** `examples/playground-svelte` is a SvelteKit 3 app with adapter-node on the built packages. Kit 3 takes its config in the Vite plugin and resolves `#lib` from package.json `imports`. adapter-node 6 reads the origin from Kit's build-time `paths.origin`, which the playground sets from `PLAYGROUND_ORIGIN`, default `http://127.0.0.1:4173`; without it the request URL is `https` and puppy refuses the page's origin.
 - **Size.** The binding's own code, bundled and minified with esbuild 0.25 after compiling the runes module, with puppy and svelte external, is 694 bytes, 364 bytes gzip.
 
+### P14: the Vue binding
+
+Accepted by the P14 owner on 2026-10-27 under the program's autonomy grant. The API is [`06-vue.md`](../03-api/06-vue.md). Each item has a row in `research/decisions.tsv`.
+
+- **Store.** `useUploader(route, options)` builds the uploader in `setup` and returns `reactive()` over a `shallowRef` of the snapshot, so `toRefs(uploader)` keeps working. It subscribes in `onMounted` and calls `destroy()` in `onUnmounted`, so a server render subscribes to nothing and sends no request. `input` is read through `toValue` at upload time; the other options are read once.
+- **upload().** The binding hands out the store's own `upload`. A failure such as a throwing `input` getter rejects it; an unmount mid-upload leaves it pending through the client's destroy rule, so Vue reports no unhandled handler error.
+- **Dropzone.** `useDropzone(uploader, options)` finds the store through a `WeakMap` keyed on the raw uploader and wraps `createDropzone`. It owns the picker signal, aborted on unmount. `open` is the controller's `open()`, and paste is attached to the document only when `paste` is set and the dropzone is not disabled.
+- **Package.** `vue` is a `^3.5.0` peer dependency and a catalog devDependency. `effect` is a devDependency for the tests only. `allowBuilds: esbuild: false` stays: a fresh frozen install fails with `ERR_PNPM_IGNORED_BUILDS` without it.
+- **Fix round 1.** A Sol audit found two defects, each now covered by a browser test that failed first. The `upload()` wrapper that never settled hid every failure while mounted; it is gone ("rejects upload() when the input getter throws"). `disabled` did not gate `open` or paste ("ignores open and paste while the dropzone is disabled").
+
 ## Open questions and risks
 
 1. Resolved 2026-10-26 in P02 on the recommendation. SVG is recognized by an XML-root check and `text/plain` by a strict UTF-8 check of a bounded text window, both served as attachments. See the P02 entry under Implementation reconciliation.

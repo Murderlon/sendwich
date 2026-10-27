@@ -18,12 +18,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src && tsc --noEmit -p test",
     "test": "vitest run"
   },
-  "dependencies": {
-    "effect": "catalog:"
-  },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@vitest/browser-playwright": "catalog:",
+    "effect": "catalog:",
     "playwright": "catalog:",
     "puppy": "workspace:*",
     "vite": "catalog:",
@@ -32,6 +30,6 @@
   },
   "peerDependencies": {
     "puppy": "workspace:*",
-    "vue": "catalog:"
+    "vue": "^3.5.0"
   }
 }

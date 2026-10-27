@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 import { createApp, createSSRApp, h, nextTick, reactive } from "vue";
+import type { App } from "vue";
 import { renderToString } from "vue/server-renderer";
 
 import { Attachments, config, png, text, until, upload } from "./fixtures.js";
@@ -60,17 +61,30 @@ const container = () => {
   return element;
 };
 
+const apps = new Set<App>();
+
 const mounted = (render: () => ReturnType<typeof h>) => {
+  const errors: unknown[] = [];
   const warnings: string[] = [];
   const app = createApp({ render });
+
+  app.config.errorHandler = (error) => {
+    errors.push(error);
+  };
 
   app.config.warnHandler = (message) => {
     warnings.push(message);
   };
 
   app.mount(container());
+  apps.add(app);
 
-  return { app, warnings };
+  const unmount = () => {
+    apps.delete(app);
+    app.unmount();
+  };
+
+  return { errors, unmount, warnings };
 };
 
 const found = (selector: string) => {
@@ -145,7 +159,53 @@ const ClickRoot = {
   `,
 };
 
+const Disabled = {
+  setup: () => {
+    const uploader = useUploader(upload.attachments, {
+      config,
+      input: { ticketId: "T-7" },
+    });
+
+    const { inputProps, open, rootProps } = useDropzone(uploader, {
+      disabled: true,
+      paste: true,
+    });
+
+    return { inputProps, open, rootProps, uploader };
+  },
+  template: `
+    <div v-bind="rootProps">
+      <input v-bind="inputProps" />
+      <button type="button" @click="open">browse</button>
+    </div>
+    <p id="count">{{ uploader.files.length }}</p>
+  `,
+};
+
+const pasted = (files: readonly File[]) => {
+  const transfer = new DataTransfer();
+
+  for (const file of files) {
+    transfer.items.add(file);
+  }
+
+  const event = new ClipboardEvent("paste", {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: transfer,
+  });
+
+  document.dispatchEvent(event);
+
+  return event;
+};
+
 afterEach(() => {
+  for (const app of apps) {
+    app.unmount();
+  }
+
+  apps.clear();
   document.body.innerHTML = "";
 });
 
@@ -228,7 +288,7 @@ describe("useDropzone", () => {
 
   it.live("ends the picker that open started when the component unmounts", () =>
     Effect.gen(function* unmountWithPickerOpen() {
-      const { app } = mounted(() =>
+      const { unmount } = mounted(() =>
         h(Attachments, { config, ticketId: "T-6" })
       );
 
@@ -237,10 +297,42 @@ describe("useDropzone", () => {
       found("[data-state] button").click();
       expect(pickers()).toBe(1);
 
-      app.unmount();
+      unmount();
 
       expect(pickers()).toBe(0);
       yield* Fiber.join(chooser);
+    })
+  );
+
+  it.live("ignores open and paste while the dropzone is disabled", () =>
+    Effect.gen(function* disabledDropzone() {
+      mounted(() => h(Disabled));
+
+      const chooser = yield* choosing(["blocked.png"], 300);
+
+      found("[data-state] button").click();
+
+      expect(pickers()).toBe(0);
+      expect(yield* Fiber.join(chooser)).toBeNull();
+
+      const event = pasted([png("pasted.png")]);
+
+      yield* Effect.promise(nextTick);
+      expect([
+        event.defaultPrevented,
+        found("#count").textContent,
+      ]).toStrictEqual([false, "0"]);
+    })
+  );
+
+  it.live("adds pasted files while the dropzone is enabled", () =>
+    Effect.gen(function* enabledPaste() {
+      mounted(() => h(Attachments, { config, ticketId: "T-8" }));
+
+      const event = pasted([png("pasted.png")]);
+
+      yield* until(() => all("li").length === 1);
+      expect(event.defaultPrevented).toBe(true);
     })
   );
 
@@ -310,9 +402,49 @@ describe("useUploader", () => {
     })
   );
 
+  it.live("rejects upload() when the input getter throws", () =>
+    Effect.gen(function* throwingInput() {
+      let uploader: ReturnType<typeof useUploader> | undefined;
+
+      mounted(() =>
+        h({
+          render: () => h("p"),
+          setup: () => {
+            uploader = useUploader(upload.attachments, {
+              config,
+              input: () => {
+                throw new Error("input getter failed");
+              },
+            });
+          },
+        })
+      );
+
+      uploader?.add([png("broken.png")]);
+
+      const outcome = yield* Effect.tryPromise({
+        catch: (cause) => (cause instanceof Error ? cause.message : "unknown"),
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
+        try: () => Promise.resolve(uploader?.upload()),
+      }).pipe(
+        Effect.as("resolved"),
+        Effect.timeoutOrElse({
+          duration: "2 seconds",
+          orElse: () => Effect.succeed("pending"),
+        }),
+        Effect.match({
+          onFailure: (message) => message,
+          onSuccess: (state) => state,
+        })
+      );
+
+      expect(outcome).toBe("input getter failed");
+    })
+  );
+
   it.live("aborts the upload in flight when the component unmounts", () =>
     Effect.gen(function* unmountMidUpload() {
-      const { app, warnings } = mounted(() =>
+      const { errors, unmount, warnings } = mounted(() =>
         h(Attachments, { config, ticketId: "T-4" })
       );
 
@@ -325,7 +457,7 @@ describe("useUploader", () => {
         until: (events) => events.some((event) => event.startsWith("holding")),
       }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
 
-      app.unmount();
+      unmount();
 
       const events = yield* Effect.repeat(browser.events, {
         until: (seen) => seen.includes("closed PUT before the response"),
@@ -335,7 +467,8 @@ describe("useUploader", () => {
         holding.at(-1),
         "closed PUT before the response",
       ]);
-      expect(warnings).toStrictEqual([]);
+      yield* Effect.sleep("100 millis");
+      expect([errors, warnings]).toStrictEqual([[], []]);
     })
   );
 
