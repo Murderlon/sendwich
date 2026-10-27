@@ -12,7 +12,7 @@ export { createUploader } from "./uploader.svelte.js";
 
 export interface DropzoneAttachmentOptions extends Omit<
   DropzoneOptions,
-  "required"
+  "required" | "signal"
 > {
   readonly paste?: boolean;
 }
@@ -35,7 +35,7 @@ export const dropzone =
 export const fileInput =
   (
     uploader: DropzoneUploader,
-    options: Pick<DropzoneOptions, "required"> = {}
+    options: Pick<DropzoneOptions, "disabled" | "required"> = {}
   ): Attachment<HTMLInputElement> =>
   (element) =>
     attachFileInput(element, uploader, options);

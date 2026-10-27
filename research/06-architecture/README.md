@@ -284,6 +284,18 @@ Accepted by the P12 owner on 2026-10-27 under the program's autonomy grant. The 
 - **Fix round 1.** An audit and the live lanes found seven defects, each now covered by a browser test that failed first. The picker stays in the document while open (finding 1). The handlers take structural event types, so React passes its synthetic event and the keyboard check sees the root as `currentTarget` (2). `input.disabled` joins the snapshot and a disabled controller ignores input changes (3). Cleanup restores the attributes it overwrote instead of removing them (4). Space opens the picker on `keyup` (5). The `dropzone` cleanup ends a picker its root opened, and `openPicker` takes a `signal` for the same in user code (6).
 - **Playground.** `examples/playground-vanilla` is a Vite app on the built package. It proxies `/api` to the live harness and keeps the page's `Host`.
 
+### P15: the Svelte binding
+
+Accepted by the P15 owner on 2026-10-27 under the program's autonomy grant. Each item has a row in `research/decisions.tsv`.
+
+- **Runes.** `createUploader(route, options)` builds the store, keeps its snapshot in `$state.raw`, and returns the store's methods with getters for `files`, `rejections`, `error`, `status`, `progress` and `refs`. One `$effect` subscribes and its teardown unsubscribes and calls `destroy()`. Effects never run on the server, so a server render sends no request, and unmount aborts every request. The module is `uploader.svelte.ts`, and `dist` ships it as `uploader.svelte.js` for the app's Svelte compiler.
+- **Attachments.** `dropzone(uploader, { paste?, disabled?, noClick? })` and `fileInput(uploader, { disabled?, required? })` call puppy/dom's vanilla `dropzone`, `fileInput` and `paste` and return their cleanups, so the dropzone's picker signal ends an open picker on unmount. Paste listens on the dropzone element. There is no `open`; a `noClick` root calls `openPicker` from puppy/dom with the Svelte uploader.
+- **SSR.** Attachments run only in the browser, so the server HTML has no `role`, `data-state` or input attributes. They appear at hydration, and Svelte does not warn because the template declares none of them.
+- **Host body limit.** SvelteKit's adapter-node errors the request body stream with a 413 error once a body passes `BODY_SIZE_LIMIT`, so no 413 response reaches the client. puppy/server now answers a body read that fails with `status: 413` as `too_large` with hint `BODY_SIZE_LIMIT` and the host's message.
+- **Types.** TypeScript 7 has no JS API, so neither `svelte-check` nor Kit's tsconfig sync runs. `tsc` checks the `.ts` sources; `.svelte` files are compiled but not typechecked.
+- **Playground.** `examples/playground-svelte` is a SvelteKit 3 app with adapter-node on the built packages. Kit 3 takes its config in the Vite plugin and resolves `#lib` from package.json `imports`. adapter-node 6 reads the origin from Kit's build-time `paths.origin`, which the playground sets from `PLAYGROUND_ORIGIN`, default `http://127.0.0.1:4173`; without it the request URL is `https` and puppy refuses the page's origin.
+- **Size.** The binding's own code, bundled and minified with esbuild 0.25 after compiling the runes module, with puppy and svelte external, is 694 bytes, 364 bytes gzip.
+
 ## Open questions and risks
 
 1. Resolved 2026-10-26 in P02 on the recommendation. SVG is recognized by an XML-root check and `text/plain` by a strict UTF-8 check of a bounded text window, both served as attachments. See the P02 entry under Implementation reconciliation.

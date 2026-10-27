@@ -106,6 +106,18 @@ node drive.mts --url "$PG" --out "$OUT" --click "#detach" --timeout-ms 1500 drop
 
 Stop the playground with the harness: `kill "$(cat "$S/vite.pid")"`.
 
+### Svelte playground
+
+`examples/playground-svelte` is a SvelteKit app with adapter-node that mounts puppy's `router.fetch` itself, so it needs no harness. It builds against the built `dist`, so run `pnpm build` first. Its origin is fixed at build time (`PLAYGROUND_ORIGIN`, default `http://127.0.0.1:4173`), so serve it on that address:
+
+```sh
+pnpm --filter playground-svelte build:app
+cd examples/playground-svelte
+BODY_SIZE_LIMIT=Infinity PORT=4173 HOST=127.0.0.1 node build &   # drop BODY_SIZE_LIMIT for adapter-node's 512K default
+```
+
+`/` renders the 07-svelte.md example: a click-root `.drop` with paste on the root, a list whose items carry `data-state` and a `.status` line (`<status>: <code> (<hint>), <message>` when failed), Cancel, Retry, Remove, and Upload. The "Show the uploader" checkbox unmounts it. `/two` renders two uploaders. For SSR hydration warnings use `pnpm exec vite dev --port 5174 --host 127.0.0.1`; production builds never print them.
+
 ## Evidence
 
 Save each lane's terminal transcript, the command line, and the matching slice of `harness.log` to the evidence dir. The harness log is the side-effect record: `request` and `response` lines per call, `storage put <key>` per object, `hook onUploaded` per completed file. A claim such as "no request was sent" or "no object was published" is proved by the absence of those lines, so quote the full log for the run.

@@ -87,6 +87,11 @@ const all = (selector: string) => [
 
 const states = () => all("li").map((item) => item.dataset.state);
 
+const pickers = () =>
+  all('body > input[type="file"]').map((picker) =>
+    picker.getAttribute("accept")
+  );
+
 const uploadButton = () => one("body > main > button", HTMLButtonElement);
 
 const until = (done: () => boolean) =>
@@ -283,6 +288,19 @@ describe("@puppy/svelte", () => {
       expect(all('input[name="attachments"]')).toHaveLength(1);
 
       yield* browser.unmount(component);
+    })
+  );
+
+  it.live("ends an open picker when the component unmounts", () =>
+    Effect.gen(function* pickerOnUnmount() {
+      const { component } = mounted();
+
+      one(".drop", HTMLElement).click();
+      expect(pickers()).toStrictEqual(["image/*,application/pdf"]);
+
+      yield* browser.unmount(component);
+
+      expect(pickers()).toStrictEqual([]);
     })
   );
 
