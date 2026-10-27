@@ -238,13 +238,35 @@ export const useDropzone = (
   const pasting = options.paste === true;
   const required = options.required === true;
 
+  const [mounted, setMounted] = useState(() => new AbortController());
+  const { signal } = mounted;
+
+  useEffect(() => {
+    if (mounted.signal.aborted) {
+      setMounted(new AbortController());
+    }
+
+    return () => {
+      mounted.abort();
+    };
+  }, [mounted]);
+
   const zone = useMemo(
     () =>
       createDropzone(
         { add, getSnapshot, sourceAccept, subscribe },
-        { disabled, noClick, required }
+        { disabled, noClick, required, signal }
       ),
-    [add, getSnapshot, sourceAccept, subscribe, disabled, noClick, required]
+    [
+      add,
+      getSnapshot,
+      sourceAccept,
+      subscribe,
+      disabled,
+      noClick,
+      required,
+      signal,
+    ]
   );
 
   const handlers = useMemo(
@@ -267,8 +289,8 @@ export const useDropzone = (
   );
 
   const open = useCallback(() => {
-    openPicker({ add, getSnapshot, sourceAccept, subscribe });
-  }, [add, getSnapshot, sourceAccept, subscribe]);
+    openPicker({ add, getSnapshot, sourceAccept, subscribe }, { signal });
+  }, [add, getSnapshot, sourceAccept, subscribe, signal]);
 
   return {
     inputProps: { ...input, ...handlers.input },

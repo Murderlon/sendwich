@@ -307,6 +307,16 @@ Accepted by the P14 owner on 2026-10-27 under the program's autonomy grant. The 
 - **Package.** `vue` is a `^3.5.0` peer dependency and a catalog devDependency. `effect` is a devDependency for the tests only. `allowBuilds: esbuild: false` stays: a fresh frozen install fails with `ERR_PNPM_IGNORED_BUILDS` without it.
 - **Fix round 1.** A Sol audit found two defects, each now covered by a browser test that failed first. The `upload()` wrapper that never settled hid every failure while mounted; it is gone ("rejects upload() when the input getter throws"). `disabled` did not gate `open` or paste ("ignores open and paste while the dropzone is disabled").
 
+### P13: the React binding
+
+Accepted by the P13 owner on 2026-10-27 under the program's autonomy grant. Each item has a row in `research/decisions.tsv`.
+
+- **Lazy store.** `useUploader` reads the vanilla uploader through `useSyncExternalStore`. The uploader is built on the first subscribe or command and destroyed when the last subscriber leaves, so StrictMode's mount-unmount-mount gets a fresh uploader and a real unmount aborts its requests. Until then, and on the server, the hook serves a blank snapshot holding the given `config`, so SSR sends no request and hydration matches. This closes P11's StrictMode deferral without a change to `puppy/client`.
+- **Live options.** The uploader gets an `input` getter and forwarders for its hooks, which read the latest render's options at call time.
+- **Dropzone props.** `useDropzone` spreads the controller snapshot and maps each controller handler to its React prop, passing React's synthetic events. Each mount owns the `AbortController` whose signal ends its pickers.
+- **Result shape.** The hook's result also carries `getSnapshot`, `subscribe` and `sourceAccept`, so it is a `DropzoneUploader`.
+- **Tests.** Browser tests run the three `05-react.md` examples under StrictMode against the real router, mounted on Vitest's Vite server through `puppy/node`, and a Node test renders them on the server.
+
 ## Open questions and risks
 
 1. Resolved 2026-10-26 in P02 on the recommendation. SVG is recognized by an XML-root check and `text/plain` by a strict UTF-8 check of a bounded text window, both served as attachments. See the P02 entry under Implementation reconciliation.

@@ -23,11 +23,13 @@ const chooseFiles: BrowserCommand<[names: string[], timeout: number]> = (
         page.waitForEvent("filechooser", { timeout })
       );
 
-      yield* Effect.promise(() =>
-        chooser.setFiles(
-          names.map((name) => ({ buffer: png, mimeType: "image/png", name }))
-        )
-      );
+      if (names.length > 0) {
+        yield* Effect.promise(() =>
+          chooser.setFiles(
+            names.map((name) => ({ buffer: png, mimeType: "image/png", name }))
+          )
+        );
+      }
 
       return { multiple: chooser.isMultiple() };
     }).pipe(Effect.option, Effect.map(Option.getOrNull))

@@ -135,6 +135,17 @@ timeout 60 sh -c 'until grep -q "Ready in" "$1/nuxt.log"; do sleep 0.5; done' sh
 
 Stop it with `kill "$(cat "$S/nuxt.pid")"`.
 
+### React playground
+
+`examples/playground-react` is a Next App Router app with its own router: `app/api/upload` mounts `puppy/next`, `app/files` serves stored avatars, and `app/actions.ts` holds the `saveProfile` and `saveAttachments` server actions. It needs no live harness. Next resolves `puppy` and `@puppy/react` to `dist`, so build both first.
+
+```sh
+pnpm --filter puppy build && pnpm --filter @puppy/react build
+pnpm --filter playground-react dev > "$S/next.log" 2>&1 &   # http://localhost:3001, uploads land in examples/playground-react/.puppy-uploads
+```
+
+The avatar root is `.avatar-drop` (click root, `required` input, paste on the document) inside a form whose Save button runs `saveProfile`, and `#saved-avatar` shows the saved image. The attachments form lists files as `li[data-state]` with a caption input, Retry and Remove, and its submit uploads then calls `saveAttachments`, which `#saved-attachments` lists. `Unmount attachments` toggles the form for unmount lanes. `next.log` prints `onUploaded attachments ... caption=...`, `saveProfile key=...` and `saveAttachments ticket=... refs=<n>`. To fail one file on every attempt, abort its PUTs with `page.route("**/api/upload**", ...)`, keyed on the PUT's token header, because the uploader retries a single network failure. Stop the server with `pkill -f "next dev --port 3001"` from a shell whose own command line does not contain that string.
+
 ## Evidence
 
 Save each lane's terminal transcript, the command line, and the matching slice of `harness.log` to the evidence dir. The harness log is the side-effect record: `request` and `response` lines per call, `storage put <key>` per object, `hook onUploaded` per completed file. A claim such as "no request was sent" or "no object was published" is proved by the absence of those lines, so quote the full log for the run.

@@ -149,6 +149,9 @@ const fileStates = (container: Element) =>
     (item) => item.dataset.state ?? ""
   ).toSorted((left, right) => left.localeCompare(right));
 
+const pickers = () =>
+  document.body.querySelectorAll(':scope > input[type="file"]').length;
+
 const avatarRefs = (container: Element) =>
   Array.from(
     container.querySelectorAll<HTMLInputElement>('input[name="avatar"]'),
@@ -226,6 +229,51 @@ describe("avatar", () => {
         expect(yield* server.verifyAvatars(refs)).toStrictEqual([
           { userId: "test-user" },
         ]);
+      })
+  );
+
+  it.live(
+    "opens the picker on Space and ends an open picker on unmount under StrictMode",
+    () =>
+      Effect.gen(function* pickerLifecycle() {
+        const config = yield* server.avatarConfig;
+        const forms: FormData[] = [];
+
+        const { container, unmount } = yield* mount(
+          <ProfileForm
+            config={config}
+            saveProfile={(form) => {
+              forms.push(form);
+            }}
+          />
+        );
+
+        const root = find(container, ".avatar-drop", HTMLElement);
+        const input = find(container, 'input[type="file"]', HTMLInputElement);
+
+        root.focus();
+
+        const bySpace = yield* Effect.forkChild(browser.choose([]), {
+          startImmediately: true,
+        });
+
+        yield* Effect.yieldNow;
+        yield* browser.keyboard("[Space>]");
+        const beforeRelease = pickers();
+
+        yield* browser.keyboard("[/Space]");
+        expect(yield* Fiber.join(bySpace)).toStrictEqual({ multiple: false });
+        const open = pickers();
+
+        unmount();
+
+        expect([
+          input.disabled,
+          beforeRelease,
+          open,
+          pickers(),
+          forms.length,
+        ]).toStrictEqual([false, 0, 1, 0, 0]);
       })
   );
 
