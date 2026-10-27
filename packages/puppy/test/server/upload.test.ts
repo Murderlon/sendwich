@@ -462,7 +462,7 @@ describe("handler PUT", () => {
           code: "too_large",
           hint: "BODY_SIZE_LIMIT",
           message:
-            "The server framework refused the body before puppy read it: Content-length of 69 exceeds limit of 10 bytes. Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.",
+            "The server framework stopped the upload body at its size limit: Content-length of 69 exceeds limit of 10 bytes. Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.",
           retryable: false,
         });
         expect([pulls, probe.puts.filter(objectKey).length]).toEqual([

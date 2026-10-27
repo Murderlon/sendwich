@@ -184,7 +184,7 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
   HostRefusedBody: (error) =>
     new PuppyError(
       "too_large",
-      `The server framework refused the body before puppy read it: ${error.reason} Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.`
+      `The server framework stopped the upload body at its size limit: ${error.reason} Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.`
     ),
   KeyTaken: (error) => new AlreadyExists(error.key),
   OriginRejected: (error) =>
