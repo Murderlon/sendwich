@@ -34,7 +34,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "puppy": "workspace:*",
+    "puppy": "workspace:^",
     "react": "^19.0.0"
   }
 }

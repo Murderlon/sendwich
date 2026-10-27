@@ -18,7 +18,7 @@ interface WorkerLike {
 
 type WorkerConstructor = new (url: string) => WorkerLike;
 
-export class ThumbnailFailure extends Data.TaggedError("ThumbnailFailure") {}
+class ThumbnailFailure extends Data.TaggedError("ThumbnailFailure") {}
 
 const workerSource = `
 self.addEventListener("message", async ({ data: { file, size } }) => {

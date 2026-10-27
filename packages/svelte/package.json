@@ -31,7 +31,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "puppy": "workspace:*",
+    "puppy": "workspace:^",
     "svelte": "^5.29.0"
   }
 }
