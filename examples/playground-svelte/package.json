@@ -1,0 +1,27 @@
+{
+  "name": "playground-svelte",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build:app": "vite build",
+    "start": "node build",
+    "typecheck": "svelte-kit sync && tsc --noEmit -p src"
+  },
+  "dependencies": {
+    "@puppy/svelte": "workspace:*",
+    "effect": "catalog:",
+    "puppy": "workspace:*"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "catalog:",
+    "@sveltejs/kit": "catalog:",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "svelte": "catalog:",
+    "vite": "catalog:"
+  }
+}

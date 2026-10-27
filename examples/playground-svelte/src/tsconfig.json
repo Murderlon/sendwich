@@ -1,0 +1,11 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["svelte"],
+    "customConditions": ["@puppy/source"],
+    "rootDirs": [".", "../.svelte-kit/types/src"]
+  },
+  "include": ["**/*.ts", "../.svelte-kit/types/**/$types.d.ts"],
+  "exclude": []
+}
