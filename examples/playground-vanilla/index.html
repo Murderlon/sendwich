@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>puppy playground</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <h1>puppy playground</h1>
+
+    <section aria-labelledby="attachments-title">
+      <h2 id="attachments-title">Attachments</h2>
+      <form id="attachments-form">
+        <div id="attachments-drop" class="drop">
+          <input id="attachments-input" />
+          Drop files, paste an image, or press Enter to browse
+        </div>
+        <button type="submit">Save</button>
+        <output id="attachments-saved"></output>
+      </form>
+      <div id="attachments-rejections"></div>
+      <ul id="attachments-files"></ul>
+    </section>
+
+    <section aria-labelledby="avatar-title">
+      <h2 id="avatar-title">Avatar (PNG only)</h2>
+      <div id="avatar-drop" class="drop">
+        Drop a PNG or
+        <button id="avatar-browse" type="button">browse</button>
+      </div>
+      <div id="avatar-rejections"></div>
+      <ul id="avatar-files"></ul>
+    </section>
+
+    <button id="detach" type="button">Detach bindings</button>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

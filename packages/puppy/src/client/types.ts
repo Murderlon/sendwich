@@ -142,6 +142,11 @@ export type UploadOptions<T extends RouteContract> = BatchOptions<MetaOf<T>> &
 
 export type UploadFiles = Iterable<File>;
 
+export interface DroppedFile {
+  readonly file: File;
+  readonly relativePath: string;
+}
+
 export type Transform = (
   file: File,
   context: { readonly signal: AbortSignal }
@@ -160,6 +165,7 @@ export type UploaderOptions<T extends RouteContract, Data> = InputOption<T> & {
     readonly backoff?: "exponential";
   };
   readonly transform?: Transform | readonly Transform[];
+  readonly sourceAccept?: readonly string[];
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<T["result"], MetaOf<T>, Data>[];
@@ -176,7 +182,8 @@ export interface Uploader<Result, Meta, Data> {
     listener: (snapshot: UploaderSnapshot<Result, Meta, Data>) => void
   ) => () => void;
   readonly getSnapshot: () => UploaderSnapshot<Result, Meta, Data>;
-  readonly add: (files: UploadFiles) => void;
+  readonly sourceAccept: readonly string[] | null;
+  readonly add: (files: Iterable<File | DroppedFile>) => void;
   readonly setMeta: (id: string, meta: Partial<Meta>) => void;
   readonly remove: (id: string) => void;
   readonly retry: (id?: string) => void;

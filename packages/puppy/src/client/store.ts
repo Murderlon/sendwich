@@ -23,6 +23,7 @@ import { completedResponse, routeConfigJson } from "#protocol";
 
 import { messageOf, serverFailure, UploadFailure } from "./failure.js";
 import type {
+  Added,
   Incoming,
   Meta,
   Snapshot,
@@ -31,6 +32,7 @@ import type {
   View,
 } from "./lifecycle.js";
 import {
+  addedOf,
   admit,
   asFile,
   cancel,
@@ -90,6 +92,7 @@ export interface StoreOptions {
   readonly concurrency: number;
   readonly attempts: number;
   readonly transforms: readonly Transform[];
+  readonly sourceAccept?: readonly string[] | undefined;
   readonly metaOf: (file: File) => Meta;
   readonly onBeforeAdd?: ((file: File) => File | false) | undefined;
   readonly onBeforeUpload?:
@@ -530,17 +533,17 @@ export const openStore = Effect.fnUntraced(function* openStore(
       })
     );
 
-  const admitFiles = (token: string, files: readonly File[]) =>
+  const admitFiles = (token: string, files: readonly Added[]) =>
     Effect.gen(function* admitIncoming() {
       const config = yield* loadConfig;
 
       const picked = yield* Effect.sync(() =>
-        files.flatMap((file) => {
+        files.flatMap(({ file, relativePath }) => {
           const kept = options.onBeforeAdd?.(file) ?? file;
 
           return kept === false
             ? []
-            : [{ file: kept, meta: options.metaOf(kept) }];
+            : [{ file: kept, meta: options.metaOf(kept), relativePath }];
         })
       );
 
@@ -549,11 +552,14 @@ export const openStore = Effect.fnUntraced(function* openStore(
         (id) => id + picked.length
       );
 
-      const incoming = picked.map(({ file, meta }, index): Incoming => ({
-        file,
-        id: `file-${first + index}`,
-        meta,
-      }));
+      const incoming = picked.map(
+        ({ file, meta, relativePath }, index): Incoming => ({
+          file,
+          id: `file-${first + index}`,
+          meta,
+          relativePath,
+        })
+      );
 
       yield* commit(
         (state) =>
@@ -576,7 +582,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
       Effect.ensuring(commit((state) => forget(state, token), token))
     );
 
-  const add = (files: readonly File[]) =>
+  const add = (files: readonly Added[]) =>
     Effect.gen(function* addFiles() {
       const token = `add-${yield* Ref.getAndUpdate(adds, (count) => count + 1)}`;
 
@@ -693,7 +699,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
 
   const uploader: Uploader<Json, Meta, Json> = {
     add: (files) => {
-      run(store.add([...files]));
+      run(store.add(Array.from(files, addedOf)));
     },
     cancel: (id) => {
       command((state) =>
@@ -728,6 +734,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     setMeta: (id, meta) => {
       command((state) => setMeta(state, id, meta));
     },
+    sourceAccept: options.sourceAccept ?? null,
     subscribe: (listener) => {
       store.listeners.add(listener);
       prime();

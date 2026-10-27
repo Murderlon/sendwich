@@ -98,17 +98,19 @@ const countedBody = ({ file, onLoaded }: Put) => {
   );
 };
 
+type StreamingInit = RequestInit & { readonly duplex: "half" };
+
 const fetchPut = (fetcher: Fetch) => (put: Put) =>
-  Effect.suspend(() =>
-    send(fetcher)(
-      new Request(put.url, {
-        body: countedBody(put),
-        duplex: "half",
-        headers: { [tokenHeader]: put.token },
-        method: "PUT",
-      })
-    )
-  );
+  Effect.suspend(() => {
+    const init: StreamingInit = {
+      body: countedBody(put),
+      duplex: "half",
+      headers: { [tokenHeader]: put.token },
+      method: "PUT",
+    };
+
+    return send(fetcher)(new Request(put.url, init));
+  });
 
 const xhrPut =
   (Xhr: XhrConstructor) =>

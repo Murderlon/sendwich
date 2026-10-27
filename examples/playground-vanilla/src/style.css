@@ -1,0 +1,31 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 2rem auto;
+  max-width: 40rem;
+}
+
+.drop {
+  border: 2px dashed #888;
+  border-radius: 0.5rem;
+  padding: 2rem;
+  position: relative;
+  text-align: center;
+}
+
+.drop[data-state="dragging"] {
+  background: #e6f0ff;
+  border-color: #2563eb;
+}
+
+.drop:focus-visible {
+  outline: 3px solid #2563eb;
+}
+
+li[data-state="complete"] {
+  color: #15803d;
+}
+
+li[data-state="failed"],
+[role="alert"] {
+  color: #b91c1c;
+}

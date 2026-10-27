@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import type { Json } from "#protocol";
 
 import type { Meta, View } from "./lifecycle.js";
-import { defaultMessages } from "./lifecycle.js";
+import { addedOf, defaultMessages } from "./lifecycle.js";
 import type { CachedConfig } from "./requests.js";
 import { withSignal } from "./requests.js";
 import type { Outcome, StoreOptions } from "./store.js";
@@ -27,6 +27,7 @@ export type {
   Client,
   ClientOptions,
   CompletedFile,
+  DroppedFile,
   FailedFile,
   FileBase,
   Messages,
@@ -61,6 +62,7 @@ interface LooseUploaderOptions {
   readonly concurrency?: number;
   readonly retry?: { readonly attempts?: number };
   readonly transform?: Transform | readonly Transform[];
+  readonly sourceAccept?: readonly string[];
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly View[];
@@ -127,7 +129,7 @@ export const createClient = <R extends RouterTypes>(
                 store.listeners.add(progressReporter(batch.onProgress));
               }
 
-              yield* store.add([...files]);
+              yield* store.add(Array.from(files, addedOf));
 
               return yield* store.upload;
             })
@@ -156,6 +158,7 @@ export const createClient = <R extends RouterTypes>(
         onBeforeUpload: uploader.onBeforeUpload,
         onFileComplete: uploader.onFileComplete,
         route,
+        sourceAccept: uploader.sourceAccept,
         transforms:
           uploader.transform === undefined ? [] : [uploader.transform].flat(),
         url,

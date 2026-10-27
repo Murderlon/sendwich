@@ -17,6 +17,7 @@ import type {
   Messages,
   Progress,
   Rejection,
+  DroppedFile,
   UploadError,
   UploadFile,
   UploaderSnapshot,
@@ -50,9 +51,13 @@ export interface State {
   readonly error: UploadError<Json> | null;
 }
 
-export interface Incoming {
-  readonly id: string;
+export interface Added {
   readonly file: File;
+  readonly relativePath: string | null;
+}
+
+export interface Incoming extends Added {
+  readonly id: string;
   readonly meta: Meta;
 }
 
@@ -102,6 +107,11 @@ const relativePathOf = (file: File): string | null =>
     ? file.webkitRelativePath
     : null;
 
+export const addedOf = (entry: File | DroppedFile): Added =>
+  "relativePath" in entry
+    ? entry
+    : { file: entry, relativePath: relativePathOf(entry) };
+
 const baseOf = ({
   id,
   meta,
@@ -123,7 +133,7 @@ const baseOf = ({
 const rejectionOf = (
   config: RestrictionConfig,
   messages: Messages,
-  { file, id }: Incoming,
+  { file, id }: Pick<Incoming, "file" | "id">,
   rejection: FileRejection
 ): Rejection => {
   if (rejection.reason === "size") {
@@ -239,7 +249,7 @@ export const admit = (
     ...forget(state, token),
     files: [
       ...(replace ? [] : state.files),
-      ...accepted.map(({ file, id, meta }): Tracked => ({
+      ...accepted.map(({ file, id, meta, relativePath }): Tracked => ({
         file,
         grant: null,
         started: 0,
@@ -248,7 +258,7 @@ export const admit = (
           meta,
           name: file.name,
           preview: null,
-          relativePath: relativePathOf(file),
+          relativePath,
           size: file.size,
           status: checkNow ? "idle" : "preparing",
           type: file.type,
@@ -277,7 +287,7 @@ export const prepared = (
             files: state.files.filter((tracked) => tracked !== target),
             rejections: [
               ...state.rejections,
-              rejectionOf(config, messages, { file, id, meta: {} }, rejection),
+              rejectionOf(config, messages, { file, id }, rejection),
             ],
           }),
           onSuccess: () =>

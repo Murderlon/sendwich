@@ -271,6 +271,18 @@ Accepted by the P11 owner on 2026-10-27 under the program's autonomy grant. The 
 - **Fix round 2.** An add still waiting for the config is now a token in the state. `cancel()` and `reset()` drop it in the same transition, the admission refuses it, and its fiber is interrupted, which aborts the GET or its backoff. Before, the cleared file was admitted once the config arrived and then uploaded, and `upload()` waited for the config. `upload()` now waits on that state, not on the admission lock, so the generated model can predict which files one batch holds. A batch owns only the files its `queue` transition moved, which keeps `upload()` and `autoUpload` from both sending a POST for one file. A notification pass skips listeners unsubscribed during it, so a listener that destroys the uploader or unsubscribes a later listener stops their delivery. The model now holds the config GET and lands commands during a PUT backoff, and it failed on the previous head.
 - **Deferred to P13.** React StrictMode's double mount and options that change after the uploader is built. The uploader reads its options once, and `destroy()` is final.
 
+### P12: the vanilla DOM
+
+Accepted by the P12 owner on 2026-10-27 under the program's autonomy grant. The design is [`dom.md`](dom.md). Each item has a row in `research/decisions.tsv`.
+
+- **Shared controller.** `createDropzone(uploader, options)` returns a snapshot of the root and input attributes, named as DOM properties, and stable native event handlers. React, Vue and Svelte map those onto props or attachments. The vanilla `dropzone`, `fileInput` and `paste` are thin attachments of it, and each returns a cleanup that removes every listener and attribute it added.
+- **Picker.** `openPicker(uploader)` clicks a detached `<input type="file">` built with the current `accept` and `multiple`. The root's click and Enter or Space call it, and so does a binding's `open`. The rendered input carries `required` only while the uploader lists no file, so the browser's own check blocks a submit with nothing added.
+- **Client additions.** `uploader.add` takes `{ file, relativePath }` beside `File`, and `uploader.sourceAccept` exposes the option, `null` when unset. These close P11's two deferrals.
+- **Folder drops.** Directories are walked with `webkitGetAsEntry` and `readEntries` in an Effect, and each file keeps its path without the leading slash. An unreadable entry is skipped. A real directory drag through CDP fails in Chromium with `EncodingError`, so the folder test and the browser driver synthesize entries around real bytes.
+- **Types.** `src/dom` and `test/dom` have their own tsconfig with the DOM lib. The rest of the package stays on ES2023, because the DOM lib conflicts with the Node stream types in the server and adapters. `fetchPut` types its init as `RequestInit & { duplex: "half" }`, so the client compiles under both libs. The build emits `dist/dom` in a second `tsc` pass against the built client types.
+- **Tests.** `test/dom/*.test.ts` run in Vitest browser mode with Playwright Chromium, as the `dom` project beside the `node` project. A browser command answers the real file chooser, and paste goes through the real clipboard and Control+V.
+- **Playground.** `examples/playground-vanilla` is a Vite app on the built package. It proxies `/api` to the live harness and keeps the page's `Host`.
+
 ## Open questions and risks
 
 1. Resolved 2026-10-26 in P02 on the recommendation. SVG is recognized by an XML-root check and `text/plain` by a strict UTF-8 check of a bounded text window, both served as attachments. See the P02 entry under Implementation reconciliation.

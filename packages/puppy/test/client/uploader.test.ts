@@ -821,6 +821,38 @@ describe("upload.<route>.uploader", () => {
       })
   );
 
+  it.effect(
+    "keeps the relativePath of a folder drop and exposes sourceAccept",
+    () =>
+      Effect.sync(() => {
+        const { router, upload } = setup();
+
+        const uploader = upload.gallery.uploader({
+          config: routeConfig(router).gallery,
+          sourceAccept: ["image/png", "image/heic"],
+        });
+
+        uploader.add([
+          { file: pngFile("a.png"), relativePath: "trip/day-1/a.png" },
+          pngFile("b.png"),
+        ]);
+
+        expect(
+          uploader
+            .getSnapshot()
+            .files.map(({ name, relativePath }) => [name, relativePath])
+        ).toStrictEqual([
+          ["a.png", "trip/day-1/a.png"],
+          ["b.png", null],
+        ]);
+        expect(uploader.sourceAccept).toStrictEqual([
+          "image/png",
+          "image/heic",
+        ]);
+        expect(upload.avatar.uploader().sourceAccept).toBeNull();
+      })
+  );
+
   it.effect("uses the config passed from routeConfig without fetching it", () =>
     Effect.gen(function* useServerConfig() {
       const { requests, router, upload } = setup();

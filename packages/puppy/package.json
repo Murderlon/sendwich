@@ -61,8 +61,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom",
     "test": "vitest run"
   },
   "dependencies": {
@@ -71,11 +71,13 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@standard-schema/spec": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
     "express": "catalog:",
     "fast-check": "catalog:",
     "fastify": "catalog:",
     "hono": "catalog:",
     "next": "catalog:",
+    "playwright": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
