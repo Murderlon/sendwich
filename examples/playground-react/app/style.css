@@ -1,0 +1,36 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 2rem auto;
+  max-width: 48rem;
+}
+
+[data-state] {
+  border: 2px dashed #888;
+  border-radius: 0.5rem;
+  padding: 1rem;
+}
+
+[data-state="dragging"] {
+  background: #eef6ff;
+  border-color: #2b7cd3;
+}
+
+li[data-state] {
+  border-style: solid;
+  list-style: none;
+  margin: 0.5rem 0;
+}
+
+li[data-state="failed"] {
+  border-color: #c0392b;
+}
+
+li[data-state="complete"] {
+  border-color: #27ae60;
+}
+
+.avatar-drop img {
+  height: 8rem;
+  object-fit: cover;
+  width: 8rem;
+}
