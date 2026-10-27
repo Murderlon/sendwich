@@ -14,22 +14,30 @@ interface DropzoneOptions { noClick?: boolean; disabled?: boolean; required?: bo
 interface DropzoneSnapshot {
   state: DropState
   root: { "data-state": DropState; role?: "button"; tabIndex?: 0 }
-  input: { type: "file"; accept: string; multiple: boolean; required: boolean; tabIndex: -1; style: VisuallyHidden }
+  input: { type: "file"; accept: string; multiple: boolean; required: boolean; disabled: boolean; tabIndex: -1; style: VisuallyHidden }
 }
+
+interface DragEventLike { dataTransfer: DataTransfer | null; preventDefault(): void }
+interface KeyEventLike { key: string; target: EventTarget | null; currentTarget: EventTarget | null; preventDefault(): void }
+interface ChangeEventLike { target: EventTarget | null }
 
 interface Dropzone {
   getSnapshot(): DropzoneSnapshot                   // same object until something in it changes
   subscribe(listener: () => void): () => void       // drag changes and uploader changes
-  root: { dragenter; dragover; dragleave; drop; click?; keydown? }   // native event handlers, stable
-  input: { change }                                 // native event handler, stable
+  root: { dragenter; dragover; dragleave; drop; click?; keydown?; keyup? }   // stable handlers
+  input: { change }                                 // stable handler
 }
 ```
 
-The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots. `click` and `keydown` exist only on click roots. With `noClick` the root is a drop target with `data-state`, nothing more.
+The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots. `click`, `keydown` and `keyup` exist only on click roots. With `noClick` the root is a drop target with `data-state`, nothing more. `input.disabled` is the `disabled` option.
 
 The input attributes come from the uploader: `accept` is `uploader.sourceAccept`, else the route config's patterns, joined with commas; `multiple` is `maxFiles !== 1`; `required` is the `required` option while the uploader lists no file. Before the config loads, `accept` is empty and `multiple` is true.
 
-The handlers take native events. A binding forwards them (`onDragEnter: (e) => root.dragenter(e.nativeEvent)` in React, `onDragenter: root.dragenter` in Vue). Svelte and vanilla call `addEventListener`.
+The handlers take structural event types that a native event and a React synthetic event both satisfy. A binding passes its framework's event directly (`onDragEnter: root.dragenter` in React, `onDragenter: root.dragenter` in Vue). Svelte and vanilla call `addEventListener`. Do not pass React's `e.nativeEvent`: React listens at its mount node, so the native `currentTarget` is that node, not the root, and the keyboard check below never matches.
+
+Enter opens the picker on `keydown`. Space opens it on `keyup`, like a native button, and its `keydown` only calls `preventDefault` so the page does not scroll. Both act only when the key event's `target` is its `currentTarget`, so a key on a focusable child stays the child's.
+
+While `disabled` is set, `input.change` adds nothing and clears the input's value.
 
 ## Drag state machine
 
@@ -47,7 +55,7 @@ The controller keeps one number, the drag depth. `state` is derived from it and 
 
 ## Picker
 
-`openPicker(uploader)` creates a detached `<input type="file">` with the current `accept` and `multiple`, clicks it, and adds what the user picks. The root's click and Enter or Space call it, and a binding's `open` is the same call. The rendered input is not the picker. Its jobs are the browser's `required` check, which needs a focusable input in the form, and its own `change` for a `<label>` that targets it. Its value is cleared after each change, so `required` follows the uploader alone.
+`openPicker(uploader, { signal })` appends a visually hidden `<input type="file">` with the current `accept` and `multiple` to `document.body`, clicks it, and adds what the user picks. The input stays in the document while the dialog is open, because a detached input can be garbage-collected before the user picks (Chromium, WebKit bug 201289). It is removed on `change`, on `cancel`, or when `signal` aborts; after an abort, a pick adds nothing. The root's click, Enter and Space call it, and a binding's `open` is the same call. The rendered input is not the picker. Its jobs are the browser's `required` check, which needs a focusable input in the form, and its own `change` for a `<label>` that targets it. Its value is cleared after each change, so `required` follows the uploader alone.
 
 ## Folder drops
 
@@ -59,10 +67,12 @@ The drop handler reads `webkitGetAsEntry()` and `getAsFile()` from every item wh
 
 ## Vanilla attachments
 
-`dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element, write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader and removes the attributes it wrote. `paste` returns the same kind of cleanup.
+`dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element, write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader, and restores each attribute it wrote to its value before the attach (`role`, `tabindex` and `data-state` on the root; `type`, `accept`, `multiple`, `required`, `disabled`, `tabindex` and `style` on the input). The `dropzone` cleanup also ends a picker its root opened, so a file chosen afterwards is not added. `paste` returns the same kind of cleanup.
 
 ## Beyond `research/03-api/`
 
 - `createDropzone` and `openPicker` are public, so the bindings and a vanilla `noClick` button share them.
-- `dropzone` and `fileInput` take an optional third argument with the options `useDropzone` takes.
+- `dropzone` and `fileInput` take an optional third argument with the options `useDropzone` takes. `fileInput` takes `required` and `disabled`.
+- `openPicker` takes an optional `{ signal }` that ends the picker.
+- The handlers take structural event types, and the root has a `keyup` handler.
 - `uploader.add` also takes `{ file, relativePath }`, and `uploader.sourceAccept` exposes the option.

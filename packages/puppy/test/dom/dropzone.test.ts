@@ -2,17 +2,25 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { createClient } from "puppy/client";
-import { dropzone, fileInput, openPicker, paste } from "puppy/dom";
+import {
+  createDropzone,
+  dropzone,
+  fileInput,
+  openPicker,
+  paste,
+} from "puppy/dom";
 import type { RouteContract } from "puppy/server";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    readonly chooseFiles: (
-      names: string[],
-      timeout: number
-    ) => Promise<{ accept: string | null; multiple: boolean } | null>;
+    readonly chooser: (timeout: number) => Promise<{
+      accept: string | null;
+      attached: boolean;
+      multiple: boolean;
+    } | null>;
+    readonly choose: (names: string[]) => Promise<void>;
   }
 }
 
@@ -65,8 +73,8 @@ const png = (name: string) => new File(["png"], name, { type: "image/png" });
 
 // oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 const browser = {
-  choose: (names: string[], timeout: number) =>
-    Effect.promise(() => commands.chooseFiles(names, timeout)),
+  choose: (names: string[]) => Effect.promise(() => commands.choose(names)),
+  chooser: (timeout: number) => Effect.promise(() => commands.chooser(timeout)),
   click: (target: Element) => Effect.promise(() => userEvent.click(target)),
   copy: (item: ClipboardItem) =>
     Effect.promise(() => navigator.clipboard.write([item])),
@@ -77,9 +85,9 @@ const browser = {
 };
 // oxlint-enable typescript/promise-function-async
 
-const choosing = (names: string[], timeout: number) =>
+const choosing = (timeout: number) =>
   Effect.gen(function* startChooser() {
-    const chooser = yield* Effect.forkChild(browser.choose(names, timeout), {
+    const chooser = yield* Effect.forkChild(browser.chooser(timeout), {
       startImmediately: true,
     });
 
@@ -123,6 +131,22 @@ const dragEvent = (type: string, files: readonly File[]) =>
     cancelable: true,
     dataTransfer: transferOf(files),
   });
+
+const pickers = () => document.querySelectorAll("input[type=file]").length;
+
+const attributesOf = (target: Element) =>
+  Object.fromEntries(
+    [...target.attributes].map(({ name, value }) => [name, value])
+  );
+
+const synthetic = (target: HTMLElement, event: Event) => ({
+  currentTarget: target,
+  nativeEvent: event,
+  preventDefault: () => {
+    event.preventDefault();
+  },
+  target: event.target,
+});
 
 const fire = (target: EventTarget, event: Event) => {
   target.dispatchEvent(event);
@@ -195,14 +219,16 @@ describe("dropzone", () => {
       yield* browser.tab;
       expect(document.activeElement).toBe(zone);
 
-      const chooser = yield* choosing(["a.png", "b.png"], 5000);
+      const chooser = yield* choosing(5000);
 
       yield* browser.keyboard("{Enter}");
 
       expect(yield* Fiber.join(chooser)).toStrictEqual({
         accept: "image/png,application/pdf",
+        attached: true,
         multiple: true,
       });
+      yield* browser.choose(["a.png", "b.png"]);
       expect(yield* listing(uploader, 2)).toStrictEqual([
         ["a.png", null],
         ["b.png", null],
@@ -231,14 +257,16 @@ describe("dropzone", () => {
           zone.dataset.state,
         ]).toStrictEqual([null, null, "idle"]);
 
-        const chooser = yield* choosing(["c.png"], 5000);
+        const chooser = yield* choosing(5000);
 
         yield* browser.click(html("#browse"));
 
         expect(yield* Fiber.join(chooser)).toStrictEqual({
           accept: "image/png,image/heic",
+          attached: true,
           multiple: true,
         });
+        yield* browser.choose(["c.png"]);
         expect(yield* listing(uploader, 1)).toStrictEqual([["c.png", null]]);
       })
   );
@@ -349,6 +377,126 @@ describe("dropzone", () => {
       ]);
     })
   );
+
+  it.live("keeps the picker in the document until a pick or a cancel", () =>
+    Effect.gen(function* pickerLifetime() {
+      mount(`<button id="browse" type="button">browse</button>`);
+      const uploader = uploaderOf();
+
+      html("#browse").addEventListener("click", () => {
+        openPicker(uploader);
+      });
+
+      const chooser = yield* choosing(5000);
+
+      yield* browser.click(html("#browse"));
+      const opened = yield* Fiber.join(chooser);
+      const whileOpen = pickers();
+
+      yield* browser.choose(["a.png"]);
+      const afterPick = pickers();
+
+      openPicker(uploader);
+      const beforeCancel = pickers();
+
+      document
+        .querySelector("input[type=file]")
+        ?.dispatchEvent(new Event("cancel"));
+
+      expect([
+        opened?.attached,
+        whileOpen,
+        afterPick,
+        beforeCancel,
+        pickers(),
+        yield* listing(uploader, 1),
+      ]).toStrictEqual([true, 1, 0, 1, 0, [["a.png", null]]]);
+    })
+  );
+
+  it.live(
+    "opens the picker on Space release and keeps Space from scrolling",
+    () =>
+      Effect.gen(function* spaceOpen() {
+        mount(`<div id="zone">Drop files</div>`);
+        const uploader = uploaderOf();
+        const zone = html("#zone");
+        const scrolls: boolean[] = [];
+
+        dropzone(zone, uploader);
+        yield* browser.tab;
+        document.addEventListener("keydown", (event) => {
+          scrolls.push(!event.defaultPrevented);
+        });
+
+        const early = yield* choosing(500);
+
+        yield* browser.keyboard("[Space>]");
+        const onPress = yield* Fiber.join(early);
+        const late = yield* choosing(5000);
+
+        yield* browser.keyboard("[/Space]");
+
+        expect([
+          onPress,
+          scrolls,
+          (yield* Fiber.join(late))?.attached,
+        ]).toStrictEqual([null, [false], true]);
+      })
+  );
+
+  it.live("takes a React-shaped synthetic event in every handler", () =>
+    Effect.gen(function* syntheticEvents() {
+      mount(
+        `<div id="mount"><div id="zone" tabindex="0">Drop files</div><input id="input" type="file" /></div>`
+      );
+      const uploader = uploaderOf();
+      const zone = html("#zone");
+      const input = element("#input", HTMLInputElement);
+      const controller = createDropzone(uploader);
+
+      html("#mount").addEventListener("keydown", (event) => {
+        controller.root.keydown?.({
+          ...synthetic(zone, event),
+          key: event.key,
+        });
+      });
+      html("#mount").addEventListener("drop", (event) => {
+        controller.root.drop({
+          ...synthetic(zone, event),
+          dataTransfer: event.dataTransfer,
+        });
+      });
+      input.addEventListener("change", (event) => {
+        controller.input.change(synthetic(input, event));
+      });
+
+      zone.focus();
+      const chooser = yield* choosing(5000);
+
+      yield* browser.keyboard("{Enter}");
+      const opened = yield* Fiber.join(chooser);
+
+      yield* browser.choose(["a.png"]);
+      yield* listing(uploader, 1);
+      const dropped = fire(zone, dragEvent("drop", [png("b.png")]));
+
+      yield* listing(uploader, 2);
+      input.files = transferOf([png("c.png")]).files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+
+      expect([opened?.attached, dropped, input.value]).toStrictEqual([
+        true,
+        true,
+        "",
+      ]);
+      expect(yield* listing(uploader, 3)).toStrictEqual([
+        ["a.png", null],
+        ["b.png", null],
+        ["c.png", null],
+      ]);
+    })
+  );
 });
 
 describe("paste", () => {
@@ -434,6 +582,26 @@ describe("fileInput", () => {
 
     expect([submitted, input.required]).toStrictEqual([["submit"], false]);
   });
+
+  it("ignores a change while disabled and renders the input disabled", () => {
+    mount(`<input id="input" />`);
+    const uploader = uploaderOf();
+    const input = element("#input", HTMLInputElement);
+    const controller = createDropzone(uploader, { disabled: true });
+
+    fileInput(input, uploader, { disabled: true });
+    input.files = transferOf([png("a.png")]).files;
+    controller.input.change({ target: input });
+    input.files = transferOf([png("b.png")]).files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    expect([
+      controller.getSnapshot().input.disabled,
+      input.disabled,
+      input.files.length,
+      listed(uploader),
+    ]).toStrictEqual([true, true, 0, []]);
+  });
 });
 
 describe("cleanup", () => {
@@ -498,7 +666,7 @@ describe("cleanup", () => {
         "color: blue",
       ]);
 
-      const chooser = yield* choosing(["late.png"], 1000);
+      const chooser = yield* choosing(1000);
 
       yield* browser.click(zone);
       input.files = transferOf([png("changed.png")]).files;
@@ -506,6 +674,68 @@ describe("cleanup", () => {
 
       expect([yield* Fiber.join(chooser), listed(uploader)]).toStrictEqual([
         null,
+        [],
+      ]);
+    })
+  );
+
+  it("restores the attributes each binding overwrote", () => {
+    mount(
+      `<div id="zone" role="region" tabindex="3" data-state="custom"></div><input id="input" type="text" accept=".csv" required multiple tabindex="4" disabled />`
+    );
+    const uploader = uploaderOf();
+    const zone = html("#zone");
+    const input = element("#input", HTMLInputElement);
+    const before = [attributesOf(zone), attributesOf(input)];
+    const cleanups = [dropzone(zone, uploader), fileInput(input, uploader)];
+    const during = [zone.getAttribute("role"), input.type, input.disabled];
+
+    for (const cleanup of cleanups) {
+      cleanup();
+    }
+
+    expect([during, attributesOf(zone), attributesOf(input)]).toStrictEqual([
+      ["button", "file", false],
+      ...before,
+    ]);
+  });
+
+  it.live("ends a picker that is still open when its owner cleans up", () =>
+    Effect.gen(function* pendingPicker() {
+      mount(
+        `<div id="zone">Drop files</div><button id="browse" type="button">browse</button>`
+      );
+      const uploader = uploaderOf();
+      const zone = html("#zone");
+      const stop = dropzone(zone, uploader);
+      const browse = new AbortController();
+
+      html("#browse").addEventListener("click", () => {
+        openPicker(uploader, { signal: browse.signal });
+      });
+
+      const fromZone = yield* choosing(5000);
+
+      yield* browser.click(zone);
+      yield* Fiber.join(fromZone);
+      stop();
+      const afterStop = pickers();
+
+      yield* browser.choose(["late.png"]);
+
+      const fromButton = yield* choosing(5000);
+
+      yield* browser.click(html("#browse"));
+      yield* Fiber.join(fromButton);
+      browse.abort();
+      const afterAbort = pickers();
+
+      yield* browser.choose(["later.png"]);
+      yield* Effect.sleep("50 millis");
+
+      expect([afterStop, afterAbort, listed(uploader)]).toStrictEqual([
+        0,
+        0,
         [],
       ]);
     })

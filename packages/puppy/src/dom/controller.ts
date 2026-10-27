@@ -41,6 +41,7 @@ export interface InputAttributes {
   readonly accept: string;
   readonly multiple: boolean;
   readonly required: boolean;
+  readonly disabled: boolean;
   readonly tabIndex: -1;
   readonly style: typeof visuallyHidden;
 }
@@ -51,20 +52,41 @@ export interface DropzoneSnapshot {
   readonly input: InputAttributes;
 }
 
+export interface DragEventLike {
+  readonly dataTransfer: DataTransfer | null;
+  readonly preventDefault: () => void;
+}
+
+export interface KeyEventLike {
+  readonly key: string;
+  readonly target: EventTarget | null;
+  readonly currentTarget: EventTarget | null;
+  readonly preventDefault: () => void;
+}
+
+export interface ChangeEventLike {
+  readonly target: EventTarget | null;
+}
+
 export interface RootHandlers {
-  readonly dragenter: (event: DragEvent) => void;
-  readonly dragover: (event: DragEvent) => void;
-  readonly dragleave: (event: DragEvent) => void;
-  readonly drop: (event: DragEvent) => void;
+  readonly dragenter: (event: DragEventLike) => void;
+  readonly dragover: (event: DragEventLike) => void;
+  readonly dragleave: (event: DragEventLike) => void;
+  readonly drop: (event: DragEventLike) => void;
   readonly click?: () => void;
-  readonly keydown?: (event: KeyboardEvent) => void;
+  readonly keydown?: (event: KeyEventLike) => void;
+  readonly keyup?: (event: KeyEventLike) => void;
 }
 
 export interface Dropzone {
   readonly getSnapshot: () => DropzoneSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
   readonly root: RootHandlers;
-  readonly input: { readonly change: (event: Event) => void };
+  readonly input: { readonly change: (event: ChangeEventLike) => void };
+}
+
+export interface PickerOptions {
+  readonly signal?: AbortSignal;
 }
 
 const pickerOf = (uploader: DropzoneUploader) => {
@@ -80,31 +102,52 @@ const pickerOf = (uploader: DropzoneUploader) => {
   };
 };
 
-export const openPicker = (uploader: DropzoneUploader) => {
+export const openPicker = (
+  uploader: DropzoneUploader,
+  { signal }: PickerOptions = {}
+) => {
+  if (signal?.aborted === true) {
+    return;
+  }
+
   const { accept, multiple } = pickerOf(uploader);
   const picker = document.createElement("input");
+  const open = new AbortController();
+  const on = { signal: open.signal };
+
+  const close = () => {
+    open.abort();
+    picker.remove();
+  };
 
   picker.type = "file";
   picker.accept = accept;
   picker.multiple = multiple;
+  picker.tabIndex = -1;
+  Object.assign(picker.style, visuallyHidden);
   picker.addEventListener(
     "change",
     () => {
+      close();
       uploader.add([...(picker.files ?? [])]);
     },
-    { once: true }
+    on
   );
+  picker.addEventListener("cancel", close, on);
+  signal?.addEventListener("abort", close, on);
+  document.body.append(picker);
   picker.click();
 };
 
-const transferOf = (event: DragEvent) =>
+const transferOf = (event: DragEventLike) =>
   event.dataTransfer?.types.includes("Files") === true
     ? event.dataTransfer
     : null;
 
-export const createDropzone = (
+export const dropzoneController = (
   uploader: DropzoneUploader,
-  options: DropzoneOptions = {}
+  options: DropzoneOptions,
+  picker: PickerOptions
 ): Dropzone => {
   const disabled = options.disabled === true;
   const listeners = new Set<() => void>();
@@ -150,6 +193,7 @@ export const createDropzone = (
     last = {
       input: {
         accept,
+        disabled,
         multiple,
         required,
         style: visuallyHidden,
@@ -167,7 +211,7 @@ export const createDropzone = (
   };
 
   const drop = {
-    dragenter: (event: DragEvent) => {
+    dragenter: (event: DragEventLike) => {
       if (!disabled && transferOf(event) !== null) {
         event.preventDefault();
         drag(depth + 1);
@@ -178,7 +222,7 @@ export const createDropzone = (
         drag(depth - 1);
       }
     },
-    dragover: (event: DragEvent) => {
+    dragover: (event: DragEventLike) => {
       const transfer = transferOf(event);
 
       if (!disabled && transfer !== null) {
@@ -186,7 +230,7 @@ export const createDropzone = (
         transfer.dropEffect = "copy";
       }
     },
-    drop: (event: DragEvent) => {
+    drop: (event: DragEventLike) => {
       const transfer = transferOf(event);
 
       if (disabled || transfer === null) {
@@ -203,20 +247,27 @@ export const createDropzone = (
     },
   };
 
+  const own = (event: KeyEventLike) =>
+    !disabled && event.target === event.currentTarget;
+
   const pick = {
     click: () => {
       if (!disabled) {
-        openPicker(uploader);
+        openPicker(uploader, picker);
       }
     },
-    keydown: (event: KeyboardEvent) => {
-      if (
-        !disabled &&
-        event.target === event.currentTarget &&
-        (event.key === "Enter" || event.key === " ")
-      ) {
+    keydown: (event: KeyEventLike) => {
+      if (own(event) && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
-        openPicker(uploader);
+
+        if (event.key === "Enter") {
+          openPicker(uploader, picker);
+        }
+      }
+    },
+    keyup: (event: KeyEventLike) => {
+      if (own(event) && event.key === " ") {
+        openPicker(uploader, picker);
       }
     },
   };
@@ -224,11 +275,12 @@ export const createDropzone = (
   return {
     getSnapshot,
     input: {
-      change: (event) => {
-        const { target } = event;
-
+      change: ({ target }) => {
         if (target instanceof HTMLInputElement) {
-          uploader.add([...(target.files ?? [])]);
+          if (!disabled) {
+            uploader.add([...(target.files ?? [])]);
+          }
+
           target.value = "";
         }
       },

@@ -151,7 +151,7 @@ const watch = async (expected: number) => {
 
 if (action === "drop") {
   await cdpDrop(paths);
-  await watch(paths.length);
+  await watch(paths.flatMap(walk).length);
 } else if (action === "pick") {
   await page.keyboard.press("Tab");
   say(`focused ${await page.evaluate(() => document.activeElement?.id ?? "")}`);

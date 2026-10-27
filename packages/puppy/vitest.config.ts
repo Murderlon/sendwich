@@ -2,6 +2,7 @@ import { playwright } from "@vitest/browser-playwright";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { FileChooser } from "playwright";
 import { defineConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 
@@ -12,31 +13,48 @@ const png = Buffer.from(
 
 class NoChooser extends Data.TaggedError("NoChooser") {}
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the command only hands Playwright's Promises to Effect and Effect's to Vitest
-const chooseFiles: BrowserCommand<[names: string[], timeout: number]> = (
-  { page },
-  names,
-  timeout
-) =>
+let held: FileChooser | null = null;
+
+// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the commands only hand Playwright's Promises to Effect and Effect's to Vitest
+const chooser: BrowserCommand<[timeout: number]> = ({ page }, timeout) =>
   Effect.runPromise(
-    Effect.gen(function* pickFiles() {
-      const chooser = yield* Effect.tryPromise({
+    Effect.gen(function* awaitChooser() {
+      const opened = yield* Effect.tryPromise({
         catch: () => new NoChooser(),
         try: () => page.waitForEvent("filechooser", { timeout }),
       });
 
-      const accept = yield* Effect.promise(() =>
-        chooser.element().getAttribute("accept")
-      );
+      held = opened;
 
-      yield* Effect.promise(() =>
-        chooser.setFiles(
-          names.map((name) => ({ buffer: png, mimeType: "image/png", name }))
-        )
-      );
-
-      return { accept, multiple: chooser.isMultiple() };
+      return {
+        accept: yield* Effect.promise(() =>
+          opened.element().getAttribute("accept")
+        ),
+        attached: yield* Effect.promise(() =>
+          opened
+            .element()
+            .evaluate(
+              (input: { readonly isConnected: boolean }) => input.isConnected
+            )
+        ),
+        multiple: opened.isMultiple(),
+      };
     }).pipe(Effect.option, Effect.map(Option.getOrNull))
+  );
+
+const choose: BrowserCommand<[names: string[]]> = (_context, names) =>
+  Effect.runPromise(
+    Effect.promise(() => {
+      const opened = held;
+
+      held = null;
+
+      return (
+        opened?.setFiles(
+          names.map((name) => ({ buffer: png, mimeType: "image/png", name }))
+        ) ?? Promise.reject(new Error("No file chooser is open"))
+      );
+    })
   );
 // oxlint-enable typescript/promise-function-async
 
@@ -70,7 +88,7 @@ export default defineConfig({
         optimizeDeps: { exclude: ["@effect/vitest"] },
         test: {
           browser: {
-            commands: { chooseFiles },
+            commands: { choose, chooser },
             enabled: true,
             headless: true,
             instances: [{ browser: "chromium" }],

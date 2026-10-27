@@ -124,6 +124,10 @@ render(attachments, "attachments");
 
 render(avatar, "avatar");
 
+const browsing = new AbortController();
+
+const browse = { signal: browsing.signal };
+
 const cleanups = [
   dropzone(byId("attachments-drop", HTMLElement), attachments),
   fileInput(byId("attachments-input", HTMLInputElement), attachments, {
@@ -131,11 +135,18 @@ const cleanups = [
   }),
   paste(document, attachments),
   dropzone(byId("avatar-drop", HTMLElement), avatar, { noClick: true }),
+  () => {
+    browsing.abort();
+  },
 ];
 
-byId("avatar-browse", HTMLElement).addEventListener("click", () => {
-  openPicker(avatar);
-});
+byId("avatar-browse", HTMLElement).addEventListener(
+  "click",
+  () => {
+    openPicker(avatar, browse);
+  },
+  browse
+);
 
 byId("detach", HTMLElement).addEventListener("click", () => {
   for (const cleanup of cleanups.splice(0)) {

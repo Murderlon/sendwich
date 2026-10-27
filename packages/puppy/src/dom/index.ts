@@ -1,24 +1,54 @@
 import type { Uploader } from "puppy/client";
 
 import type {
+  Dropzone,
   DropzoneOptions,
   DropzoneSnapshot,
   DropzoneUploader,
 } from "./controller.js";
-import { createDropzone } from "./controller.js";
+import { dropzoneController } from "./controller.js";
 
 export type {
+  ChangeEventLike,
+  DragEventLike,
   DropState,
   Dropzone,
   DropzoneOptions,
   DropzoneSnapshot,
   DropzoneUploader,
   InputAttributes,
+  KeyEventLike,
+  PickerOptions,
   RootAttributes,
   RootHandlers,
 } from "./controller.js";
 
-export { createDropzone, openPicker } from "./controller.js";
+export { openPicker } from "./controller.js";
+
+export const createDropzone = (
+  uploader: DropzoneUploader,
+  options: DropzoneOptions = {}
+): Dropzone => dropzoneController(uploader, options, {});
+
+const restorer = (element: Element, names: readonly string[]) => {
+  const saved = names.map(
+    (name) => [name, element.getAttribute(name)] as const
+  );
+
+  return () => {
+    for (const [name, value] of saved) {
+      if (element.getAttribute(name) === value) {
+        continue;
+      }
+
+      if (value === null) {
+        element.removeAttribute(name);
+      } else {
+        element.setAttribute(name, value);
+      }
+    }
+  };
+};
 
 const rendered = (
   zone: { readonly getSnapshot: () => DropzoneSnapshot },
@@ -41,19 +71,23 @@ export const dropzone = (
   uploader: DropzoneUploader,
   options: DropzoneOptions = {}
 ) => {
-  const zone = createDropzone(uploader, options);
+  const restore = restorer(element, ["role", "tabindex", "data-state"]);
   const listening = new AbortController();
   const on = { signal: listening.signal };
-  const { click, dragenter, dragleave, dragover, drop, keydown } = zone.root;
+  const zone = dropzoneController(uploader, options, on);
+
+  const { click, dragenter, dragleave, dragover, drop, keydown, keyup } =
+    zone.root;
 
   element.addEventListener("dragenter", dragenter, on);
   element.addEventListener("dragover", dragover, on);
   element.addEventListener("dragleave", dragleave, on);
   element.addEventListener("drop", drop, on);
 
-  if (click !== undefined && keydown !== undefined) {
+  if (click !== undefined && keydown !== undefined && keyup !== undefined) {
     element.addEventListener("click", click, on);
     element.addEventListener("keydown", keydown, on);
+    element.addEventListener("keyup", keyup, on);
     element.setAttribute("role", "button");
     element.tabIndex = 0;
   }
@@ -68,23 +102,27 @@ export const dropzone = (
   return () => {
     listening.abort();
     stop();
-    delete element.dataset.state;
-
-    if (click !== undefined) {
-      element.removeAttribute("role");
-      element.removeAttribute("tabindex");
-    }
+    restore();
   };
 };
 
 export const fileInput = (
   element: HTMLInputElement,
   uploader: DropzoneUploader,
-  options: Pick<DropzoneOptions, "required"> = {}
+  options: Pick<DropzoneOptions, "disabled" | "required"> = {}
 ) => {
+  const restore = restorer(element, [
+    "type",
+    "accept",
+    "multiple",
+    "required",
+    "disabled",
+    "tabindex",
+    "style",
+  ]);
+
   const zone = createDropzone(uploader, options);
   const listening = new AbortController();
-  const style = element.getAttribute("style");
 
   element.addEventListener("change", zone.input.change, {
     signal: listening.signal,
@@ -95,6 +133,7 @@ export const fileInput = (
     element.accept = input.accept;
     element.multiple = input.multiple;
     element.required = input.required;
+    element.disabled = input.disabled;
     element.tabIndex = input.tabIndex;
     Object.assign(element.style, input.style);
   });
@@ -105,16 +144,7 @@ export const fileInput = (
   return () => {
     listening.abort();
     stop();
-
-    for (const name of ["accept", "multiple", "required", "tabindex"]) {
-      element.removeAttribute(name);
-    }
-
-    if (style === null) {
-      element.removeAttribute("style");
-    } else {
-      element.setAttribute("style", style);
-    }
+    restore();
   };
 };
 

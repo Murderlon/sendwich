@@ -89,7 +89,8 @@ The page has an Attachments section (a click-root dropzone `#attachments-drop` w
 cd "$S/browser"
 node drive.mts --url "$PG" --out "$OUT" drop a.png b.png c.png        # real CDP drag onto --target, prints data-state while dragging, then the list until it settles
 node drive.mts --url "$PG" --out "$OUT" pick a.png                    # Tab to the dropzone, Enter, answers the file chooser
-node drive.mts --url "$PG" --out "$OUT" folder trip/                  # folder drop, each item shows its relativePath
+node drive.mts --url "$PG" --out "$OUT" drop trip/                    # real CDP drag of a directory, each item shows its relativePath
+node drive.mts --url "$PG" --out "$OUT" folder trip/                  # fallback: synthesized folder drop around the real bytes
 node drive.mts --url "$PG" --out "$OUT" paste c.png                   # writes the image to the clipboard, presses Control+V
 node drive.mts --url "$PG" --out "$OUT" submit                        # clicks Save, prints the file input's validity and validationMessage
 node drive.mts --url "$PG" --out "$OUT" a11y                          # prints the accessibility tree
@@ -99,7 +100,7 @@ node drive.mts --url "$PG" --out "$OUT" --click "#detach" --timeout-ms 1500 drop
 
 - Every run writes `<action>.png` (full page), `dragging.png` for drops, and a `.webm` video of the run into `--out`. Convert a video with `ffmpeg -i run.webm run.mp4`.
 - The transcript lines carry milliseconds since start. A `list` line prints every item as `<data-state> <name> <relativePath> <status>`, then each alert.
-- Folder drops are synthesized. Chromium gives a CDP drag of a real directory `FileSystemEntry` objects whose `file()` and `readEntries()` fail with `EncodingError`, so `folder` reads the files on disk and dispatches a drop whose entries wrap their real bytes. Plain file drops use the real CDP drag.
+- Drop a folder with the real CDP drag first: `drop <dir>/` passes the directory to `Input.dispatchDragEvent`, and Chromium 156 reads its entries (P12 lane 4, `evidence/p12/worker-1/dom-folder.txt`). Older Chromium builds handed CDP directory drags `FileSystemEntry` objects whose `file()` and `readEntries()` failed with `EncodingError`. Only if the list stays empty, use `folder`, which reads the files on disk and dispatches a drop whose entries wrap their real bytes, and say in the evidence that the drop was synthesized.
 - The browser's `required` bubble is browser chrome, not page content, so it does not appear in screenshots. `submit` prints `valueMissing`, `validationMessage` and whether the input took focus instead.
 - For a network failure, start a second harness with `--drop-puts 3` and point a second playground at it. Through the Vite proxy a dropped socket reaches the page as a 502, which the uploader retries and then shows as failed with Retry. Playwright's `setOffline` (`--offline-ms`) does not cut a PUT that is already in flight to loopback.
 
