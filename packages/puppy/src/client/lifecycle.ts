@@ -44,6 +44,7 @@ export interface Tracked {
 
 export interface State {
   readonly config: RestrictionConfig | null;
+  readonly admitting: readonly string[];
   readonly files: readonly Tracked[];
   readonly rejections: readonly Rejection[];
   readonly error: UploadError<Json> | null;
@@ -62,6 +63,7 @@ export interface Started {
 }
 
 export const initial: State = {
+  admitting: [],
   config: null,
   error: null,
   files: [],
@@ -173,13 +175,38 @@ const moveTo =
     view: { ...baseOf(tracked.view), status },
   });
 
+export const pend = (state: State, token: string): State => ({
+  ...state,
+  admitting: [...state.admitting, token],
+});
+
+export const forget = (state: State, token: string): State =>
+  state.admitting.includes(token)
+    ? {
+        ...state,
+        admitting: state.admitting.filter((pending) => pending !== token),
+      }
+    : state;
+
+export const failAdd = (
+  state: State,
+  token: string,
+  error: UploadError<Json>
+): State =>
+  state.admitting.includes(token) ? { ...forget(state, token), error } : state;
+
 export const admit = (
   state: State,
+  token: string,
   config: RestrictionConfig,
   messages: Messages,
   incoming: readonly Incoming[],
   checkNow: boolean
 ): State => {
+  if (!state.admitting.includes(token)) {
+    return state;
+  }
+
   const [passed, refused] = checkNow
     ? Array.partition(incoming, (entry) =>
         Result.mapError(checkFile(config, entry.file), (rejection) =>
@@ -209,7 +236,7 @@ export const admit = (
   const replace = config.maxFiles === 1 && accepted.length > 0;
 
   return {
-    ...state,
+    ...forget(state, token),
     files: [
       ...(replace ? [] : state.files),
       ...accepted.map(({ file, id, meta }): Tracked => ({
@@ -273,13 +300,14 @@ export const prepared = (
     }
   );
 
+export const queueable = (view: View) =>
+  view.status === "idle" ||
+  (view.status === "failed" && view.error.code !== "transform");
+
 export const queue = (state: State, ids: ReadonlySet<string>): State => {
   const next = edit(
     state,
-    ({ view }) =>
-      ids.has(view.id) &&
-      (view.status === "idle" ||
-        (view.status === "failed" && view.error.code !== "transform")),
+    ({ view }) => ids.has(view.id) && queueable(view),
     moveTo("queued")
   );
 
@@ -417,12 +445,20 @@ export const fail = (
     view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
   }));
 
-export const cancel = (state: State, ids: ReadonlySet<string> | null): State =>
-  edit(
+export const cancel = (
+  state: State,
+  ids: ReadonlySet<string> | null
+): State => {
+  const next = edit(
     state,
     among(ids, ["preparing", "queued", "uploading"]),
     moveTo("canceled")
   );
+
+  return ids === null && next.admitting.length > 0
+    ? { ...next, admitting: [] }
+    : next;
+};
 
 export const remove = (state: State, id: string): State =>
   state.files.some(({ view }) => view.id === id)
@@ -464,7 +500,8 @@ export const configured = (state: State, config: RestrictionConfig): State => ({
 export const reset = (state: State): State =>
   state.files.length === 0 &&
   state.rejections.length === 0 &&
-  state.error === null
+  state.error === null &&
+  state.admitting.length === 0
     ? state
     : { ...initial, config: state.config };
 
@@ -544,6 +581,12 @@ const statusOf = (views: readonly View[]): Snapshot["status"] => {
     ? "idle"
     : "done";
 };
+
+export const sameView = (left: State, right: State) =>
+  left.config === right.config &&
+  left.files === right.files &&
+  left.rejections === right.rejections &&
+  left.error === right.error;
 
 export const snapshotOf = (
   state: State,

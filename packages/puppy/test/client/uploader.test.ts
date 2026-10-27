@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -969,6 +970,206 @@ describe("upload.<route>.uploader", () => {
           { aborted: [true], command: "remove", files: [], result: settled },
           { aborted: [true], command: "reset", files: [], result: settled },
         ]);
+      })
+  );
+
+  it.effect(
+    "drops a file added while the config loads or backs off when cancel, reset or destroy runs, stops that GET and settles upload() without the config",
+    () =>
+      Effect.gen(function* clearBeforeConfig() {
+        const outcomes: unknown[] = [];
+
+        for (const stage of ["held", "backoff"] as const) {
+          for (const command of ["cancel", "reset", "destroy"] as const) {
+            const sent: string[] = [];
+            const signals: AbortSignal[] = [];
+            const config = gate<null>();
+
+            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+            const { upload, uploaded } = setup("u1", (request, forward) => {
+              sent.push(request.method);
+
+              if (request.method === "GET" && signals.length === 0) {
+                signals.push(request.signal);
+
+                return stage === "held"
+                  ? config.promise.then(
+                      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the held GET hands fetch's Promise on once the gate opens
+                      () => forward(request)
+                    )
+                  : Promise.resolve(new Response("down", { status: 503 }));
+              }
+
+              return forward(request);
+            });
+
+            const uploader = upload.gallery.uploader({ autoUpload: true });
+
+            uploader.add([pngFile("early.png")]);
+
+            const early = yield* Effect.forkChild(run(uploader.upload));
+
+            yield* poll(() => signals.length === 1);
+            yield* quiet;
+            uploader[command]();
+            yield* quiet;
+
+            const settledEarly = early.pollUnsafe();
+
+            yield* TestClock.adjust("5 seconds");
+            config.open(null);
+            uploader.add([pngFile("late.png")]);
+
+            const late = yield* Effect.exit(run(uploader.upload));
+
+            const outcomeOf = (exit: typeof settledEarly) => {
+              if (exit === undefined) {
+                return "pending";
+              }
+
+              if (Exit.isSuccess(exit)) {
+                return exit.value.completed.map((file) => file.name);
+              }
+
+              const failure = Cause.squash(exit.cause);
+
+              return Predicate.hasProperty(failure, "name")
+                ? failure.name
+                : failure;
+            };
+
+            outcomes.push({
+              aborted: signals.map((signal) => signal.aborted),
+              command,
+              early: outcomeOf(settledEarly),
+              files: uploader
+                .getSnapshot()
+                .files.map(({ name, status }) => ({ name, status })),
+              late: outcomeOf(late),
+              sent,
+              stage,
+              uploaded,
+            });
+          }
+        }
+
+        const kept = {
+          early: [],
+          files: [{ name: "late.png", status: "complete" }],
+          late: ["late.png"],
+          sent: ["GET", "GET", "POST", "PUT"],
+          uploaded: ["late.png"],
+        };
+
+        const destroyed = {
+          command: "destroy",
+          early: "AbortError",
+          files: [],
+          late: "AbortError",
+          sent: ["GET"],
+          uploaded: [],
+        };
+
+        expect(outcomes).toStrictEqual([
+          { ...kept, aborted: [true], command: "cancel", stage: "held" },
+          { ...kept, aborted: [true], command: "reset", stage: "held" },
+          { ...destroyed, aborted: [true], stage: "held" },
+          { ...kept, aborted: [false], command: "cancel", stage: "backoff" },
+          { ...kept, aborted: [false], command: "reset", stage: "backoff" },
+          { ...destroyed, aborted: [false], stage: "backoff" },
+        ]);
+      })
+  );
+
+  it.effect(
+    "sends no POST and calls no onBeforeUpload for a batch a listener cancels as it is queued, or a retry() with nothing failed",
+    () =>
+      Effect.gen(function* cancelQueued() {
+        const { requests, router, upload } = setup();
+        const hooked: number[] = [];
+
+        const uploader = upload.gallery.uploader({
+          config: routeConfig(router).gallery,
+          onBeforeUpload: ({ files }) => {
+            hooked.push(files.length);
+          },
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file?.status === "queued") {
+            uploader.cancel(file.id);
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const result = yield* run(uploader.upload);
+
+        uploader.retry();
+        yield* quiet;
+
+        expect(result).toStrictEqual({
+          completed: [],
+          error: null,
+          failed: [],
+          rejections: [],
+        });
+        expect(uploader.getSnapshot().files[0]?.status).toBe("canceled");
+        expect(hooked).toStrictEqual([]);
+        expect(requests).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
+    "stops a notification pass for listeners a listener unsubscribes or destroys",
+    () =>
+      Effect.gen(function* stopPass() {
+        const actions = {
+          destroy: (uploader: Uploader<unknown, unknown, unknown>) => {
+            uploader.destroy();
+          },
+          unsubscribe: (
+            _uploader: Uploader<unknown, unknown, unknown>,
+            stop: () => void
+          ) => {
+            stop();
+          },
+        };
+
+        const delivered: Record<string, number[]> = {};
+
+        for (const [name, act] of Object.entries(actions)) {
+          const { router, upload } = setup();
+
+          const uploader = upload.gallery.uploader({
+            config: routeConfig(router).gallery,
+          });
+
+          const later: number[] = [];
+          const stops: (() => void)[] = [];
+
+          uploader.subscribe(({ files }) => {
+            if (files.length === 1) {
+              act(uploader, () => {
+                for (const stop of stops) {
+                  stop();
+                }
+              });
+            }
+          });
+
+          stops.push(
+            uploader.subscribe(({ files }) => {
+              later.push(files.length);
+            })
+          );
+
+          uploader.add([pngFile("a.png")]);
+          yield* quiet;
+          delivered[name] = later;
+        }
+
+        expect(delivered).toStrictEqual({ destroy: [], unsubscribe: [] });
       })
   );
 

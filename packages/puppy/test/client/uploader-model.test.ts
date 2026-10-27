@@ -29,7 +29,8 @@ type Via = "direct" | "listener";
 
 type Command =
   | { readonly kind: "add"; readonly files: readonly Kind[] }
-  | { readonly kind: "upload" | "reset"; readonly via: Via }
+  | { readonly kind: "upload" | "reset" | "cancelAll"; readonly via: Via }
+  | { readonly kind: "configured" | "elapse" }
   | {
       readonly kind: "cancel" | "retry" | "remove";
       readonly pick: number;
@@ -46,11 +47,17 @@ type Command =
     };
 
 interface Sequence {
+  readonly held: boolean;
   readonly transform: boolean;
   readonly commands: readonly Command[];
 }
 
 type Status = Snapshot["files"][number]["status"];
+
+interface Added {
+  readonly name: string;
+  readonly kind: Kind;
+}
 
 interface ModelFile {
   readonly name: string;
@@ -59,6 +66,7 @@ interface ModelFile {
   readonly tries: number;
   readonly code: string | null;
   readonly authorizing: number | null;
+  readonly backoff: boolean;
 }
 
 interface Model {
@@ -69,6 +77,8 @@ interface Model {
   }[];
   readonly batches: readonly (readonly string[])[];
   readonly groups: readonly (readonly string[])[];
+  readonly config: boolean;
+  readonly pending: readonly (readonly Added[])[];
   readonly waiting: boolean;
 }
 
@@ -187,10 +197,25 @@ const heldTransform =
     });
 // oxlint-enable promise/avoid-new
 
-const fakeServer = () => {
+const fakeServer = (held: boolean) => {
   const puts: Pending[] = [];
   const posts: Authorizing[] = [];
   const preparing: Preparing[] = [];
+  const gets: Deferred.Deferred<Reply>[] = [];
+
+  const holdGet = Effect.gen(function* holdConfig() {
+    const done = yield* Deferred.make<Reply>();
+
+    gets.push(done);
+
+    return yield* Deferred.await(done).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          without(gets, done);
+        })
+      )
+    );
+  });
 
   const holdPost = (names: readonly string[]) =>
     Effect.gen(function* holdAuthorize() {
@@ -224,24 +249,31 @@ const fakeServer = () => {
           )
         );
       }),
-    send: (request) =>
-      request.method === "GET"
-        ? Effect.succeed(reply(200, config))
-        : Effect.promise(
-            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-            () => request.text()
-          ).pipe(Effect.flatMap((text) => holdPost(namesIn(text)))),
+    send: (request) => {
+      if (request.method === "GET") {
+        return held ? holdGet : Effect.succeed(reply(200, config));
+      }
+
+      return Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
+        () => request.text()
+      ).pipe(Effect.flatMap((text) => holdPost(namesIn(text))));
+    },
   };
 
-  return { port, posts, preparing, puts, transform: heldTransform(preparing) };
+  return {
+    gets,
+    port,
+    posts,
+    preparing,
+    puts,
+    transform: heldTransform(preparing),
+  };
 };
 
-const settle = Effect.repeat(
-  TestClock.adjust("5 seconds").pipe(
-    Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 20 }))
-  ),
-  { times: 3 }
-);
+const settle = Effect.repeat(Effect.yieldNow, { times: 60 });
+
+const elapse = TestClock.adjust("5 seconds").pipe(Effect.andThen(settle));
 
 const active: ReadonlySet<Status> = new Set([
   "preparing",
@@ -270,7 +302,7 @@ const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
 
     free -= 1;
 
-    return { ...file, status: "uploading", tries: 1 };
+    return { ...file, backoff: false, status: "uploading", tries: 1 };
   });
 };
 
@@ -310,7 +342,9 @@ const namesWith = (model: Model, status: Status) =>
 
 const finish = (model: Model): Model => {
   const started =
-    model.waiting && !model.files.some((file) => file.status === "preparing")
+    model.waiting &&
+    model.pending.length === 0 &&
+    !model.files.some((file) => file.status === "preparing")
       ? { ...startBatch(model, namesWith(model, "idle")), waiting: false }
       : model;
 
@@ -330,14 +364,18 @@ const failed =
   (code: string) =>
   (file: ModelFile): ModelFile =>
     file.tries < attempts && code !== "invalid_type"
-      ? { ...file, tries: file.tries + 1 }
+      ? { ...file, backoff: true, tries: file.tries + 1 }
       : { ...file, code, status: "failed" };
 
 const added = (
   model: Model,
-  files: readonly { readonly name: string; readonly kind: Kind }[],
+  files: readonly Added[],
   transform: boolean
 ): Model => {
+  if (!model.config) {
+    return { ...model, pending: [...model.pending, files] };
+  }
+
   const passed = transform ? files : files.filter(({ kind }) => kind === "ok");
   const accepted = passed.slice(0, Math.max(0, maxFiles - model.files.length));
 
@@ -347,6 +385,7 @@ const added = (
       ...model.files,
       ...accepted.map(({ kind, name }) => ({
         authorizing: null,
+        backoff: false,
         code: null,
         kind,
         name,
@@ -457,23 +496,40 @@ const transforming = (model: Model) =>
 interface Step {
   readonly command: Command;
   readonly target: number;
-  readonly added: readonly { readonly name: string; readonly kind: Kind }[];
+  readonly added: readonly Added[];
   readonly put: Pending | undefined;
   readonly post: Authorizing | undefined;
   readonly preparing: Preparing | undefined;
+  readonly get: Deferred.Deferred<Reply> | undefined;
 }
 
 const uploaded = (model: Model): Model =>
+  model.pending.length > 0 ||
   model.files.some((file) => file.status === "preparing")
     ? { ...model, waiting: true }
     : startBatch(model, namesWith(model, "idle"));
 
+const stopped = (file: ModelFile): ModelFile =>
+  active.has(file.status)
+    ? { ...file, authorizing: null, status: "canceled" }
+    : file;
+
 const canceled = (model: Model, target: ModelFile | undefined): Model =>
-  change(model, target?.name, (file) =>
-    active.has(file.status)
-      ? { ...file, authorizing: null, status: "canceled" }
-      : file
-  );
+  change(model, target?.name, stopped);
+
+const configured = (model: Model, transform: boolean): Model => {
+  if (model.config) {
+    return model;
+  }
+
+  let admitted: Model = { ...model, config: true, pending: [] };
+
+  for (const files of model.pending) {
+    admitted = added(admitted, files, transform);
+  }
+
+  return admitted;
+};
 
 const retried = (model: Model, target: ModelFile | undefined): Model =>
   target?.status === "failed"
@@ -494,11 +550,26 @@ const nextModel = (model: Model, step: Step, transform: boolean): Model => {
     }
 
     case "reset": {
-      return { ...model, files: [], rejections: [] };
+      return { ...model, files: [], pending: [], rejections: [] };
     }
 
     case "cancel": {
       return canceled(model, target);
+    }
+
+    case "cancelAll": {
+      return { ...model, files: model.files.map(stopped), pending: [] };
+    }
+
+    case "configured": {
+      return configured(model, transform);
+    }
+
+    case "elapse": {
+      return {
+        ...model,
+        files: model.files.map((file) => ({ ...file, backoff: false })),
+      };
     }
 
     case "remove": {
@@ -548,45 +619,33 @@ interface Harness {
   readonly upload: () => void;
 }
 
-const drive = (
-  { perform, upload, uploader }: Harness,
-  { added: files, command, post, preparing, put, target }: Step
+type ServerEvent = Extract<
+  Command,
+  {
+    readonly kind:
+      | "configured"
+      | "elapse"
+      | "authorize"
+      | "transformed"
+      | "network"
+      | "server"
+      | "succeed";
+  }
+>;
+
+const answer = (
+  command: ServerEvent,
+  { get, post, preparing, put }: Step
 ): Effect.Effect<unknown> => {
-  const id = uploader.getSnapshot().files[target]?.id ?? "";
-
   switch (command.kind) {
-    case "add": {
-      return Effect.sync(() => {
-        uploader.add(files.map(({ kind, name }) => fileOf(kind, name)));
-      });
+    case "configured": {
+      return get === undefined
+        ? Effect.void
+        : Deferred.succeed(get, reply(200, config));
     }
 
-    case "upload": {
-      return perform(command.via, upload);
-    }
-
-    case "reset": {
-      return perform(command.via, () => {
-        uploader.reset();
-      });
-    }
-
-    case "cancel": {
-      return perform(command.via, () => {
-        uploader.cancel(id);
-      });
-    }
-
-    case "remove": {
-      return perform(command.via, () => {
-        uploader.remove(id);
-      });
-    }
-
-    case "retry": {
-      return perform(command.via, () => {
-        uploader.retry(id);
-      });
+    case "elapse": {
+      return elapse;
     }
 
     case "authorize": {
@@ -641,12 +700,76 @@ const drive = (
   }
 };
 
+const drive = (
+  { perform, upload, uploader }: Harness,
+  step: Step
+): Effect.Effect<unknown> => {
+  const { added: files, command, target } = step;
+  const id = uploader.getSnapshot().files[target]?.id ?? "";
+
+  switch (command.kind) {
+    case "add": {
+      return Effect.sync(() => {
+        uploader.add(files.map(({ kind, name }) => fileOf(kind, name)));
+      });
+    }
+
+    case "upload": {
+      return perform(command.via, upload);
+    }
+
+    case "reset": {
+      return perform(command.via, () => {
+        uploader.reset();
+      });
+    }
+
+    case "cancel": {
+      return perform(command.via, () => {
+        uploader.cancel(id);
+      });
+    }
+
+    case "cancelAll": {
+      return perform(command.via, () => {
+        uploader.cancel();
+      });
+    }
+
+    case "remove": {
+      return perform(command.via, () => {
+        uploader.remove(id);
+      });
+    }
+
+    case "retry": {
+      return perform(command.via, () => {
+        uploader.retry(id);
+      });
+    }
+
+    case "configured":
+    case "elapse":
+    case "authorize":
+    case "transformed":
+    case "network":
+    case "server":
+    case "succeed": {
+      return answer(command, step);
+    }
+
+    default: {
+      return absurd(command);
+    }
+  }
+};
+
 const picked = <A>(list: readonly A[], pick: number) =>
   list[pick % Math.max(1, list.length)];
 
-const runSequence = ({ commands, transform }: Sequence) =>
+const runSequence = ({ commands, held, transform }: Sequence) =>
   Effect.gen(function* sequence() {
-    const server = fakeServer();
+    const server = fakeServer(held);
 
     const uploader = yield* openUploader({
       attempts,
@@ -727,8 +850,10 @@ const runSequence = ({ commands, transform }: Sequence) =>
 
     let model: Model = {
       batches: [],
+      config: !held,
       files: [],
       groups: [],
+      pending: [],
       rejections: [],
       waiting: false,
     };
@@ -750,6 +875,7 @@ const runSequence = ({ commands, transform }: Sequence) =>
               }))
             : [],
         command,
+        get: server.gets[0],
         post: picked(server.posts, pick),
         preparing: picked(server.preparing, pick),
         put: picked(server.puts, pick),
@@ -769,10 +895,10 @@ const runSequence = ({ commands, transform }: Sequence) =>
       );
       expect(
         server.puts.map(({ name }) => name).toSorted(),
-        `${label}: one PUT in flight per uploading file`
+        `${label}: one PUT in flight per uploading file outside its backoff`
       ).toStrictEqual(
         model.files
-          .filter((file) => file.status === "uploading")
+          .filter((file) => file.status === "uploading" && !file.backoff)
           .map((file) => file.name)
           .toSorted()
       );
@@ -785,12 +911,16 @@ const runSequence = ({ commands, transform }: Sequence) =>
         `${label}: one transform running per add with a file still preparing`
       ).toStrictEqual(transforming(model));
       expect(
+        server.gets.length,
+        `${label}: one config GET in flight until it is answered`
+      ).toBe(model.config ? 0 : 1);
+      expect(
         seen,
         `${label}: every listener saw the latest snapshot last`
       ).toBe(uploader.getSnapshot());
       expect(
-        statusOf(model.files) === "busy" ? 0 : unsettled,
-        `${label}: upload() settles once nothing is busy`
+        statusOf(model.files) === "busy" || model.waiting ? 0 : unsettled,
+        `${label}: upload() settles once nothing is busy and no add waits for the config`
       ).toBe(0);
     }
 
@@ -817,8 +947,17 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     weight: 2,
   },
   {
-    arbitrary: fc.record({ kind: fc.constant("reset" as const), via }),
-    weight: 1,
+    arbitrary: fc.record({
+      kind: fc.constantFrom("reset" as const, "cancelAll" as const),
+      via,
+    }),
+    weight: 2,
+  },
+  {
+    arbitrary: fc.record({
+      kind: fc.constantFrom("configured" as const, "elapse" as const),
+    }),
+    weight: 3,
   },
   {
     arbitrary: fc.record({
@@ -869,22 +1008,27 @@ const examples: (readonly [Sequence])[] = [
       commands: [
         ...uploading,
         { kind: "network", pick: 0 },
+        { kind: "elapse" },
         { kind: "network", pick: 0 },
+        { kind: "elapse" },
         { kind: "network", pick: 0 },
         { kind: "retry", pick: 0, via: "direct" },
       ],
+      held: false,
       transform: false,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "server", pick: 1, status: 415 }],
+      held: false,
       transform: false,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "server", pick: 0, status: 503 }],
+      held: false,
       transform: false,
     },
   ],
@@ -895,6 +1039,7 @@ const examples: (readonly [Sequence])[] = [
         { kind: "upload", via: "direct" },
         { kind: "cancel", pick: 0, via: "direct" },
       ],
+      held: false,
       transform: false,
     },
   ],
@@ -905,15 +1050,49 @@ const examples: (readonly [Sequence])[] = [
         { kind: "cancel", pick: 1, via: "direct" },
         { kind: "transformed", pick: 0 },
       ],
+      held: false,
       transform: true,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "cancel", pick: 0, via: "listener" }],
+      held: false,
       transform: false,
     },
   ],
+  ...(
+    [
+      { kind: "cancel", pick: 0, via: "direct" },
+      { kind: "remove", pick: 0, via: "listener" },
+      { kind: "reset", via: "direct" },
+      { kind: "cancelAll", via: "listener" },
+    ] as const
+  ).map((clear): readonly [Sequence] => [
+    {
+      commands: [
+        ...uploading,
+        { kind: "server", pick: 0, status: 503 },
+        clear,
+        { kind: "elapse" },
+      ],
+      held: false,
+      transform: false,
+    },
+  ]),
+  ...(["cancelAll", "reset"] as const).map((kind): readonly [Sequence] => [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind, via: "direct" },
+        { kind: "configured" },
+        { kind: "authorize", pick: 0 },
+      ],
+      held: true,
+      transform: false,
+    },
+  ]),
 ];
 
 interface Job {
@@ -953,17 +1132,18 @@ const property = (jobs: Queue.Queue<Job>) =>
               minLength: 1,
               size: "max",
             }),
+            held: fc.boolean(),
             transform: fc.boolean(),
           }),
           enqueue(jobs)
         ),
-        { examples, numRuns: 1000 }
+        { examples, numRuns: 4000 }
       )
   );
 
 describe("generated uploader model", () => {
   it.effect(
-    "matches the pure model when commands land at quiet points, while a batch authorizes, while a transform runs and from inside a listener",
+    "matches the pure model when commands land at quiet points, while the config loads, while a transform runs, while a batch authorizes, while a PUT waits out its backoff and from inside a listener",
     () =>
       Effect.gen(function* generated() {
         const jobs = yield* Queue.unbounded<Job>();

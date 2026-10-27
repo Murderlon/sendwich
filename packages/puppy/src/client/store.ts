@@ -37,16 +37,21 @@ import {
   configured,
   dismissRejection,
   fail,
+  failAdd,
   failBatch,
+  forget,
   granted,
   initial,
+  pend,
   prepared,
   progressed,
   pump,
   queue,
+  queueable,
   refuseBatch,
   remove,
   reset,
+  sameView,
   setMeta,
   snapshotOf,
   unqueue,
@@ -144,6 +149,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
   const listeners = new Set<Listener>();
   const waiters = new Set<Listener>();
   const loaded = new Map<string, number>();
+  const adds = yield* Ref.make(0);
   const configLock = yield* Semaphore.make(1);
   const admission = yield* Semaphore.make(1);
 
@@ -171,7 +177,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
     state: start,
   });
 
-  let notified = Ref.getUnsafe(held).snapshot;
+  let notified = Ref.getUnsafe(held);
 
   const policy = {
     schedule: Schedule.exponential("1 second"),
@@ -206,17 +212,24 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
     notifying = true;
 
-    while (current().snapshot !== notified) {
-      const { snapshot } = current();
+    while (current() !== notified) {
+      const now = current();
 
-      notified = snapshot;
+      const audience =
+        now.snapshot === notified.snapshot
+          ? [...waiters]
+          : [...listeners, ...waiters];
 
-      for (const listener of [...listeners, ...waiters]) {
-        if (current().snapshot !== snapshot) {
+      notified = now;
+
+      for (const listener of audience) {
+        if (current() !== now) {
           break;
         }
 
-        deliver(listener, snapshot);
+        if (listeners.has(listener) || waiters.has(listener)) {
+          deliver(listener, now.snapshot);
+        }
       }
     }
 
@@ -226,22 +239,25 @@ export const openStore = Effect.fnUntraced(function* openStore(
   const commit = (
     transition: (state: State, now: number) => State,
     owner: string | null = null
-  ): Effect.Effect<void> =>
+  ): Effect.Effect<State> =>
     Effect.gen(function* commitTransition() {
       const now = yield* Clock.currentTimeMillis;
 
-      const change = yield* Ref.modify(
+      const [replaced, change] = yield* Ref.modify(
         held,
         (
           before
         ): readonly [
-          Option.Option<readonly [readonly string[], readonly Started[]]>,
+          readonly [
+            State,
+            Option.Option<readonly [readonly string[], readonly Started[]]>,
+          ],
           Held,
         ] => {
           const changed = transition(before.state, now);
 
           if (changed === before.state) {
-            return [Option.none(), before];
+            return [[before.state, Option.none()], before];
           }
 
           const [next, started] = pump(changed, options.concurrency, now);
@@ -250,17 +266,26 @@ export const openStore = Effect.fnUntraced(function* openStore(
             next.files.map(({ view }) => [view.id, view.status])
           );
 
-          const stopped = before.state.files.flatMap(({ view }) =>
-            view.id !== owner &&
-            (view.status === "preparing" || view.status === "uploading") &&
-            after.get(view.id) !== view.status
-              ? [view.id]
-              : []
-          );
+          const stopped = [
+            ...before.state.files.flatMap(({ view }) =>
+              (view.status === "preparing" || view.status === "uploading") &&
+              after.get(view.id) !== view.status
+                ? [view.id]
+                : []
+            ),
+            ...before.state.admitting.filter(
+              (token) => !next.admitting.includes(token)
+            ),
+          ].filter((id) => id !== owner);
 
           return [
-            Option.some([stopped, started]),
-            { snapshot: snapshotOf(next, before.snapshot), state: next },
+            [before.state, Option.some([stopped, started])],
+            {
+              snapshot: sameView(next, before.state)
+                ? before.snapshot
+                : snapshotOf(next, before.snapshot),
+              state: next,
+            },
           ];
         }
       );
@@ -275,6 +300,8 @@ export const openStore = Effect.fnUntraced(function* openStore(
         yield* Queue.offerAll(starts, starting);
         yield* notify;
       }
+
+      return replaced;
     });
 
   let cooling = false;
@@ -473,6 +500,14 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
   const batch = (ids: ReadonlySet<string>) =>
     Effect.gen(function* authorizeBatch() {
+      if (
+        !current().state.files.some(
+          ({ view }) => ids.has(view.id) && view.status === "queued"
+        )
+      ) {
+        return;
+      }
+
       const input = yield* readInput;
 
       if (!(yield* approved(ids, input))) {
@@ -502,17 +537,19 @@ export const openStore = Effect.fnUntraced(function* openStore(
       )
     );
 
-  const waitFor = (ready: (snapshot: Snapshot) => boolean) =>
-    Effect.callback<Snapshot>((resume) => {
-      const waiter = (snapshot: Snapshot) => {
-        if (ready(snapshot)) {
+  const waitFor = (ready: (now: Held) => boolean) =>
+    Effect.callback<Held>((resume) => {
+      const waiter = () => {
+        const now = current();
+
+        if (ready(now)) {
           waiters.delete(waiter);
-          resume(Effect.succeed(snapshot));
+          resume(Effect.succeed(now));
         }
       };
 
       waiters.add(waiter);
-      waiter(current().snapshot);
+      waiter();
 
       return Effect.sync(() => {
         waiters.delete(waiter);
@@ -521,7 +558,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
   const emptied = (ids: ReadonlySet<string>) =>
     waitFor(
-      ({ files }) =>
+      ({ snapshot: { files } }) =>
         !files.some(
           (view) =>
             ids.has(view.id) &&
@@ -531,15 +568,23 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
   const startBatch = (ids: ReadonlySet<string>) =>
     commit((state) => queue(state, ids)).pipe(
-      Effect.andThen(
-        FiberSet.run(
+      Effect.flatMap((before) => {
+        const moved = new Set(
+          before.files.flatMap(({ view }) =>
+            ids.has(view.id) && queueable(view) ? [view.id] : []
+          )
+        );
+
+        return FiberSet.run(
           tasks,
-          batch(ids).pipe(Effect.raceFirst(emptied(ids)), Effect.asVoid)
-        )
-      )
+          moved.size === 0
+            ? Effect.void
+            : batch(moved).pipe(Effect.raceFirst(emptied(moved)), Effect.asVoid)
+        );
+      })
     );
 
-  const admitFiles = (files: readonly File[]) =>
+  const admitFiles = (token: string, files: readonly File[]) =>
     Effect.gen(function* admitIncoming() {
       const config = yield* loadConfig;
 
@@ -564,24 +609,44 @@ export const openStore = Effect.fnUntraced(function* openStore(
         meta,
       }));
 
-      yield* commit((state) =>
-        admit(
-          state,
-          config,
-          options.messages,
-          incoming,
-          options.transforms.length === 0
-        )
+      yield* commit(
+        (state) =>
+          admit(
+            state,
+            token,
+            config,
+            options.messages,
+            incoming,
+            options.transforms.length === 0
+          ),
+        token
       );
 
       return { added: new Set(incoming.map(({ id }) => id)), config };
-    });
+    }).pipe(
+      Effect.tapError(({ error }) =>
+        commit((state) => failAdd(state, token, error), token)
+      ),
+      Effect.ensuring(commit((state) => forget(state, token), token))
+    );
 
   const add = (files: readonly File[]) =>
     Effect.gen(function* addFiles() {
-      const { added, config } = yield* admission.withPermits(1)(
-        admitFiles(files)
-      );
+      const token = `add-${yield* Ref.getAndUpdate(adds, (count) => count + 1)}`;
+
+      yield* commit((state) => pend(state, token));
+
+      const admitted = yield* FiberMap.run(
+        jobs,
+        token,
+        admission.withPermits(1)(admitFiles(token, files))
+      ).pipe(Effect.flatMap(Fiber.await));
+
+      if (Exit.isFailure(admitted)) {
+        return;
+      }
+
+      const { added, config } = admitted.value;
 
       for (const id of added) {
         const target = current().state.files.find(
@@ -598,17 +663,13 @@ export const openStore = Effect.fnUntraced(function* openStore(
       if (options.autoUpload) {
         yield* startBatch(added);
       }
-    }).pipe(
-      Effect.catchTag("UploadFailure", ({ error }) =>
-        commit((state) => failBatch(state, error))
-      )
-    );
+    });
 
   const upload = Effect.gen(function* uploadAll() {
-    yield* admission.withPermits(1)(Effect.void);
-
     yield* waitFor(
-      ({ files }) => !files.some((view) => view.status === "preparing")
+      ({ state }) =>
+        state.admitting.length === 0 &&
+        !state.files.some(({ view }) => view.status === "preparing")
     );
 
     const idle = new Set(
@@ -621,7 +682,11 @@ export const openStore = Effect.fnUntraced(function* openStore(
       yield* Fiber.join(yield* startBatch(idle));
     }
 
-    return outcomeOf(yield* waitFor(({ status }) => status !== "busy"));
+    const { snapshot } = yield* waitFor(
+      (now) => now.snapshot.status !== "busy"
+    );
+
+    return outcomeOf(snapshot);
   });
 
   const retry = (id: string | undefined) =>
