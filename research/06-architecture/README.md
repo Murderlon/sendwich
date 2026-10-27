@@ -284,6 +284,27 @@ Accepted by the P12 owner on 2026-10-27 under the program's autonomy grant. The 
 - **Fix round 1.** An audit and the live lanes found seven defects, each now covered by a browser test that failed first. The picker stays in the document while open (finding 1). The handlers take structural event types, so React passes its synthetic event and the keyboard check sees the root as `currentTarget` (2). `input.disabled` joins the snapshot and a disabled controller ignores input changes (3). Cleanup restores the attributes it overwrote instead of removing them (4). Space opens the picker on `keyup` (5). The `dropzone` cleanup ends a picker its root opened, and `openPicker` takes a `signal` for the same in user code (6).
 - **Playground.** `examples/playground-vanilla` is a Vite app on the built package. It proxies `/api` to the live harness and keeps the page's `Host`.
 
+### P13: the React binding
+
+Accepted by the P13 owner on 2026-10-27 under the program's autonomy grant. Each item has a row in `research/decisions.tsv`.
+
+- **Lazy store.** `useUploader` reads the vanilla uploader through `useSyncExternalStore`. The uploader is built on the first subscribe or command and destroyed when the last subscriber leaves, so a real unmount aborts its requests (fix round 1 defers the destroy by a microtask, below). Until then, and on the server, the hook serves a blank snapshot holding the given `config`, so SSR sends no request and hydration matches. This closes P11's StrictMode deferral without a change to `puppy/client`.
+- **Live options.** The uploader gets an `input` getter and forwarders for its hooks, which read the latest render's options at call time.
+- **Dropzone props.** `useDropzone` spreads the controller snapshot and names each handler's React prop in two object literals, drop handlers on every root and `onClick`, `onKeyDown`, `onKeyUp` only from `pick`, passing React's synthetic events. Its `useSyncExternalStore` subscription is the controller's, so unmount ends the pickers and StrictMode's remount re-arms them (consistency round: each mount owned an `AbortController`, and a key-renaming map built the props).
+- **Result shape.** The hook's result also carries `getSnapshot`, `subscribe` and `sourceAccept`, so it is a `DropzoneUploader`.
+- **Tests.** Browser tests run the three `05-react.md` examples under StrictMode against the real router, mounted on Vitest's Vite server through `puppy/node`, and a Node test renders them on the server.
+- **Fix round 1.** An audit found three defects, each now covered by a browser test that failed first. When the last subscriber leaves, the uploader is destroyed a microtask later unless a subscriber returns, so StrictMode's synchronous remount keeps the same uploader. A command after the final unmount, such as a late folder drop, destroys it at once if the microtask has not run, then reaches the destroyed uploader, so it starts no request and `upload()` stays pending as `destroy()` leaves it. A later subscribe, such as a hidden `<Activity>` shown again, builds a fresh uploader. The options ref updates in `useInsertionEffect`, so a child's layout effect reads the new `input` and hooks. `open` is the controller's `open()` and paste is the controller's handler, so `disabled` gates both. The `react` peer is `^19.0.0`. `effect` stays a runtime dependency for `Predicate.isFunction`, because `anti-slop/no-runtime-typeof` bans `typeof` and `unicorn/no-instanceof-builtins` bans `instanceof Function`.
+
+### P14: the Vue binding
+
+Accepted by the P14 owner on 2026-10-27 under the program's autonomy grant. The API is [`06-vue.md`](../03-api/06-vue.md). Each item has a row in `research/decisions.tsv`.
+
+- **Store.** `useUploader(route, options)` builds the uploader in `setup` and returns `reactive()` over a `shallowRef` of the snapshot, so `toRefs(uploader)` keeps working. It subscribes in `onMounted` and calls `destroy()` in `onUnmounted`, so a server render subscribes to nothing and sends no request. `input` is read through `toValue` at upload time; the other options are read once.
+- **upload().** The binding hands out the store's own `upload`. A failure such as a throwing `input` getter rejects it; an unmount mid-upload leaves it pending through the client's destroy rule, so Vue reports no unhandled handler error.
+- **Dropzone.** `useDropzone(uploader, options)` takes any `DropzoneUploader` and wraps `createDropzone`; the `reactive()` uploader carries `getSnapshot`, `subscribe` and `sourceAccept` (consistency round: it found the store through a `WeakMap` and threw a `TypeError` for anything else). It subscribes while mounted, so unmount ends the controller's pickers. `open` is the controller's `open()`, and `paste: true` attaches the controller's paste handler to the document.
+- **Package.** `vue` is a `^3.5.0` peer dependency and a catalog devDependency. `effect` is a devDependency for the tests only. `allowBuilds: esbuild: false` stays: a fresh frozen install fails with `ERR_PNPM_IGNORED_BUILDS` without it.
+- **Fix round 1.** A Sol audit found two defects, each now covered by a browser test that failed first. The `upload()` wrapper that never settled hid every failure while mounted; it is gone ("rejects upload() when the input getter throws"). `disabled` did not gate `open` or paste ("ignores open and paste while the dropzone is disabled").
+
 ### P15: the Svelte binding
 
 Accepted by the P15 owner on 2026-10-27 under the program's autonomy grant. Each item has a row in `research/decisions.tsv`.
@@ -296,27 +317,6 @@ Accepted by the P15 owner on 2026-10-27 under the program's autonomy grant. Each
 - **Types.** TypeScript 7 has no JS API, so neither `svelte-check` nor Kit's tsconfig sync runs. `tsc` checks the `.ts` sources; `.svelte` files are compiled but not typechecked.
 - **Playground.** `examples/playground-svelte` is a SvelteKit 3 app with adapter-node on the built packages. Kit 3 takes its config in the Vite plugin and resolves `#lib` from package.json `imports`. adapter-node 6 reads the origin from Kit's build-time `paths.origin`, which the playground sets from `PLAYGROUND_ORIGIN`, default `http://127.0.0.1:4173`; without it the request URL is `https` and puppy refuses the page's origin.
 - **Size.** The binding's own code, bundled and minified with esbuild 0.25 after compiling the runes module, with puppy and svelte external, is 694 bytes, 364 bytes gzip.
-
-### P14: the Vue binding
-
-Accepted by the P14 owner on 2026-10-27 under the program's autonomy grant. The API is [`06-vue.md`](../03-api/06-vue.md). Each item has a row in `research/decisions.tsv`.
-
-- **Store.** `useUploader(route, options)` builds the uploader in `setup` and returns `reactive()` over a `shallowRef` of the snapshot, so `toRefs(uploader)` keeps working. It subscribes in `onMounted` and calls `destroy()` in `onUnmounted`, so a server render subscribes to nothing and sends no request. `input` is read through `toValue` at upload time; the other options are read once.
-- **upload().** The binding hands out the store's own `upload`. A failure such as a throwing `input` getter rejects it; an unmount mid-upload leaves it pending through the client's destroy rule, so Vue reports no unhandled handler error.
-- **Dropzone.** `useDropzone(uploader, options)` takes any `DropzoneUploader` and wraps `createDropzone`; the `reactive()` uploader carries `getSnapshot`, `subscribe` and `sourceAccept` (consistency round: it found the store through a `WeakMap` and threw a `TypeError` for anything else). It subscribes while mounted, so unmount ends the controller's pickers. `open` is the controller's `open()`, and `paste: true` attaches the controller's paste handler to the document.
-- **Package.** `vue` is a `^3.5.0` peer dependency and a catalog devDependency. `effect` is a devDependency for the tests only. `allowBuilds: esbuild: false` stays: a fresh frozen install fails with `ERR_PNPM_IGNORED_BUILDS` without it.
-- **Fix round 1.** A Sol audit found two defects, each now covered by a browser test that failed first. The `upload()` wrapper that never settled hid every failure while mounted; it is gone ("rejects upload() when the input getter throws"). `disabled` did not gate `open` or paste ("ignores open and paste while the dropzone is disabled").
-
-### P13: the React binding
-
-Accepted by the P13 owner on 2026-10-27 under the program's autonomy grant. Each item has a row in `research/decisions.tsv`.
-
-- **Lazy store.** `useUploader` reads the vanilla uploader through `useSyncExternalStore`. The uploader is built on the first subscribe or command and destroyed when the last subscriber leaves, so a real unmount aborts its requests (fix round 1 defers the destroy by a microtask, below). Until then, and on the server, the hook serves a blank snapshot holding the given `config`, so SSR sends no request and hydration matches. This closes P11's StrictMode deferral without a change to `puppy/client`.
-- **Live options.** The uploader gets an `input` getter and forwarders for its hooks, which read the latest render's options at call time.
-- **Dropzone props.** `useDropzone` spreads the controller snapshot and names each handler's React prop in two object literals, drop handlers on every root and `onClick`, `onKeyDown`, `onKeyUp` only from `pick`, passing React's synthetic events. Its `useSyncExternalStore` subscription is the controller's, so unmount ends the pickers and StrictMode's remount re-arms them (consistency round: each mount owned an `AbortController`, and a key-renaming map built the props).
-- **Result shape.** The hook's result also carries `getSnapshot`, `subscribe` and `sourceAccept`, so it is a `DropzoneUploader`.
-- **Tests.** Browser tests run the three `05-react.md` examples under StrictMode against the real router, mounted on Vitest's Vite server through `puppy/node`, and a Node test renders them on the server.
-- **Fix round 1.** An audit found three defects, each now covered by a browser test that failed first. When the last subscriber leaves, the uploader is destroyed a microtask later unless a subscriber returns, so StrictMode's synchronous remount keeps the same uploader. A command after the final unmount, such as a late folder drop, destroys it at once if the microtask has not run, then reaches the destroyed uploader, so it starts no request and `upload()` stays pending as `destroy()` leaves it. A later subscribe, such as a hidden `<Activity>` shown again, builds a fresh uploader. The options ref updates in `useInsertionEffect`, so a child's layout effect reads the new `input` and hooks. `open` is the controller's `open()` and paste is the controller's handler, so `disabled` gates both. The `react` peer is `^19.0.0`. `effect` stays a runtime dependency for `Predicate.isFunction`, because `anti-slop/no-runtime-typeof` bans `typeof` and `unicorn/no-instanceof-builtins` bans `instanceof Function`.
 
 ### P16: resize and previews
 
@@ -359,7 +359,7 @@ Accepted by the consistency-round owner on 2026-10-27 under the program's autono
 
 ## Next implementation step
 
-Build unit 1 of [`FIRST-SLICE.md`](FIRST-SLICE.md): `defineStorage` with mount validation and `memoryStorage` with create-only atomic publication, proven by the storage conformance tests.
+P01 to P16 are built and on `main`, so the MVP in `research/02-mvp-scope.md` is complete. The next design step is direct-to-bucket uploads (D6): a storage `presign` and the `complete` action, which also settle open questions 3 and 8.
 
 ## Verification
 
