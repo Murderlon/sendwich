@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { flow } from "effect/Function";
 import fastify from "fastify";
 import type { FastifyRequest } from "fastify";
 import { Hono } from "hono";
@@ -17,13 +18,16 @@ import { publicAccess } from "puppy/server";
 import { expressServer } from "./express.js";
 import {
   fetchWeb,
+  fromPublicOrigin,
   listen,
   holdUntilAbort,
   makeRouter,
   nodeListener,
   png,
+  publicOrigin,
   run,
   session,
+  tlsProxy,
   withSession,
 } from "./fixtures.js";
 
@@ -272,6 +276,25 @@ describe("framework adapters", () => {
           ).toStrictEqual(png);
           expect(contexts).toStrictEqual(["upload", "serve"]);
 
+          const head = yield* run(
+            withSession,
+            new Request(`${url}${file?.url ?? "/missing"}`, { method: "HEAD" })
+          );
+
+          expect(head.status).toBe(200);
+          expect(head.headers.get("content-length")).toBe(String(png.length));
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          expect(yield* run(() => head.text())).toBe("");
+
+          const missing = yield* run(
+            withSession,
+            new Request(`${url}${mount}/missing.png`)
+          );
+
+          expect(missing.status).toBe(404);
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          expect(yield* run(() => missing.text())).toBe("");
+
           if (name.startsWith("Fastify")) {
             const ordinary = yield* run(
               fetchWeb,
@@ -301,7 +324,7 @@ describe("framework adapters", () => {
               authorize: { avatar: publicAccess },
               context: () => ({ user: null }),
             }),
-            true
+            { parseBody: true }
           )
         );
 
@@ -452,7 +475,7 @@ describe("framework adapters", () => {
       })
   );
 
-  it.effect("preserves Next's Request and its abort signal", () =>
+  it.effect("passes Next's abort signal to the web Request", () =>
     Effect.gen(function* nextSignal() {
       const ready = yield* Deferred.make<Request>();
       const aborted = yield* Deferred.make<boolean>();
@@ -470,10 +493,137 @@ describe("framework adapters", () => {
       });
 
       const pending = yield* run(handler.GET, request).pipe(Effect.forkChild);
-      expect(yield* Deferred.await(ready)).toBe(request);
+      expect((yield* Deferred.await(ready)).signal.aborted).toBe(false);
       controller.abort();
       expect(yield* Deferred.await(aborted)).toBe(true);
       expect((yield* Fiber.join(pending)).status).toBe(499);
     })
+  );
+
+  it.effect(
+    "Next handlers accept a browser on the public host next start forwards",
+    () =>
+      Effect.gen(function* nextPublicHost() {
+        const router = makeRouter();
+
+        const handlers = toNextHandler(router, {
+          context: () => ({ user: "alice" }),
+        });
+
+        const asNextStart = fromPublicOrigin("http://localhost:3000", {
+          host: "uploads.example.com",
+          "x-forwarded-host": "uploads.example.com",
+          "x-forwarded-proto": "https",
+        });
+
+        const upload = createClient<typeof router>({
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          fetch: (request) => {
+            const next = asNextStart(request);
+
+            return next.method === "PUT"
+              ? handlers.PUT(next)
+              : handlers.POST(next);
+          },
+          url: `${publicOrigin}/api/upload`,
+        });
+
+        const result = yield* run(upload.avatar.upload, [
+          new File([png], "avatar.png", { type: "image/png" }),
+        ]);
+
+        expect(result.error).toBeNull();
+        expect(result.completed[0]?.result).toStrictEqual({ owner: "alice" });
+
+        const smuggled = yield* run(
+          handlers.POST,
+          new Request(
+            "http://localhost:3000//evil.example/api/upload?route=avatar",
+            {
+              body: JSON.stringify({
+                files: [{ name: "a.png", size: png.length, type: "image/png" }],
+              }),
+              headers: {
+                "content-type": "application/json",
+                host: "uploads.example.com",
+                origin: "https://evil.example",
+                "x-forwarded-proto": "https",
+              },
+              method: "POST",
+            }
+          )
+        );
+
+        expect(smuggled.status).toBe(403);
+        // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+        expect(yield* run(() => smuggled.json())).toMatchObject({
+          code: "forbidden",
+          message:
+            "The request origin https://evil.example is not allowed. Send uploads from the page's own origin, or list the origin in cors.origins.",
+        });
+      })
+  );
+
+  it.effect(
+    "Node takes the scheme from Express trust proxy and ignores forwarded headers without it",
+    () =>
+      Effect.gen(function* trustProxy() {
+        const router = makeRouter();
+
+        const express = yield* listen(() =>
+          expressServer(
+            toNodeHandler(router, {
+              context: (request) => session(request.headers.cookie),
+            }),
+            toNodeFileHandler(router, {
+              authorize,
+              context: (request) => session(request.headers.cookie),
+            }),
+            { trustProxy: true }
+          )
+        );
+
+        const trusted = createClient<typeof router>({
+          fetch: flow(
+            fromPublicOrigin((yield* tlsProxy(express.url)).url),
+            fetchWeb
+          ),
+          url: `${publicOrigin}/api/upload`,
+        });
+
+        const result = yield* run(trusted.avatar.upload, [
+          new File([png], "avatar.png", { type: "image/png" }),
+        ]);
+
+        expect(result.error).toBeNull();
+        expect(result.completed[0]?.result).toStrictEqual({ owner: "alice" });
+
+        const plain = yield* listen(() =>
+          createServer(
+            nodeListener(
+              toNodeHandler(router, {
+                context: (request) => session(request.headers.cookie),
+              })
+            )
+          )
+        );
+
+        const untrusted = createClient<typeof router>({
+          fetch: flow(
+            fromPublicOrigin((yield* tlsProxy(plain.url)).url),
+            fetchWeb
+          ),
+          url: `${publicOrigin}/api/upload`,
+        });
+
+        const denied = yield* run(untrusted.avatar.upload, [
+          new File([png], "avatar.png", { type: "image/png" }),
+        ]);
+
+        expect(denied.error).toMatchObject({
+          code: "forbidden",
+          message: `The request origin ${publicOrigin} is not allowed. Send uploads from the page's own origin, or list the origin in cors.origins.`,
+        });
+      })
   );
 });

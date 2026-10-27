@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tests exercise adapters through real Node HTTP servers
 import type { IncomingMessage, ServerResponse, Server } from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the proxy fixture forwards over real Node HTTP
+import { createServer, request as forward } from "node:http";
 
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -142,3 +144,47 @@ export const holdUntilAbort = (
       }),
     Effect.runPromise
   );
+
+export const publicOrigin = "https://uploads.example.com";
+
+export const tlsProxy = (upstream: string) =>
+  listen(() =>
+    createServer((incoming, outgoing) => {
+      const upstreamRequest = forward(
+        `${upstream}${incoming.url ?? "/"}`,
+        {
+          headers: {
+            ...incoming.headers,
+            host: new URL(publicOrigin).host,
+            "x-forwarded-proto": "https",
+          },
+          method: incoming.method,
+        },
+        (response) => {
+          outgoing.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(outgoing);
+        }
+      );
+
+      incoming.pipe(upstreamRequest);
+    })
+  );
+
+export const fromPublicOrigin =
+  (target: string, extra: Record<string, string> = {}) =>
+  (request: Request) => {
+    const headers = new Headers(request.headers);
+    headers.set("cookie", "session=alice");
+
+    for (const [name, value] of Object.entries(extra)) {
+      headers.set(name, value);
+    }
+
+    return new Request(request.url.replace(publicOrigin, target), {
+      body: request.body,
+      duplex: "half",
+      headers,
+      method: request.method,
+      signal: request.signal,
+    });
+  };

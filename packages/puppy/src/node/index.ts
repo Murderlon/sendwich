@@ -26,6 +26,8 @@ class NodeAdapterError extends Data.TaggedError("NodeAdapterError")<{
   readonly cause: unknown;
 }> {}
 
+const isScheme = Schema.is(Schema.Literals(["http", "https"]));
+
 const webRequest = (incoming: IncomingMessage, signal: AbortSignal) =>
   Effect.try({
     catch: (cause) => new NodeAdapterError({ cause }),
@@ -45,7 +47,13 @@ const webRequest = (incoming: IncomingMessage, signal: AbortSignal) =>
           ? incoming.originalUrl
           : (incoming.url ?? "/");
 
-      const protocol = "encrypted" in incoming.socket ? "https" : "http";
+      const socketProtocol = "encrypted" in incoming.socket ? "https" : "http";
+
+      const protocol =
+        "protocol" in incoming && isScheme(incoming.protocol)
+          ? incoming.protocol
+          : socketProtocol;
+
       const method = incoming.method ?? "GET";
 
       return new Request(

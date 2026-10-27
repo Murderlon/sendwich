@@ -20,6 +20,7 @@ type Middleware = (
 
 interface ExpressApp {
   (request: IncomingMessage, response: ServerResponse): void;
+  set: (setting: string, value: boolean) => ExpressApp;
   use: {
     (path: string, handler: Handler): ExpressApp;
     (middleware: Middleware): ExpressApp;
@@ -34,7 +35,7 @@ interface ExpressFactory {
 export const expressServer = (
   upload: Handler,
   files: Handler,
-  parseBody = false
+  { parseBody = false, trustProxy = false } = {}
 ) => {
   const runtime: unknown = createRequire(import.meta.url)("express");
 
@@ -48,6 +49,7 @@ export const expressServer = (
   )(runtime);
 
   const app = express();
+  app.set("trust proxy", trustProxy);
 
   if (parseBody) {
     app.use(express.json());

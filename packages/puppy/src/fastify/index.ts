@@ -106,9 +106,12 @@ const handler =
         outgoing
           .status(response.status)
           .headers(Object.fromEntries(response.headers));
-        outgoing.send(
-          response.body === null ? null : Readable.fromWeb(response.body)
-        );
+
+        if (response.body === null) {
+          outgoing.send();
+        } else {
+          outgoing.send(Readable.fromWeb(response.body));
+        }
 
         return outgoing;
       })
@@ -135,9 +138,8 @@ export const puppyFastify = <Context, Routes extends RouteMap, ErrorData>(
               );
             },
           });
-          app.get(
-            `${serve.prefix}/*`,
-            handler(
+          app.route({
+            handler: handler(
               // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
               (request, context) =>
                 router.serve(request, {
@@ -145,8 +147,10 @@ export const puppyFastify = <Context, Routes extends RouteMap, ErrorData>(
                   context,
                 }),
               serve
-            )
-          );
+            ),
+            method: ["GET", "HEAD"],
+            url: `${serve.prefix}/*`,
+          });
         }
 
         app.removeAllContentTypeParsers();
