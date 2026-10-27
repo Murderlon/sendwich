@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive puppy the way an app developer does. Build the package, start the live server harness, install the packed tarball into a scratch Node consumer, and upload files with puppy/client. Use to prove an upload, server or client change on the real built artifact, not in unit tests.
+description: Drive puppy the way an app developer does. Build the package, start the live server harness, install the packed tarball into a scratch Node consumer, and upload files with puppy/client, or drive the vanilla playground in Chromium with Playwright for puppy/dom and the bindings. Use to prove an upload, server, client or DOM change on the real built artifact, not in unit tests.
 ---
 
 # Verify puppy end to end
@@ -66,6 +66,44 @@ node uploader.mts --url "$URL/api/upload" --route avatar --size-message "Too big
 ```
 
 Every PUT logs `puts in flight <n>` in `harness.log` as it reaches the router, so the highest `n` bounds the PUTs in flight.
+
+## Browser harness
+
+`puppy/dom` and the framework bindings run in a page. Drive them through `examples/playground-vanilla`, a Vite app that imports the built `packages/puppy/dist`, against the live server harness.
+
+1. Build and start the harness as in Launch, so `$S` and `$URL` are set.
+2. Start the playground. Vite proxies `/api` to the harness and keeps the page's `Host`, so the upload is same-origin and needs no `--allowed-origin`:
+
+   ```sh
+   PUPPY_SERVER="$URL" pnpm --filter playground-vanilla exec vite --port 0 --host 127.0.0.1 > "$S/vite.log" 2>&1 &
+   echo $! > "$S/vite.pid"
+   timeout 20 sh -c 'until grep -q "Local:" "$1/vite.log"; do sleep 0.2; done' sh "$S"
+   PG=$(sed 's/\x1b\[[0-9;]*m//g' "$S/vite.log" | grep -o "http://127.0.0.1:[0-9]*/")
+   ```
+
+3. Build the driver: `.claude/skills/verify/browser.sh "$S"`. It installs the catalog's `playwright` into `$S/browser`, runs `playwright install chromium`, and copies `browser/drive.mts.tmpl` to `$S/browser/drive.mts`. Ready on `driver ready in <dir>`.
+
+The page has an Attachments section (a click-root dropzone `#attachments-drop` wrapping a `required` file input inside a form with a Save button, paste on the document, list `#attachments-files`) and an Avatar section on the PNG-only route (a `noClick` root `#avatar-drop` with its own `browse` button, list `#avatar-files`). Both upload on add. Each list item carries `data-state` and shows the name, the `relativePath`, the status, and Retry for a failed file. Rejections and batch errors render as `role="alert"`. The Detach bindings button `#detach` calls every cleanup.
+
+```sh
+cd "$S/browser"
+node drive.mts --url "$PG" --out "$OUT" drop a.png b.png c.png        # real CDP drag onto --target, prints data-state while dragging, then the list until it settles
+node drive.mts --url "$PG" --out "$OUT" pick a.png                    # Tab to the dropzone, Enter, answers the file chooser
+node drive.mts --url "$PG" --out "$OUT" folder trip/                  # folder drop, each item shows its relativePath
+node drive.mts --url "$PG" --out "$OUT" paste c.png                   # writes the image to the clipboard, presses Control+V
+node drive.mts --url "$PG" --out "$OUT" submit                        # clicks Save, prints the file input's validity and validationMessage
+node drive.mts --url "$PG" --out "$OUT" a11y                          # prints the accessibility tree
+node drive.mts --url "$PG" --out "$OUT" --target "#avatar-drop" --list "#avatar-files" --timeout-ms 2000 drop doc.pdf
+node drive.mts --url "$PG" --out "$OUT" --click "#detach" --timeout-ms 1500 drop a.png
+```
+
+- Every run writes `<action>.png` (full page), `dragging.png` for drops, and a `.webm` video of the run into `--out`. Convert a video with `ffmpeg -i run.webm run.mp4`.
+- The transcript lines carry milliseconds since start. A `list` line prints every item as `<data-state> <name> <relativePath> <status>`, then each alert.
+- Folder drops are synthesized. Chromium gives a CDP drag of a real directory `FileSystemEntry` objects whose `file()` and `readEntries()` fail with `EncodingError`, so `folder` reads the files on disk and dispatches a drop whose entries wrap their real bytes. Plain file drops use the real CDP drag.
+- The browser's `required` bubble is browser chrome, not page content, so it does not appear in screenshots. `submit` prints `valueMissing`, `validationMessage` and whether the input took focus instead.
+- For a network failure, start a second harness with `--drop-puts 3` and point a second playground at it. Through the Vite proxy a dropped socket reaches the page as a 502, which the uploader retries and then shows as failed with Retry. Playwright's `setOffline` (`--offline-ms`) does not cut a PUT that is already in flight to loopback.
+
+Stop the playground with the harness: `kill "$(cat "$S/vite.pid")"`.
 
 ## Evidence
 

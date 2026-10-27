@@ -1,0 +1,207 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join, relative } from "node:path";
+import { parseArgs } from "node:util";
+
+import { chromium } from "playwright";
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    click: { multiple: true, type: "string" },
+    list: { default: "#attachments-files", type: "string" },
+    "offline-ms": { type: "string" },
+    out: { default: ".", type: "string" },
+    target: { default: "#attachments-drop", type: "string" },
+    "timeout-ms": { default: "30000", type: "string" },
+    url: { type: "string" },
+  },
+});
+
+const [action = "", ...paths] = positionals;
+const start = Date.now();
+const say = (line: string) => console.log(`${String(Date.now() - start).padStart(6)} ms  ${line}`);
+
+const typeOf = (path: string) =>
+  ({ ".gif": "image/gif", ".jpg": "image/jpeg", ".pdf": "application/pdf", ".png": "image/png", ".txt": "text/plain", ".webp": "image/webp" })[
+    path.slice(path.lastIndexOf(".")).toLowerCase()
+  ] ?? "application/octet-stream";
+
+const walk = (root: string): string[] =>
+  statSync(root).isDirectory() ? readdirSync(root).sort().flatMap((name) => walk(join(root, name))) : [root];
+
+const browser = await chromium.launch();
+const context = await browser.newContext({
+  permissions: ["clipboard-read", "clipboard-write"],
+  recordVideo: { dir: values.out, size: { height: 720, width: 1280 } },
+  viewport: { height: 720, width: 1280 },
+});
+const page = await context.newPage();
+
+page.on("console", (message) => say(`console ${message.type()}: ${message.text()}`));
+page.on("pageerror", (error) => say(`pageerror ${error.message}`));
+await page.goto(values.url ?? "http://localhost:5173");
+say(`opened ${await page.title()}`);
+
+for (const selector of values.click ?? []) {
+  await page.locator(selector).click();
+  say(`clicked ${selector}`);
+}
+
+const target = page.locator(values.target);
+
+const cdpDrop = async (files: string[]) => {
+  const box = await target.boundingBox();
+
+  if (box === null) {
+    throw new Error(`${values.target} is not visible`);
+  }
+
+  const cdp = await context.newCDPSession(page);
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const data = { dragOperationsMask: 1, files, items: [] };
+
+  for (const type of ["dragEnter", "dragOver"]) {
+    await cdp.send("Input.dispatchDragEvent", { ...point, data, type });
+  }
+
+  say(`data-state while dragging: ${await target.getAttribute("data-state")}`);
+  await page.screenshot({ path: join(values.out, "dragging.png") });
+  await cdp.send("Input.dispatchDragEvent", { ...point, data, type: "drop" });
+};
+
+const folderDrop = async (root: string) => {
+  const files = walk(root).map((path) => ({
+    base64: readFileSync(path).toString("base64"),
+    path: join(basename(root), relative(root, path)),
+    type: typeOf(path),
+  }));
+
+  await target.evaluate((element, entries) => {
+    const fileOf = ({ base64, path, type }: (typeof entries)[number]) =>
+      new File([Uint8Array.from(atob(base64), (char) => char.codePointAt(0) ?? 0)], path.split("/").at(-1) ?? path, { type });
+    const directory = (prefix: string): object => {
+      const names = [...new Set(entries.filter(({ path }) => path.startsWith(`${prefix}/`)).map(({ path }) => path.slice(prefix.length + 1).split("/")[0]))];
+      const children = names.map((name) => {
+        const full = `${prefix}/${name}`;
+        const file = entries.find(({ path }) => path === full);
+
+        return file === undefined
+          ? directory(full)
+          : { file: (ok: (value: File) => void) => ok(fileOf(file)), fullPath: `/${full}`, isDirectory: false, isFile: true };
+      });
+
+      return {
+        createReader: () => {
+          const batches = [children, []];
+
+          return { readEntries: (ok: (value: object[]) => void) => ok(batches.shift() ?? []) };
+        },
+        fullPath: `/${prefix}`,
+        isDirectory: true,
+        isFile: false,
+      };
+    };
+    const rootName = entries[0]?.path.split("/")[0] ?? "";
+    const drop = new DragEvent("drop", { bubbles: true, cancelable: true });
+
+    Object.defineProperty(drop, "dataTransfer", {
+      value: { items: [{ getAsFile: () => null, kind: "file", webkitGetAsEntry: () => directory(rootName) }], types: ["Files"] },
+    });
+    element.dispatchEvent(drop);
+  }, files);
+};
+
+const listed = () =>
+  page.locator(`${values.list} li`).evaluateAll((items) =>
+    items.map((item) => `${item.getAttribute("data-state")} ${item.querySelector("strong")?.textContent ?? ""} ${item.querySelector("code")?.textContent ?? ""} ${item.querySelector("span")?.textContent ?? ""}`)
+  );
+
+const alerts = () => page.locator("[role=alert]").allTextContents();
+
+const watch = async (expected: number) => {
+  const deadline = Date.now() + Number(values["timeout-ms"]);
+  let last = "";
+
+  if (values["offline-ms"] !== undefined) {
+    setTimeout(() => {
+      void context.setOffline(true).then(() => say("network offline"));
+    }, Number(values["offline-ms"]));
+  }
+
+  while (Date.now() < deadline) {
+    const items = await listed();
+    const now = [...items, ...(await alerts()).map((text) => `alert ${text}`)].join("\n            ");
+
+    if (now !== last) {
+      say(`list\n            ${now}`);
+      last = now;
+    }
+
+    const settled = items.length >= expected && items.every((item) => /^(complete|failed|canceled) /u.test(item));
+
+    if (settled) {
+      return;
+    }
+
+    await page.waitForTimeout(100);
+  }
+
+  say("timed out waiting for the list to settle");
+};
+
+if (action === "drop") {
+  await cdpDrop(paths);
+  await watch(paths.length);
+} else if (action === "pick") {
+  await page.keyboard.press("Tab");
+  say(`focused ${await page.evaluate(() => document.activeElement?.id ?? "")}`);
+  const chooser = page.waitForEvent("filechooser");
+
+  await page.keyboard.press("Enter");
+  const opened = await chooser;
+
+  say(`file chooser opened, accept=${await opened.element().getAttribute("accept")} multiple=${opened.isMultiple()}`);
+  await opened.setFiles(paths);
+  await watch(paths.length);
+} else if (action === "folder") {
+  await folderDrop(paths[0] ?? ".");
+  await watch(walk(paths[0] ?? ".").length);
+} else if (action === "paste") {
+  const bytes = readFileSync(paths[0] ?? "");
+
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.evaluate(
+    async ({ base64, type }) => {
+      const blob = new Blob([Uint8Array.from(atob(base64), (char) => char.codePointAt(0) ?? 0)], { type });
+
+      await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+    },
+    { base64: bytes.toString("base64"), type: typeOf(paths[0] ?? "") }
+  );
+  await page.keyboard.press("Control+V");
+  await watch(1);
+} else if (action === "submit") {
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForTimeout(300);
+  say(
+    `after submit: ${await page.evaluate(() => {
+      const input = document.querySelector("input[type=file]");
+
+      return input instanceof HTMLInputElement
+        ? `focused=${document.activeElement === input} valueMissing=${input.validity.valueMissing} message="${input.validationMessage}"`
+        : "no file input";
+    })} saved="${await page.locator("output").textContent()}"`
+  );
+} else if (action === "a11y") {
+  say(`accessibility tree\n${await page.locator("body").ariaSnapshot()}`);
+} else {
+  say("usage: drive.mts --url <playground> --out <dir> [--click <selector>]... drop|pick|folder|paste|submit|a11y [paths]");
+}
+
+await page.screenshot({ fullPage: true, path: join(values.out, `${action}.png`) });
+const video = page.video();
+
+await context.close();
+await browser.close();
+say(`screenshot ${join(values.out, `${action}.png`)}`);
+say(`video ${(await video?.path()) ?? "none"}`);
