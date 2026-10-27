@@ -61,7 +61,7 @@ export const imageOf = (
   name: string,
   width: number,
   height: number,
-  type: "image/png" | "image/jpeg",
+  type: "image/png" | "image/jpeg" | "image/webp",
   quality = 0.92
 ) =>
   Effect.promise(() => {

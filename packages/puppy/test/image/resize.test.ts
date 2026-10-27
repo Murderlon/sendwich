@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import { resizeImage } from "puppy/image";
 import type { ResizeOptions } from "puppy/image";
 import { afterEach, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const run = (
@@ -27,6 +29,17 @@ const run = (
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
     () => Promise.resolve(resizeImage(options)(file, { signal }))
   );
+
+const failureOf = (options: ResizeOptions, file: File) =>
+  Effect.exit(
+    Effect.tryPromise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
+      () =>
+        Promise.resolve(
+          resizeImage(options)(file, { signal: new AbortController().signal })
+        )
+    )
+  ).pipe(Effect.map((exit) => Exit.isFailure(exit) && String(exit.cause)));
 
 const encodeWithoutWebp = () => {
   vi.stubGlobal(
@@ -108,22 +121,25 @@ describe("resizeImage", () => {
 
       encodeWithoutWebp();
 
-      const exit = yield* Effect.exit(
-        Effect.tryPromise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
-          () =>
-            Promise.resolve(
-              resizeImage({ format: "webp", unsupportedFormat: "error" })(
-                photo,
-                { signal: new AbortController().signal }
-              )
-            )
-        )
-      );
+      expect(
+        yield* failureOf({ format: "webp", unsupportedFormat: "error" }, photo)
+      ).toContain("This browser cannot encode image/webp");
+    })
+  );
 
-      expect(Exit.isFailure(exit) && String(exit.cause)).toContain(
-        "This browser cannot encode image/webp"
-      );
+  it.live("applies unsupportedFormat when the input is already WebP", () =>
+    Effect.gen(function* sameFormatFallback() {
+      const photo = yield* imageOf("photo.webp", 400, 200, "image/webp");
+
+      encodeWithoutWebp();
+
+      expect(yield* run({ format: "webp", maxWidth: 100 }, photo)).toBe(photo);
+      expect(
+        yield* failureOf(
+          { format: "webp", maxWidth: 100, unsupportedFormat: "error" },
+          photo
+        )
+      ).toContain("This browser cannot encode image/webp");
     })
   );
 
@@ -245,5 +261,70 @@ describe("resizeImage", () => {
 
       expect(Exit.isFailure(exit)).toBe(true);
     })
+  );
+
+  it.live(
+    "stops at once when aborted during decode and closes the late bitmap",
+    () =>
+      Effect.gen(function* abortsDecode() {
+        const photo = yield* imageOf("photo.png", 40, 20, "image/png");
+
+        const bitmap = yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the decoder's Promise to Effect
+          () => createImageBitmap(photo)
+        );
+
+        const close = vi.spyOn(bitmap, "close");
+        const decoders: ((decoded: ImageBitmap) => void)[] = [];
+
+        // oxlint-disable promise/avoid-new -- a decoder the test releases by hand needs a Promise it resolves later
+        const decode = vi.fn(
+          // oxlint-disable-next-line typescript/promise-function-async -- the stub stands in for createImageBitmap, which returns a bare Promise
+          () =>
+            // @effect-diagnostics-next-line newPromise:off -- a decoder the test releases by hand needs a Promise it resolves later
+            new Promise<ImageBitmap>((resolve) => {
+              decoders.push(resolve);
+            })
+        );
+        // oxlint-enable promise/avoid-new
+
+        vi.stubGlobal("createImageBitmap", decode);
+
+        const controller = new AbortController();
+
+        const resized = Promise.resolve(
+          resizeImage({ maxWidth: 10 })(photo, { signal: controller.signal })
+        );
+
+        yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands Vitest's Promise to Effect
+          () =>
+            vi.waitFor(() => {
+              expect(decode).toHaveBeenCalledOnce();
+            })
+        );
+
+        controller.abort();
+
+        const settledAs = yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
+          () =>
+            resized.then(
+              () => "resolved",
+              () => "rejected"
+            )
+        ).pipe(Effect.timeoutOption("1 second"));
+
+        for (const resolve of decoders) {
+          resolve(bitmap);
+        }
+
+        yield* Effect.sleep("10 millis");
+
+        expect([settledAs, close.mock.calls.length]).toEqual([
+          Option.some("rejected"),
+          1,
+        ]);
+      })
   );
 });

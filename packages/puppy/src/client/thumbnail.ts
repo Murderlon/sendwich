@@ -56,45 +56,52 @@ const workerConstructor = (): Option.Option<WorkerConstructor> => {
     : Option.none();
 };
 
-const spawn = Effect.suspend(() =>
+const script = Effect.acquireRelease(
+  Effect.sync(() =>
+    URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }))
+  ),
+  (url) =>
+    Effect.sync(() => {
+      URL.revokeObjectURL(url);
+    })
+);
+
+const spawn = (url: string) =>
   Option.match(workerConstructor(), {
     onNone: () => Effect.fail(new ThumbnailFailure()),
     onSome: (Worker) =>
       Effect.try({
         catch: () => new ThumbnailFailure(),
-        try: () => {
-          const script = URL.createObjectURL(
-            new Blob([workerSource], { type: "text/javascript" })
-          );
-
-          return { script, worker: new Worker(script) };
-        },
+        try: () => new Worker(url),
       }),
-  })
-);
+  });
 
 export const thumbnail = (file: File, size: number) =>
-  Effect.acquireUseRelease(
-    spawn,
-    ({ worker }) =>
-      Effect.callback<Blob, ThumbnailFailure>((resume) => {
-        worker.addEventListener("message", ({ data }) => {
-          resume(
-            Option.match(reply(data), {
-              onNone: () => Effect.fail(new ThumbnailFailure()),
-              onSome: ({ blob }) => Effect.succeed(blob),
-            })
-          );
-        });
-        worker.addEventListener("error", () => {
-          resume(Effect.fail(new ThumbnailFailure()));
-        });
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker.postMessage takes no target origin; only window.postMessage does
-        worker.postMessage({ file, size });
-      }),
-    ({ script, worker }) =>
-      Effect.sync(() => {
-        worker.terminate();
-        URL.revokeObjectURL(script);
-      })
+  script.pipe(
+    Effect.flatMap((url) =>
+      Effect.acquireUseRelease(
+        spawn(url),
+        (worker) =>
+          Effect.callback<Blob, ThumbnailFailure>((resume) => {
+            worker.addEventListener("message", ({ data }) => {
+              resume(
+                Option.match(reply(data), {
+                  onNone: () => Effect.fail(new ThumbnailFailure()),
+                  onSome: ({ blob }) => Effect.succeed(blob),
+                })
+              );
+            });
+            worker.addEventListener("error", () => {
+              resume(Effect.fail(new ThumbnailFailure()));
+            });
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker.postMessage takes no target origin; only window.postMessage does
+            worker.postMessage({ file, size });
+          }),
+        (worker) =>
+          Effect.sync(() => {
+            worker.terminate();
+          })
+      )
+    ),
+    Effect.scoped
   );

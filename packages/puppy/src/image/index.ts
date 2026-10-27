@@ -1,5 +1,6 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import type { Transform } from "puppy/client";
 
@@ -34,15 +35,32 @@ interface Target {
   readonly quality: number | undefined;
 }
 
-const decode = (file: File) =>
-  Effect.tryPromise({
-    catch: () =>
-      new ImageFailure({
-        message: `${file.name} is not a readable ${file.type} image`,
-      }),
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the decoder's Promise to Effect
-    try: () => createImageBitmap(file, { imageOrientation: "from-image" }),
+const close = (bitmap: ImageBitmap) =>
+  Effect.sync(() => {
+    bitmap.close();
   });
+
+const decode = (file: File) =>
+  Effect.forkDetach(
+    Effect.tryPromise({
+      catch: () =>
+        new ImageFailure({
+          message: `${file.name} is not a readable ${file.type} image`,
+        }),
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the decoder's Promise to Effect
+      try: () => createImageBitmap(file, { imageOrientation: "from-image" }),
+    })
+  ).pipe(
+    Effect.flatMap((decoding) =>
+      Effect.interruptible(Fiber.join(decoding)).pipe(
+        Effect.onInterrupt(() =>
+          Effect.forkDetach(
+            Fiber.join(decoding).pipe(Effect.flatMap(close), Effect.ignore)
+          )
+        )
+      )
+    )
+  );
 
 const draw = (
   context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null,
@@ -135,7 +153,7 @@ const resize = (options: ResizeOptions, file: File) =>
           width: Math.max(1, Math.round(bitmap.width * scale)),
         });
 
-        if (changesFormat && blob.type !== type) {
+        if (format !== "keep" && blob.type !== type) {
           return options.unsupportedFormat === "error"
             ? yield* new ImageFailure({
                 message: `This browser cannot encode ${type}`,
@@ -149,10 +167,7 @@ const resize = (options: ResizeOptions, file: File) =>
           ? file
           : blob;
       }),
-    (bitmap) =>
-      Effect.sync(() => {
-        bitmap.close();
-      })
+    close
   );
 
 export const resizeImage =

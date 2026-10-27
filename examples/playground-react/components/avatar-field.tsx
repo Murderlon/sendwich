@@ -1,6 +1,7 @@
 "use client";
 
 import { useDropzone, useUploader } from "@puppy/react";
+import { resizeImage } from "puppy/image";
 import type { RouteConfig } from "puppy/server";
 
 import { upload } from "../lib/upload";
@@ -11,11 +12,16 @@ export const AvatarField = ({
 }: {
   readonly config: RouteConfig<UploadRouter>["avatar"];
 }) => {
-  const avatar = useUploader(upload.avatar, { autoUpload: true, config });
+  const avatar = useUploader(upload.avatar, {
+    autoUpload: true,
+    config,
+    preview: true,
+    transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
+  });
+
   const dz = useDropzone(avatar, { paste: true, required: true });
   const [file] = avatar.files;
-  const uploaded = file?.status === "complete" ? file.url : null;
-  const preview = file?.preview ?? uploaded;
+  const preview = file?.preview ?? null;
 
   return (
     <>

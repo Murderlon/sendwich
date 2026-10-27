@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { afterEach, vi } from "vitest";
 
 import type { PhotoUploader } from "./fixtures.js";
 import {
@@ -12,6 +13,11 @@ import {
   sizeOf,
   uploaderOf,
 } from "./fixtures.js";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const pdf = () =>
   new File(["%PDF-1.7"], "doc.pdf", { type: "application/pdf" });
@@ -147,6 +153,59 @@ describe("previews", () => {
       uploader.destroy();
 
       expect(yield* revoked(url)).toBe(true);
+    })
+  );
+
+  it.live("revokes a preview once when a subscriber removes its file", () =>
+    Effect.gen(function* revokesOnce() {
+      const uploader = gallery();
+      const revoke = vi.spyOn(URL, "revokeObjectURL");
+
+      uploader.subscribe(({ files }) => {
+        for (const file of files.filter(({ preview }) => preview !== null)) {
+          uploader.remove(file.id);
+        }
+      });
+
+      uploader.add([yield* imageOf("photo.png", 20, 10, "image/png")]);
+
+      const url = yield* settled(uploader, () => revoke.mock.calls[0]?.[0]);
+
+      uploader.destroy();
+
+      expect(revoke.mock.calls).toEqual([[url]]);
+    })
+  );
+
+  it.live("revokes the worker script URL when Worker refuses it", () =>
+    Effect.gen(function* revokesRefusedScript() {
+      const create = vi.spyOn(URL, "createObjectURL");
+      const revoke = vi.spyOn(URL, "revokeObjectURL");
+
+      const refused = vi.fn((script: string) => {
+        throw new TypeError(
+          `This document requires a TrustedScriptURL: ${script}`
+        );
+      });
+
+      vi.stubGlobal("Worker", refused);
+
+      const uploader = uploaderOf({
+        config: config(10, ["image/jpeg"]),
+        preview: { size: 10 },
+      });
+
+      uploader.add([yield* imageOf("photo.jpg", 20, 10, "image/jpeg")]);
+
+      const script = yield* settled(uploader, () => refused.mock.calls[0]?.[0]);
+
+      uploader.destroy();
+
+      expect([
+        create.mock.calls.length,
+        revoke.mock.calls,
+        uploader.getSnapshot().files.map(({ preview }) => preview),
+      ]).toEqual([1, [[script]], [null]]);
     })
   );
 });

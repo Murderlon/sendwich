@@ -490,13 +490,14 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
       if (Option.isSome(source)) {
         yield* Effect.sync(() => URL.createObjectURL(source.value)).pipe(
-          Effect.tap((url) => commit((state) => previewed(state, id, url))),
           Effect.flatMap((url) =>
-            Effect.sync(() => {
-              if (!previewsOf(current().state).has(url)) {
-                revoke([url]);
-              }
-            })
+            commit((state) => previewed(state, id, url)).pipe(
+              Effect.flatMap((before) =>
+                Effect.sync(() => {
+                  revoke(previewed(before, id, url) === before ? [url] : []);
+                })
+              )
+            )
           ),
           Effect.uninterruptible
         );
