@@ -1,7 +1,14 @@
 import * as Predicate from "effect/Predicate";
 import type { Uploader, UploaderSnapshot } from "puppy/client";
-import { createDropzone, paste } from "puppy/dom";
-import type { Dropzone, DropzoneSnapshot, DropzoneUploader } from "puppy/dom";
+import { createDropzone } from "puppy/dom";
+import type {
+  DropHandlers,
+  Dropzone,
+  DropzoneOptions,
+  DropzoneSnapshot,
+  DropzoneUploader,
+  PickHandlers,
+} from "puppy/dom";
 import {
   useEffect,
   useInsertionEffect,
@@ -191,61 +198,30 @@ export const useUploader = <
   return useMemo(() => ({ ...snapshot, ...uploader }), [snapshot, uploader]);
 };
 
-export interface DropzoneOptions {
+export interface ReactDropzoneOptions extends DropzoneOptions {
   readonly paste?: boolean;
-  readonly required?: boolean;
-  readonly disabled?: boolean;
-  readonly noClick?: boolean;
 }
 
-const reactEvents = {
-  change: "onChange",
-  click: "onClick",
-  dragenter: "onDragEnter",
-  dragleave: "onDragLeave",
-  dragover: "onDragOver",
-  drop: "onDrop",
-  keydown: "onKeyDown",
-  keyup: "onKeyUp",
-} as const;
-
-type DomEvent = keyof typeof reactEvents;
-
-const reactNames = new Map<string, string>(Object.entries(reactEvents));
-
-type ReactHandlers<Handlers> = {
-  readonly [
-    Name in keyof Handlers & DomEvent as (typeof reactEvents)[Name]
-  ]: Handlers[Name];
-};
-
-const reactHandlers = <
-  Handlers extends Partial<Record<DomEvent, unknown>> &
-    Record<Exclude<keyof Handlers, DomEvent>, never>,
->(
-  handlers: Handlers
-) =>
-  // SAFETY: each entry keeps its handler and only renames the key through reactEvents, which is what ReactHandlers maps.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Object.fromEntries cannot carry a key-renaming mapped type
-  Object.fromEntries(
-    Object.entries(handlers).map(([name, handler]) => [
-      reactNames.get(name) ?? name,
-      handler,
-    ])
-  ) as ReactHandlers<Handlers>;
-
 export interface ReactDropzone {
-  readonly rootProps: DropzoneSnapshot["root"] &
-    ReactHandlers<Dropzone["root"]>;
-  readonly inputProps: DropzoneSnapshot["input"] &
-    ReactHandlers<Dropzone["input"]>;
+  readonly rootProps: DropzoneSnapshot["root"] & {
+    readonly onDragEnter: DropHandlers["dragenter"];
+    readonly onDragOver: DropHandlers["dragover"];
+    readonly onDragLeave: DropHandlers["dragleave"];
+    readonly onDrop: DropHandlers["drop"];
+    readonly onClick?: PickHandlers["click"];
+    readonly onKeyDown?: PickHandlers["keydown"];
+    readonly onKeyUp?: PickHandlers["keyup"];
+  };
+  readonly inputProps: DropzoneSnapshot["input"] & {
+    readonly onChange: Dropzone["input"]["change"];
+  };
   readonly isDragging: boolean;
   readonly open: () => void;
 }
 
 export const useDropzone = (
   uploader: DropzoneUploader,
-  options: DropzoneOptions = {}
+  options: ReactDropzoneOptions = {}
 ): ReactDropzone => {
   const { add, getSnapshot, sourceAccept, subscribe } = uploader;
   const disabled = options.disabled === true;
@@ -253,43 +229,13 @@ export const useDropzone = (
   const pasting = options.paste === true;
   const required = options.required === true;
 
-  const [mounted, setMounted] = useState(() => new AbortController());
-  const { signal } = mounted;
-
-  useEffect(() => {
-    if (mounted.signal.aborted) {
-      setMounted(new AbortController());
-    }
-
-    return () => {
-      mounted.abort();
-    };
-  }, [mounted]);
-
   const zone = useMemo(
     () =>
       createDropzone(
         { add, getSnapshot, sourceAccept, subscribe },
-        { disabled, noClick, required, signal }
+        { disabled, noClick, required }
       ),
-    [
-      add,
-      getSnapshot,
-      sourceAccept,
-      subscribe,
-      disabled,
-      noClick,
-      required,
-      signal,
-    ]
-  );
-
-  const handlers = useMemo(
-    () => ({
-      input: reactHandlers(zone.input),
-      root: reactHandlers(zone.root),
-    }),
-    [zone]
+    [add, getSnapshot, sourceAccept, subscribe, disabled, noClick, required]
   );
 
   const { input, root, state } = useSyncExternalStore(
@@ -298,15 +244,36 @@ export const useDropzone = (
     zone.getSnapshot
   );
 
-  useEffect(
-    () => (pasting && !disabled ? paste(document, { add }) : undefined),
-    [pasting, disabled, add]
-  );
+  useEffect(() => {
+    if (pasting) {
+      document.addEventListener("paste", zone.paste);
+    }
+
+    return () => {
+      document.removeEventListener("paste", zone.paste);
+    };
+  }, [pasting, zone]);
+
+  const dropProps = {
+    ...root,
+    onDragEnter: zone.root.dragenter,
+    onDragLeave: zone.root.dragleave,
+    onDragOver: zone.root.dragover,
+    onDrop: zone.root.drop,
+  };
 
   return {
-    inputProps: { ...input, ...handlers.input },
+    inputProps: { ...input, onChange: zone.input.change },
     isDragging: state === "dragging",
     open: zone.open,
-    rootProps: { ...root, ...handlers.root },
+    rootProps:
+      zone.pick === null
+        ? dropProps
+        : {
+            ...dropProps,
+            onClick: zone.pick.click,
+            onKeyDown: zone.pick.keydown,
+            onKeyUp: zone.pick.keyup,
+          },
   };
 };

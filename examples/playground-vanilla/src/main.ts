@@ -1,5 +1,5 @@
 import { createClient } from "puppy/client";
-import { dropzone, fileInput, openPicker, paste } from "puppy/dom";
+import { dropzone, fileInput, openPicker } from "puppy/dom";
 import { resizeImage } from "puppy/image";
 import type { RouteContract } from "puppy/server";
 
@@ -161,11 +161,12 @@ const browsing = new AbortController();
 const browse = { signal: browsing.signal };
 
 const cleanups = [
-  dropzone(byId("attachments-drop", HTMLElement), attachments),
+  dropzone(byId("attachments-drop", HTMLElement), attachments, {
+    paste: true,
+  }),
   fileInput(byId("attachments-input", HTMLInputElement), attachments, {
     required: true,
   }),
-  paste(document, attachments),
   dropzone(byId("avatar-drop", HTMLElement), avatar, { noClick: true }),
   dropzone(byId("profile-drop", HTMLElement), profile),
   dropzone(byId("gallery-drop", HTMLElement), gallery),

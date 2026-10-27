@@ -9,7 +9,6 @@ export interface DropzoneOptions {
   readonly noClick?: boolean;
   readonly disabled?: boolean;
   readonly required?: boolean;
-  readonly signal?: AbortSignal;
 }
 
 export type DropzoneUploader = Pick<
@@ -69,21 +68,31 @@ export interface ChangeEventLike {
   readonly target: EventTarget | null;
 }
 
-export interface RootHandlers {
+export interface PasteEventLike {
+  readonly clipboardData: DataTransfer | null;
+  readonly preventDefault: () => void;
+}
+
+export interface DropHandlers {
   readonly dragenter: (event: DragEventLike) => void;
   readonly dragover: (event: DragEventLike) => void;
   readonly dragleave: (event: DragEventLike) => void;
   readonly drop: (event: DragEventLike) => void;
-  readonly click?: () => void;
-  readonly keydown?: (event: KeyEventLike) => void;
-  readonly keyup?: (event: KeyEventLike) => void;
+}
+
+export interface PickHandlers {
+  readonly click: () => void;
+  readonly keydown: (event: KeyEventLike) => void;
+  readonly keyup: (event: KeyEventLike) => void;
 }
 
 export interface Dropzone {
   readonly getSnapshot: () => DropzoneSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly root: RootHandlers;
+  readonly root: DropHandlers;
+  readonly pick: PickHandlers | null;
   readonly input: { readonly change: (event: ChangeEventLike) => void };
+  readonly paste: (event: PasteEventLike) => void;
   readonly open: () => void;
 }
 
@@ -147,6 +156,16 @@ export const openPicker = (
   document.body.append(picker);
   picker.click();
 };
+
+export const pasteInto =
+  (uploader: Pick<DropzoneUploader, "add">) => (event: PasteEventLike) => {
+    const files = [...(event.clipboardData?.files ?? [])];
+
+    if (files.length > 0) {
+      event.preventDefault();
+      uploader.add(files);
+    }
+  };
 
 const transferOf = (event: DragEventLike) =>
   event.dataTransfer?.types.includes("Files") === true
@@ -218,7 +237,7 @@ export const createDropzone = (
     return last;
   };
 
-  const drop = {
+  const root = {
     dragenter: (event: DragEventLike) => {
       if (!disabled && transferOf(event) !== null) {
         event.preventDefault();
@@ -255,6 +274,7 @@ export const createDropzone = (
     },
   };
 
+  let pickers = new AbortController();
   let spacePressed = false;
 
   const own = (event: KeyEventLike) =>
@@ -262,32 +282,34 @@ export const createDropzone = (
 
   const open = () => {
     if (!disabled) {
-      openPicker(uploader, options);
+      openPicker(uploader, { signal: pickers.signal });
     }
   };
 
-  const pick = {
+  const pick: PickHandlers = {
     click: open,
-    keydown: (event: KeyEventLike) => {
+    keydown: (event) => {
       if (own(event) && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         spacePressed = event.key === " ";
 
         if (event.key === "Enter") {
-          openPicker(uploader, options);
+          open();
         }
       }
     },
-    keyup: (event: KeyEventLike) => {
+    keyup: (event) => {
       if (event.key === " " && spacePressed) {
         spacePressed = false;
 
         if (own(event)) {
-          openPicker(uploader, options);
+          open();
         }
       }
     },
   };
+
+  const pasted = pasteInto(uploader);
 
   return {
     getSnapshot,
@@ -303,14 +325,28 @@ export const createDropzone = (
       },
     },
     open,
-    root: options.noClick === true ? drop : { ...drop, ...pick },
+    paste: (event) => {
+      if (!disabled) {
+        pasted(event);
+      }
+    },
+    pick: options.noClick === true ? null : pick,
+    root,
     subscribe: (listener) => {
+      if (listeners.size === 0 && pickers.signal.aborted) {
+        pickers = new AbortController();
+      }
+
       listeners.add(listener);
       const stop = uploader.subscribe(listener);
 
       return () => {
         listeners.delete(listener);
         stop();
+
+        if (listeners.size === 0) {
+          pickers.abort();
+        }
       };
     },
   };

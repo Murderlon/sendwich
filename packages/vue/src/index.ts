@@ -1,6 +1,6 @@
 import type { Uploader, UploaderSnapshot } from "puppy/client";
 import type { DropzoneOptions, DropzoneUploader } from "puppy/dom";
-import { createDropzone, paste } from "puppy/dom";
+import { createDropzone } from "puppy/dom";
 import type { MaybeRefOrGetter } from "vue";
 import {
   computed,
@@ -9,29 +9,17 @@ import {
   onUnmounted,
   reactive,
   shallowRef,
-  toRaw,
   toHandlers,
   toRef,
   toValue,
 } from "vue";
-
-type Commands =
-  | "add"
-  | "cancel"
-  | "clearRejections"
-  | "dismissRejection"
-  | "remove"
-  | "reset"
-  | "retry"
-  | "setMeta"
-  | "upload";
 
 export type VueUploader<Result, Meta, Data> = UploaderSnapshot<
   Result,
   Meta,
   Data
 > &
-  Pick<Uploader<Result, Meta, Data>, Commands>;
+  Omit<Uploader<Result, Meta, Data>, "destroy">;
 
 type InputOf<Options> = Options extends { readonly input?: infer Input }
   ? Exclude<Input, (...input: never) => void>
@@ -47,11 +35,9 @@ type VueArguments<Arguments extends readonly unknown[]> = {
   readonly [Index in keyof Arguments]: VueUploaderOptions<Arguments[Index]>;
 };
 
-export interface VueDropzoneOptions extends Omit<DropzoneOptions, "signal"> {
+export interface VueDropzoneOptions extends DropzoneOptions {
   readonly paste?: boolean;
 }
-
-const stores = new WeakMap<object, DropzoneUploader>();
 
 export function useUploader<
   Arguments extends readonly unknown[],
@@ -88,6 +74,7 @@ export function useUploader<Input>(
     dismissRejection: store.dismissRejection,
     error: toRef(() => snapshot.value.error),
     files: toRef(() => snapshot.value.files),
+    getSnapshot: store.getSnapshot,
     progress: toRef(() => snapshot.value.progress),
     refs: toRef(() => snapshot.value.refs),
     rejections: toRef(() => snapshot.value.rejections),
@@ -95,11 +82,11 @@ export function useUploader<Input>(
     reset: store.reset,
     retry: store.retry,
     setMeta: store.setMeta,
+    sourceAccept: store.sourceAccept,
     status: toRef(() => snapshot.value.status),
+    subscribe: store.subscribe,
     upload: store.upload,
   });
-
-  stores.set(toRaw(uploader), store);
 
   onMounted(() => {
     snapshot.value = store.getSnapshot();
@@ -115,23 +102,14 @@ export function useUploader<Input>(
   return uploader;
 }
 
-export const useDropzone = <Result, Meta, Data>(
-  uploader: VueUploader<Result, Meta, Data>,
+export const useDropzone = (
+  uploader: DropzoneUploader,
   options: VueDropzoneOptions = {}
 ) => {
-  const store = stores.get(toRaw(uploader));
-
-  if (store === undefined) {
-    throw new TypeError(
-      "useDropzone takes the uploader that useUploader returned. Pass that object itself, not a copy or a destructured part."
-    );
-  }
-
-  const picking = new AbortController();
-  const zone = createDropzone(store, { ...options, signal: picking.signal });
+  const zone = createDropzone(uploader, options);
   const snapshot = shallowRef(zone.getSnapshot());
-  const cleanups: (() => void)[] = [];
-  const listeners = toHandlers(zone.root);
+  const listeners = toHandlers({ ...zone.root, ...zone.pick });
+  let stop: (() => void) | null = null;
 
   const sync = () => {
     snapshot.value = zone.getSnapshot();
@@ -139,19 +117,16 @@ export const useDropzone = <Result, Meta, Data>(
 
   onMounted(() => {
     sync();
-    cleanups.push(zone.subscribe(sync));
+    stop = zone.subscribe(sync);
 
-    if (options.paste === true && options.disabled !== true) {
-      cleanups.push(paste(document, store));
+    if (options.paste === true) {
+      document.addEventListener("paste", zone.paste);
     }
   });
 
   onBeforeUnmount(() => {
-    picking.abort();
-
-    for (const cleanup of cleanups.splice(0)) {
-      cleanup();
-    }
+    stop?.();
+    document.removeEventListener("paste", zone.paste);
   });
 
   return {

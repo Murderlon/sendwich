@@ -469,25 +469,56 @@ describe("dropzone", () => {
   it("opens the picker from open() unless the dropzone is disabled", () => {
     mount("");
     const uploader = uploaderOf();
-    const ending = new AbortController();
-    const on = { signal: ending.signal };
+    const off = createDropzone(uploader, { disabled: true });
+    const on = createDropzone(uploader, { noClick: true });
+    const stops = [off.subscribe(() => {}), on.subscribe(() => {})];
 
-    createDropzone(uploader, { ...on, disabled: true }).open();
+    off.open();
     const whileDisabled = pickers();
 
-    createDropzone(uploader, { ...on, noClick: true }).open();
+    on.open();
     const whileEnabled = pickers();
 
-    ending.abort();
+    for (const stop of stops) {
+      stop();
+    }
 
     expect([whileDisabled, whileEnabled, pickers()]).toStrictEqual([0, 1, 0]);
+  });
+
+  it("ends its pickers when the last subscriber leaves and opens again on the next", () => {
+    mount("");
+    const controller = createDropzone(uploaderOf(), { noClick: true });
+    const first = controller.subscribe(() => {});
+    const second = controller.subscribe(() => {});
+
+    controller.open();
+    controller.open();
+    first();
+    const oneSubscribed = pickers();
+
+    second();
+    const noneSubscribed = pickers();
+    const again = controller.subscribe(() => {});
+
+    controller.open();
+    const resubscribed = pickers();
+
+    again();
+
+    expect([
+      oneSubscribed,
+      noneSubscribed,
+      resubscribed,
+      pickers(),
+    ]).toStrictEqual([2, 0, 1, 0]);
   });
 
   it("opens on a Space release only after a Space press on the root", () => {
     mount(`<div id="zone">Drop files</div>`);
     const zone = html("#zone");
-    const ending = new AbortController();
-    const controller = createDropzone(uploaderOf(), { signal: ending.signal });
+    const controller = createDropzone(uploaderOf());
+    const stop = controller.subscribe(() => {});
 
     const space = {
       currentTarget: zone,
@@ -496,16 +527,16 @@ describe("dropzone", () => {
       target: zone,
     };
 
-    controller.root.keyup?.(space);
+    controller.pick?.keyup(space);
     const releaseOnly = pickers();
 
-    controller.root.keydown?.(space);
-    controller.root.keyup?.(space);
+    controller.pick?.keydown(space);
+    controller.pick?.keyup(space);
     const pressAndRelease = pickers();
 
-    ending.abort();
+    stop();
 
-    expect([releaseOnly, pressAndRelease]).toStrictEqual([0, 1]);
+    expect([releaseOnly, pressAndRelease, pickers()]).toStrictEqual([0, 1, 0]);
   });
 
   it.live("takes a React-shaped synthetic event in every handler", () =>
@@ -519,7 +550,7 @@ describe("dropzone", () => {
       const controller = createDropzone(uploader);
 
       html("#mount").addEventListener("keydown", (event) => {
-        controller.root.keydown?.({
+        controller.pick?.keydown({
           ...synthetic(zone, event),
           key: event.key,
         });
@@ -597,6 +628,49 @@ describe("paste", () => {
         ]).toStrictEqual([[["image.png", "image/png"]], "hello"]);
       })
   );
+});
+
+const pasteOf = (transfer: DataTransfer) =>
+  new ClipboardEvent("paste", {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: transfer,
+  });
+
+describe("dropzone paste", () => {
+  it("adds files pasted anywhere in the document only while the dropzone is enabled", () => {
+    mount(`<div id="on">Drop files</div><div id="off">Drop files</div>`);
+    const on = uploaderOf();
+    const off = uploaderOf();
+    const text = new DataTransfer();
+
+    text.setData("text/plain", "hello");
+
+    const stops = [
+      dropzone(html("#on"), on, { paste: true }),
+      dropzone(html("#off"), off, { disabled: true, paste: true }),
+    ];
+
+    const withFile = fire(document.body, pasteOf(transferOf([png("p.png")])));
+    const withText = fire(document.body, pasteOf(text));
+
+    for (const stop of stops) {
+      stop();
+    }
+
+    const afterStop = fire(
+      document.body,
+      pasteOf(transferOf([png("late.png")]))
+    );
+
+    expect([
+      withFile,
+      withText,
+      afterStop,
+      listed(on),
+      listed(off),
+    ]).toStrictEqual([true, false, false, [["p.png", null]], []]);
+  });
 });
 
 describe("fileInput", () => {
@@ -678,7 +752,7 @@ describe("cleanup", () => {
       const input = element("#input", HTMLInputElement);
 
       const cleanups = [
-        dropzone(zone, uploader),
+        dropzone(zone, uploader, { paste: true }),
         fileInput(input, uploader, { required: true }),
         paste(document, uploader),
       ];
@@ -761,23 +835,6 @@ describe("cleanup", () => {
       ["button", "file", false],
       ...before,
     ]);
-  });
-
-  it("ends the pickers of a dropzone when the signal passed to it aborts", () => {
-    mount(`<div id="zone">Drop files</div>`);
-    const zone = html("#zone");
-    const ending = new AbortController();
-    const stop = dropzone(zone, uploaderOf(), { signal: ending.signal });
-
-    zone.click();
-    const opened = pickers();
-
-    ending.abort();
-    const afterAbort = pickers();
-
-    stop();
-
-    expect([opened, afterAbort]).toStrictEqual([1, 0]);
   });
 
   it.live("ends a picker that is still open when its owner cleans up", () =>

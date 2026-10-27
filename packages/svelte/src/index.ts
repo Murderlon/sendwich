@@ -2,7 +2,6 @@ import type { DropzoneOptions, DropzoneUploader } from "puppy/dom";
 import {
   dropzone as attachDropzone,
   fileInput as attachFileInput,
-  paste,
 } from "puppy/dom";
 import type { Attachment } from "svelte/attachments";
 
@@ -10,9 +9,9 @@ export type { SvelteUploader } from "./uploader.svelte.js";
 
 export { createUploader } from "./uploader.svelte.js";
 
-export interface DropzoneAttachmentOptions extends Omit<
+export interface SvelteDropzoneOptions extends Omit<
   DropzoneOptions,
-  "required" | "signal"
+  "required"
 > {
   readonly paste?: boolean;
 }
@@ -20,19 +19,10 @@ export interface DropzoneAttachmentOptions extends Omit<
 export const dropzone =
   (
     uploader: DropzoneUploader,
-    { paste: pastes = false, ...options }: DropzoneAttachmentOptions = {}
+    options: SvelteDropzoneOptions = {}
   ): Attachment<HTMLElement> =>
-  (element) => {
-    const stopDrop = attachDropzone(element, uploader, options);
-
-    const stopPaste =
-      pastes && options.disabled !== true ? paste(element, uploader) : null;
-
-    return () => {
-      stopDrop();
-      stopPaste?.();
-    };
-  };
+  (element) =>
+    attachDropzone(element, uploader, options);
 
 export const fileInput =
   (

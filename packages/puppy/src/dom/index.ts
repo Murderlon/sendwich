@@ -1,15 +1,14 @@
-import type { Uploader } from "puppy/client";
-
 import type {
   DropzoneOptions,
   DropzoneSnapshot,
   DropzoneUploader,
 } from "./controller.js";
-import { createDropzone } from "./controller.js";
+import { createDropzone, pasteInto } from "./controller.js";
 
 export type {
   ChangeEventLike,
   DragEventLike,
+  DropHandlers,
   DropState,
   Dropzone,
   DropzoneOptions,
@@ -17,9 +16,10 @@ export type {
   DropzoneUploader,
   InputAttributes,
   KeyEventLike,
+  PasteEventLike,
+  PickHandlers,
   PickerOptions,
   RootAttributes,
-  RootHandlers,
 } from "./controller.js";
 
 export { createDropzone, openPicker } from "./controller.js";
@@ -63,34 +63,31 @@ const rendered = (
 export const dropzone = (
   element: HTMLElement,
   uploader: DropzoneUploader,
-  options: DropzoneOptions = {}
+  {
+    paste: pastes = false,
+    ...options
+  }: Omit<DropzoneOptions, "required"> & { readonly paste?: boolean } = {}
 ) => {
   const restore = restorer(element, ["role", "tabindex", "data-state"]);
   const listening = new AbortController();
   const on = { signal: listening.signal };
+  const zone = createDropzone(uploader, options);
 
-  const zone = createDropzone(uploader, {
-    ...options,
-    signal:
-      options.signal === undefined
-        ? listening.signal
-        : AbortSignal.any([options.signal, listening.signal]),
-  });
+  element.addEventListener("dragenter", zone.root.dragenter, on);
+  element.addEventListener("dragover", zone.root.dragover, on);
+  element.addEventListener("dragleave", zone.root.dragleave, on);
+  element.addEventListener("drop", zone.root.drop, on);
 
-  const { click, dragenter, dragleave, dragover, drop, keydown, keyup } =
-    zone.root;
-
-  element.addEventListener("dragenter", dragenter, on);
-  element.addEventListener("dragover", dragover, on);
-  element.addEventListener("dragleave", dragleave, on);
-  element.addEventListener("drop", drop, on);
-
-  if (click !== undefined && keydown !== undefined && keyup !== undefined) {
-    element.addEventListener("click", click, on);
-    element.addEventListener("keydown", keydown, on);
-    element.addEventListener("keyup", keyup, on);
+  if (zone.pick !== null) {
+    element.addEventListener("click", zone.pick.click, on);
+    element.addEventListener("keydown", zone.pick.keydown, on);
+    element.addEventListener("keyup", zone.pick.keyup, on);
     element.setAttribute("role", "button");
     element.tabIndex = 0;
+  }
+
+  if (pastes) {
+    document.addEventListener("paste", zone.paste, on);
   }
 
   const render = rendered(zone, ({ root }) => {
@@ -151,17 +148,13 @@ export const fileInput = (
 
 export const paste = (
   target: Document | HTMLElement,
-  uploader: Pick<Uploader<unknown, unknown, unknown>, "add">
+  uploader: Pick<DropzoneUploader, "add">
 ) => {
-  const onPaste = (event: Event) => {
-    const files =
-      event instanceof ClipboardEvent
-        ? [...(event.clipboardData?.files ?? [])]
-        : [];
+  const pasted = pasteInto(uploader);
 
-    if (files.length > 0) {
-      event.preventDefault();
-      uploader.add(files);
+  const onPaste = (event: Event) => {
+    if (event instanceof ClipboardEvent) {
+      pasted(event);
     }
   };
 

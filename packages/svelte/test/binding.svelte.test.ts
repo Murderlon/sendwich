@@ -120,7 +120,7 @@ const drop = (files: readonly File[]) => {
 };
 
 const pasteFiles = (files: readonly File[]) => {
-  one(".drop", HTMLElement).dispatchEvent(
+  document.body.dispatchEvent(
     new ClipboardEvent("paste", {
       bubbles: true,
       cancelable: true,
@@ -245,28 +245,47 @@ describe("@puppy/svelte", () => {
     })
   );
 
-  it.live("adds pasted files and shows the message for a refused type", () =>
-    Effect.gen(function* pasteRefused() {
-      const { component } = mounted();
+  it.live(
+    "exposes the snapshot with its config and the commands, never destroy",
+    () =>
+      Effect.gen(function* exposedUploader() {
+        const { component, uploader } = mounted();
 
-      pasteFiles([
-        new File(["hi"], "notes.txt", { type: "text/plain" }),
-        png("pasted.png"),
-      ]);
-      yield* until(() => all("li").length === 1);
-      flushSync();
+        expect([
+          uploader.config?.maxFiles,
+          uploader.config === uploader.getSnapshot().config,
+          "destroy" in uploader,
+          uploader.sourceAccept,
+        ]).toStrictEqual([10, true, false, null]);
 
-      expect(all("li").map((item) => item.textContent.trim())).toStrictEqual([
-        "pasted.png    Remove",
-      ]);
-      expect(
-        all('[role="alert"]').map((alert) => alert.textContent)
-      ).toStrictEqual([
-        "notes.txt is not an accepted type. Accepted types: image/*, application/pdf.",
-      ]);
+        yield* browser.unmount(component);
+      })
+  );
 
-      yield* browser.unmount(component);
-    })
+  it.live(
+    "adds files pasted anywhere in the document and shows the message for a refused type",
+    () =>
+      Effect.gen(function* pasteRefused() {
+        const { component } = mounted();
+
+        pasteFiles([
+          new File(["hi"], "notes.txt", { type: "text/plain" }),
+          png("pasted.png"),
+        ]);
+        yield* until(() => all("li").length === 1);
+        flushSync();
+
+        expect(all("li").map((item) => item.textContent.trim())).toStrictEqual([
+          "pasted.png    Remove",
+        ]);
+        expect(
+          all('[role="alert"]').map((alert) => alert.textContent)
+        ).toStrictEqual([
+          "notes.txt is not an accepted type. Accepted types: image/*, application/pdf.",
+        ]);
+
+        yield* browser.unmount(component);
+      })
   );
 
   it.live("takes pasted files only while the dropzone is enabled", () =>

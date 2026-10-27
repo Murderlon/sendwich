@@ -383,6 +383,32 @@ describe("useDropzone", () => {
   );
 });
 
+describe("useDropzone over a shared uploader", () => {
+  it.live("drops into an uploader created outside the component", () =>
+    Effect.gen(function* sharedUploader() {
+      const shared = upload.attachments.uploader({
+        config,
+        input: { ticketId: "T-9" },
+      });
+
+      const { errors } = mounted(() =>
+        h({
+          setup: () => useDropzone(shared),
+          template: `<div v-bind="rootProps" id="zone"><input v-bind="inputProps" /></div>`,
+        })
+      );
+
+      dropOn(found("#zone"), [png("shared.png")]);
+      yield* until(() => shared.getSnapshot().files.length === 1);
+      const names = shared.getSnapshot().files.map(({ name }) => name);
+
+      shared.destroy();
+
+      expect([errors, names]).toStrictEqual([[], ["shared.png"]]);
+    })
+  );
+});
+
 describe("useUploader", () => {
   it.live("retries a failed file from its Retry button", () =>
     Effect.gen(function* retryFailed() {
