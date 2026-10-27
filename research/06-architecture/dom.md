@@ -26,6 +26,7 @@ interface Dropzone {
   subscribe(listener: () => void): () => void       // drag changes and uploader changes
   root: { dragenter; dragover; dragleave; drop; click?; keydown?; keyup? }   // stable handlers
   input: { change }                                 // stable handler
+  open(): void                                      // the picker, unless disabled; ends with the signal
 }
 ```
 
@@ -55,7 +56,7 @@ The controller keeps one number, the drag depth. `state` is derived from it and 
 
 ## Picker
 
-`openPicker(uploader, { signal })` appends a visually hidden `<input type="file">` with the current `accept` and `multiple` to `document.body`, clicks it, and adds what the user picks. The input stays in the document while the dialog is open, because a detached input can be garbage-collected before the user picks (Chromium, WebKit bug 201289). It is removed on `change`, on `cancel`, or when `signal` aborts; after an abort, a pick adds nothing. The picker's own click stops at the picker, so a dropzone on `document.body` or any ancestor never reopens it. A browser that refuses an open (no user activation, or a second open while a dialog shows) fires neither `change` nor `cancel`, so that hidden, unnamed input stays until the signal aborts. The root's click, Enter and Space call it, and a binding's `open` is the same call. The rendered input is not the picker. Its jobs are the browser's `required` check, which needs a focusable input in the form, and its own `change` for a `<label>` that targets it. Its value is cleared after each change, so `required` follows the uploader alone.
+`openPicker(uploader, { signal })` appends a visually hidden `<input type="file">` with the current `accept` and `multiple` to `document.body`, clicks it, and adds what the user picks. The input stays in the document while the dialog is open, because a detached input can be garbage-collected before the user picks (Chromium, WebKit bug 201289). It is removed on `change`, on `cancel`, or when `signal` aborts; after an abort, a pick adds nothing. The picker's own click stops at the picker, so a dropzone on `document.body` or any ancestor never reopens it. A browser that refuses an open (no user activation, or a second open while a dialog shows) fires neither `change` nor `cancel`, so that hidden, unnamed input stays until the signal aborts. The root's click, Enter and Space call it. The controller's `open()` makes the same call unless the dropzone is disabled, and a binding's `open` is `open()`. A binding attaches paste only while the dropzone is enabled. The rendered input is not the picker. Its jobs are the browser's `required` check, which needs a focusable input in the form, and its own `change` for a `<label>` that targets it. Its value is cleared after each change, so `required` follows the uploader alone.
 
 ## Folder drops
 

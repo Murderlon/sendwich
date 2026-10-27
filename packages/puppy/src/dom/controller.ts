@@ -84,6 +84,7 @@ export interface Dropzone {
   readonly subscribe: (listener: () => void) => () => void;
   readonly root: RootHandlers;
   readonly input: { readonly change: (event: ChangeEventLike) => void };
+  readonly open: () => void;
 }
 
 export interface PickerOptions {
@@ -259,12 +260,14 @@ export const createDropzone = (
   const own = (event: KeyEventLike) =>
     !disabled && event.target === event.currentTarget;
 
+  const open = () => {
+    if (!disabled) {
+      openPicker(uploader, options);
+    }
+  };
+
   const pick = {
-    click: () => {
-      if (!disabled) {
-        openPicker(uploader, options);
-      }
-    },
+    click: open,
     keydown: (event: KeyEventLike) => {
       if (own(event) && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
@@ -299,6 +302,7 @@ export const createDropzone = (
         }
       },
     },
+    open,
     root: options.noClick === true ? drop : { ...drop, ...pick },
     subscribe: (listener) => {
       listeners.add(listener);

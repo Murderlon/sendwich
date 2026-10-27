@@ -466,6 +466,23 @@ describe("dropzone", () => {
     expect([opened, errors, pickers()]).toStrictEqual([1, [], 0]);
   });
 
+  it("opens the picker from open() unless the dropzone is disabled", () => {
+    mount("");
+    const uploader = uploaderOf();
+    const ending = new AbortController();
+    const on = { signal: ending.signal };
+
+    createDropzone(uploader, { ...on, disabled: true }).open();
+    const whileDisabled = pickers();
+
+    createDropzone(uploader, { ...on, noClick: true }).open();
+    const whileEnabled = pickers();
+
+    ending.abort();
+
+    expect([whileDisabled, whileEnabled, pickers()]).toStrictEqual([0, 1, 0]);
+  });
+
   it("opens on a Space release only after a Space press on the root", () => {
     mount(`<div id="zone">Drop files</div>`);
     const zone = html("#zone");
