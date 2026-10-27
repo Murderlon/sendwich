@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema";
 
+import { nonNegativeInt } from "./decode.js";
 import type { Json } from "./json.js";
-import { json, nonNegativeInt } from "./json.js";
+import { json } from "./json.js";
 import type { KnownTypeName } from "./mime.js";
 import { knownTypeName } from "./mime.js";
 import type { UploadTarget, WireFile } from "./wire.js";

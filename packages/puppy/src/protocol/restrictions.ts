@@ -9,8 +9,8 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import type { DecodeError } from "./json.js";
-import { decodeWith, nonNegativeInt } from "./json.js";
+import type { DecodeError } from "./decode.js";
+import { decodeWith, nonNegativeInt } from "./decode.js";
 import type { KnownType } from "./mime.js";
 import { classPolicy, knownTypes, lookupType, normalizeType } from "./mime.js";
 

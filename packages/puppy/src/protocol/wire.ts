@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { nonNegativeInt } from "./decode.js";
 import type {
   DataErrorCode,
   ErrorHint,
@@ -13,7 +14,7 @@ import {
   plainErrorCodes,
 } from "./errors.js";
 import type { Json } from "./json.js";
-import { json, nonNegativeInt } from "./json.js";
+import { json } from "./json.js";
 import type { RestrictionConfig } from "./restrictions.js";
 import { restrictionConfig } from "./restrictions.js";
 

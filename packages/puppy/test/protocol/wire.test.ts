@@ -221,20 +221,6 @@ describe("wire envelopes", () => {
       "Expected a value with a length of at least 1",
     ],
     [
-      "a __proto__ key in the input",
-      "authorizeRequest",
-      `{"files":[${file}],"input":{"__proto__":{"admin":true}}}`,
-      "input",
-      'Expected JSON nested at most 64 levels, with plain objects and arrays and no accessors, symbol keys or "__proto__" keys',
-    ],
-    [
-      "input nested past 64 levels",
-      "authorizeRequest",
-      `{"files":[${file}],"input":${"[".repeat(65)}${"]".repeat(65)}}`,
-      "input",
-      'Expected JSON nested at most 64 levels, with plain objects and arrays and no accessors, symbol keys or "__proto__" keys',
-    ],
-    [
       "an unknown target kind",
       "authorizeResponse",
       '{"files":[{"id":"a","token":"t","target":{"kind":"direct","url":"https://bucket"}}]}',

@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 import type { CompletedResponse, Json, TokenPayload } from "#protocol";
-import { decodeJson, isJson, tokenPayload } from "#protocol";
+import { decodeJson, tokenPayload, toJson } from "#protocol";
 
 import type { Bytes, Verdict } from "./content.js";
 import { publishHandler, verifyObject } from "./content.js";
@@ -75,7 +75,7 @@ const verdict = Schema.Union([
 
 const complete = Schema.Struct({
   bytes,
-  result: Schema.declare(isJson, { expected: "JSON" }),
+  result: Schema.Json,
   version: Schema.Literal(1),
 });
 
@@ -307,17 +307,17 @@ const finish = (
         }),
     });
 
-    const normalized = result ?? null;
-
-    if (!isJson(normalized)) {
-      return yield* Effect.die(
-        new InvalidHookResult({
-          reason:
-            "onUploaded returned a value that is not JSON. Return plain objects, arrays, strings, finite numbers, booleans or null.",
-          stage: "onUploaded",
-        })
-      );
-    }
+    const normalized = yield* Option.match(toJson(result ?? null), {
+      onNone: () =>
+        Effect.die(
+          new InvalidHookResult({
+            reason:
+              "onUploaded returned a value that JSON.stringify cannot serialize. Return plain objects, arrays, strings, numbers, booleans or null.",
+            stage: "onUploaded",
+          })
+        ),
+      onSome: Effect.succeed,
+    });
 
     return yield* createOnce(store, owner, completeKey(owner.id), complete, {
       bytes: stored,

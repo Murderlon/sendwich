@@ -12,7 +12,9 @@ export { errorPolicy } from "./errors.js";
 
 export type { Json, JsonSafe } from "./json.js";
 
-export { DecodeError, decodeJson, isJson } from "./json.js";
+export { DecodeError, decodeJson } from "./decode.js";
+
+export { toJson } from "./json.js";
 
 export type {
   KnownType,

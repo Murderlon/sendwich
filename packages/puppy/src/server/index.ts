@@ -5,7 +5,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { DefaultErrorData, Json } from "#protocol";
-import { isJson } from "#protocol";
+import { toJson } from "#protocol";
 
 import { toPromise } from "./edge.js";
 import type { PuppyError } from "./errors.js";
@@ -139,7 +139,7 @@ const formatErrorWith =
     format === undefined
       ? Effect.succeedSome({ message: error.message })
       : invokeUser("formatError", format, { error }).pipe(
-          Effect.map(Option.liftPredicate(isJson)),
+          Effect.map(toJson),
           Effect.orElseSucceed(Option.none<Json>)
         );
 

@@ -19,7 +19,7 @@ import {
   authorizeRequest,
   checkFile,
   decodeJson,
-  isJson,
+  toJson,
   normalizeRestrictions,
   routeParam,
 } from "#protocol";
@@ -407,14 +407,20 @@ const parseWith = (
         );
       }
 
-      return isJson(result.value) || result.value === undefined
-        ? Effect.succeed(result.value)
-        : Effect.die(
+      if (result.value === undefined) {
+        return Effect.succeed(result.value);
+      }
+
+      return Option.match(toJson(result.value), {
+        onNone: () =>
+          Effect.die(
             new InvalidHookResult({
-              reason: `the ${stage} schema produced a value that is not JSON`,
+              reason: `the ${stage} schema produced a value that JSON.stringify cannot serialize`,
               stage,
             })
-          );
+          ),
+        onSome: Effect.succeed,
+      });
     })
   );
 
@@ -507,7 +513,7 @@ export const authorizeBatch = (
 
     const ctx = yield* context;
 
-    const claims = yield* Option.match(route.definition.authorize, {
+    const returned = yield* Option.match(route.definition.authorize, {
       onNone: () => Effect.succeed<Json>({}),
       onSome: (authorize) =>
         invokeUser("authorize", authorize, {
@@ -516,6 +522,18 @@ export const authorizeBatch = (
           input,
           request,
         }),
+    });
+
+    const claims = yield* Option.match(toJson(returned), {
+      onNone: () =>
+        Effect.die(
+          new InvalidHookResult({
+            reason:
+              "authorize returned claims that JSON.stringify cannot serialize. Return plain objects, arrays, strings, numbers, booleans or null.",
+            stage: "authorize",
+          })
+        ),
+      onSome: Effect.succeed,
     });
 
     const target = {
