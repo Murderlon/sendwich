@@ -135,6 +135,13 @@ export const openPicker = (
     on
   );
   picker.addEventListener("cancel", close, on);
+  picker.addEventListener(
+    "click",
+    (event) => {
+      event.stopPropagation();
+    },
+    on
+  );
   signal?.addEventListener("abort", close, on);
   document.body.append(picker);
   picker.click();
@@ -247,6 +254,8 @@ export const createDropzone = (
     },
   };
 
+  let spacePressed = false;
+
   const own = (event: KeyEventLike) =>
     !disabled && event.target === event.currentTarget;
 
@@ -259,6 +268,7 @@ export const createDropzone = (
     keydown: (event: KeyEventLike) => {
       if (own(event) && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
+        spacePressed = event.key === " ";
 
         if (event.key === "Enter") {
           openPicker(uploader, options);
@@ -266,8 +276,12 @@ export const createDropzone = (
       }
     },
     keyup: (event: KeyEventLike) => {
-      if (own(event) && event.key === " ") {
-        openPicker(uploader, options);
+      if (event.key === " " && spacePressed) {
+        spacePressed = false;
+
+        if (own(event)) {
+          openPicker(uploader, options);
+        }
       }
     },
   };

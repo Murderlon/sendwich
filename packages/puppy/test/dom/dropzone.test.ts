@@ -445,6 +445,52 @@ describe("dropzone", () => {
       })
   );
 
+  it("opens one picker when the dropzone is the body itself", () => {
+    mount(`<h1 id="title">Gallery</h1>`);
+    const uploader = uploaderOf();
+    const errors: unknown[] = [];
+
+    const record = (event: ErrorEvent) => {
+      errors.push(event.error);
+    };
+
+    globalThis.addEventListener("error", record);
+    const stop = dropzone(document.body, uploader);
+
+    html("#title").click();
+    const opened = pickers();
+
+    stop();
+    globalThis.removeEventListener("error", record);
+
+    expect([opened, errors, pickers()]).toStrictEqual([1, [], 0]);
+  });
+
+  it("opens on a Space release only after a Space press on the root", () => {
+    mount(`<div id="zone">Drop files</div>`);
+    const zone = html("#zone");
+    const ending = new AbortController();
+    const controller = createDropzone(uploaderOf(), { signal: ending.signal });
+
+    const space = {
+      currentTarget: zone,
+      key: " ",
+      preventDefault: () => {},
+      target: zone,
+    };
+
+    controller.root.keyup?.(space);
+    const releaseOnly = pickers();
+
+    controller.root.keydown?.(space);
+    controller.root.keyup?.(space);
+    const pressAndRelease = pickers();
+
+    ending.abort();
+
+    expect([releaseOnly, pressAndRelease]).toStrictEqual([0, 1]);
+  });
+
   it.live("takes a React-shaped synthetic event in every handler", () =>
     Effect.gen(function* syntheticEvents() {
       mount(
@@ -698,6 +744,23 @@ describe("cleanup", () => {
       ["button", "file", false],
       ...before,
     ]);
+  });
+
+  it("ends the pickers of a dropzone when the signal passed to it aborts", () => {
+    mount(`<div id="zone">Drop files</div>`);
+    const zone = html("#zone");
+    const ending = new AbortController();
+    const stop = dropzone(zone, uploaderOf(), { signal: ending.signal });
+
+    zone.click();
+    const opened = pickers();
+
+    ending.abort();
+    const afterAbort = pickers();
+
+    stop();
+
+    expect([opened, afterAbort]).toStrictEqual([1, 0]);
   });
 
   it.live("ends a picker that is still open when its owner cleans up", () =>

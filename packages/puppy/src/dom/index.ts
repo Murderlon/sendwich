@@ -68,7 +68,14 @@ export const dropzone = (
   const restore = restorer(element, ["role", "tabindex", "data-state"]);
   const listening = new AbortController();
   const on = { signal: listening.signal };
-  const zone = createDropzone(uploader, { ...options, ...on });
+
+  const zone = createDropzone(uploader, {
+    ...options,
+    signal:
+      options.signal === undefined
+        ? listening.signal
+        : AbortSignal.any([options.signal, listening.signal]),
+  });
 
   const { click, dragenter, dragleave, dragover, drop, keydown, keyup } =
     zone.root;
