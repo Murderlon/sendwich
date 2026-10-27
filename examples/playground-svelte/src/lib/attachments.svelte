@@ -43,4 +43,5 @@
 <style>
   .drop { border: 2px dashed #888; padding: 1rem; margin: 0.5rem 0; }
   .drop:global([data-state="dragging"]) { background: #e8f0ff; border-color: #36c; }
+  li img { height: 4rem; object-fit: cover; width: 4rem; }
 </style>

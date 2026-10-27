@@ -61,6 +61,12 @@ body {
   opacity: 0.5;
 }
 
+#avatar-drop img {
+  height: 8rem;
+  object-fit: cover;
+  width: 8rem;
+}
+
 li[data-state] {
   padding: 0.25rem 0.5rem;
   margin: 0.25rem 0;
