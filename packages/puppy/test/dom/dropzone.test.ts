@@ -134,6 +134,8 @@ const dragEvent = (type: string, files: readonly File[]) =>
 
 const pickers = () => document.querySelectorAll("input[type=file]").length;
 
+const ignore = () => {};
+
 const attributesOf = (target: Element) =>
   Object.fromEntries(
     [...target.attributes].map(({ name, value }) => [name, value])
@@ -514,6 +516,77 @@ describe("dropzone", () => {
     ]).toStrictEqual([2, 0, 1, 0]);
   });
 
+  it("counts each subscription of one listener separately", () => {
+    mount("");
+    const controller = createDropzone(uploaderOf(), { noClick: true });
+    const first = controller.subscribe(ignore);
+    const second = controller.subscribe(ignore);
+
+    controller.open();
+    first();
+    first();
+    const oneSubscribed = pickers();
+
+    second();
+
+    expect([oneSubscribed, pickers()]).toStrictEqual([1, 0]);
+  });
+
+  it("reads its options when each handler runs", () => {
+    mount(`<div id="zone">Drop files</div>`);
+    const zone = html("#zone");
+    const uploader = uploaderOf();
+    const options = { disabled: false, noClick: false, required: true };
+    const controller = createDropzone(uploader, options);
+    const stop = controller.subscribe(() => {});
+
+    const pick = (name: string) => {
+      const picker = element("body > input[type=file]", HTMLInputElement);
+
+      picker.files = transferOf([png(name)]).files;
+      picker.dispatchEvent(new Event("change"));
+    };
+
+    controller.open();
+    options.disabled = true;
+    const whileDisabled = controller.getSnapshot();
+
+    pick("off.png");
+    controller.open();
+    controller.paste({
+      clipboardData: transferOf([png("pasted.png")]),
+      preventDefault: () => {},
+    });
+    const opensWhileDisabled = pickers();
+
+    options.disabled = false;
+    controller.open();
+    options.noClick = true;
+    controller.pick.click();
+    controller.pick.keydown({
+      currentTarget: zone,
+      key: "Enter",
+      preventDefault: () => {},
+      target: zone,
+    });
+    const opensWithNoClick = pickers();
+
+    pick("on.png");
+    const { root } = controller.getSnapshot();
+
+    stop();
+
+    expect([
+      [whileDisabled.state, whileDisabled.input.disabled, opensWhileDisabled],
+      [opensWithNoClick, root],
+      listed(uploader),
+    ]).toStrictEqual([
+      ["disabled", true, 0],
+      [1, { "data-state": "idle" }],
+      [["on.png", null]],
+    ]);
+  });
+
   it("opens on a Space release only after a Space press on the root", () => {
     mount(`<div id="zone">Drop files</div>`);
     const zone = html("#zone");
@@ -527,11 +600,11 @@ describe("dropzone", () => {
       target: zone,
     };
 
-    controller.pick?.keyup(space);
+    controller.pick.keyup(space);
     const releaseOnly = pickers();
 
-    controller.pick?.keydown(space);
-    controller.pick?.keyup(space);
+    controller.pick.keydown(space);
+    controller.pick.keyup(space);
     const pressAndRelease = pickers();
 
     stop();
@@ -550,7 +623,7 @@ describe("dropzone", () => {
       const controller = createDropzone(uploader);
 
       html("#mount").addEventListener("keydown", (event) => {
-        controller.pick?.keydown({
+        controller.pick.keydown({
           ...synthetic(zone, event),
           key: event.key,
         });

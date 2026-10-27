@@ -224,18 +224,28 @@ export const useDropzone = (
   options: ReactDropzoneOptions = {}
 ): ReactDropzone => {
   const { add, getSnapshot, sourceAccept, subscribe } = uploader;
-  const disabled = options.disabled === true;
-  const noClick = options.noClick === true;
+  const latest = useRef(options);
   const pasting = options.paste === true;
-  const required = options.required === true;
+
+  latest.current = options;
 
   const zone = useMemo(
     () =>
       createDropzone(
         { add, getSnapshot, sourceAccept, subscribe },
-        { disabled, noClick, required }
+        {
+          get disabled() {
+            return latest.current.disabled === true;
+          },
+          get noClick() {
+            return latest.current.noClick === true;
+          },
+          get required() {
+            return latest.current.required === true;
+          },
+        }
       ),
-    [add, getSnapshot, sourceAccept, subscribe, disabled, noClick, required]
+    [add, getSnapshot, sourceAccept, subscribe]
   );
 
   const { input, root, state } = useSyncExternalStore(
@@ -267,7 +277,7 @@ export const useDropzone = (
     isDragging: state === "dragging",
     open: zone.open,
     rootProps:
-      zone.pick === null
+      options.noClick === true
         ? dropProps
         : {
             ...dropProps,

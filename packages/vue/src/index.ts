@@ -108,7 +108,11 @@ export const useDropzone = (
 ) => {
   const zone = createDropzone(uploader, options);
   const snapshot = shallowRef(zone.getSnapshot());
-  const listeners = toHandlers({ ...zone.root, ...zone.pick });
+
+  const listeners = toHandlers(
+    options.noClick === true ? zone.root : { ...zone.root, ...zone.pick }
+  );
+
   let stop: (() => void) | null = null;
 
   const sync = () => {

@@ -4,7 +4,7 @@
 
 ## Shape
 
-`createDropzone(uploader, options)` returns a controller with two halves: data that changes, and behavior that does not.
+`createDropzone(uploader, options)` returns a controller with two halves: data that changes, and behavior that does not. The controller reads `options` each time the snapshot or a handler needs it, so a binding passes one object whose fields always hold the current props, and the controller and its open pickers live as long as the binding stays mounted.
 
 ```ts
 type DropState = "idle" | "dragging" | "disabled"
@@ -26,14 +26,14 @@ interface Dropzone {
   getSnapshot(): DropzoneSnapshot                   // same object until something in it changes
   subscribe(listener: () => void): () => void       // drag changes and uploader changes; the last unsubscribe ends the pickers
   root: { dragenter; dragover; dragleave; drop }    // stable drop handlers, on every root
-  pick: { click; keydown; keyup } | null            // stable picker handlers, null with noClick
+  pick: { click; keydown; keyup }                   // stable picker handlers, inert with noClick
   input: { change }                                 // stable handler
   paste(event: PasteEventLike): void                // adds clipboard files, inert while disabled
   open(): void                                      // the picker, unless disabled
 }
 ```
 
-The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots, and `pick` is `null` without one. With `noClick` the root is a drop target with `data-state`, nothing more. `input.disabled` is the `disabled` option.
+The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots. The `pick` handlers do nothing while `noClick` or `disabled` is set, and the bindings and `dropzone()` attach them only to a click root. With `noClick` the root is a drop target with `data-state`, nothing more. `input.disabled` is the `disabled` option. The snapshot is the same object until one of its values changes, including an option.
 
 The input attributes come from the uploader: `accept` is `uploader.sourceAccept`, else the route config's patterns, joined with commas; `multiple` is `maxFiles !== 1`; `required` is the `required` option while the uploader lists no file. Before the config loads, `accept` is empty and `multiple` is true.
 
@@ -59,7 +59,7 @@ The controller keeps one number, the drag depth. `state` is derived from it and 
 
 ## Picker
 
-`openPicker(uploader, { signal })` appends a visually hidden `<input type="file">` with the current `accept` and `multiple` to `document.body`, clicks it, and adds what the user picks. The input stays in the document while the dialog is open, because a detached input can be garbage-collected before the user picks (Chromium, WebKit bug 201289). It is removed on `change`, on `cancel`, or when `signal` aborts; after an abort, a pick adds nothing. The picker's own click stops at the picker, so a dropzone on `document.body` or any ancestor never reopens it. A browser that refuses an open (no user activation, or a second open while a dialog shows) fires neither `change` nor `cancel`, so that hidden, unnamed input stays until the signal aborts. The controller's `open()` calls it unless the dropzone is disabled, and the root's click, Enter and Space call `open()`, as does a binding's `open`. The controller passes its own signal, which it aborts when its last subscriber leaves and replaces on the next subscribe. Every binding and `dropzone()` subscribe while mounted, so unmount ends every picker the dropzone opened and React StrictMode's unsubscribe and resubscribe leave `open()` working. The rendered input is not the picker. Its jobs are the browser's `required` check, which needs a focusable input in the form, and its own `change` for a `<label>` that targets it. Its value is cleared after each change, so `required` follows the uploader alone.
+`openPicker(uploader, { signal })` appends a visually hidden `<input type="file">` with the current `accept` and `multiple` to `document.body`, clicks it, and adds what the user picks. The input stays in the document while the dialog is open, because a detached input can be garbage-collected before the user picks (Chromium, WebKit bug 201289). It is removed on `change`, on `cancel`, or when `signal` aborts; after an abort, a pick adds nothing. The picker's own click stops at the picker, so a dropzone on `document.body` or any ancestor never reopens it. A browser that refuses an open (no user activation, or a second open while a dialog shows) fires neither `change` nor `cancel`, so that hidden, unnamed input stays until the signal aborts. The controller's `open()` calls it unless the dropzone is disabled, and a pick that arrives while the dropzone is disabled adds nothing, like a `change` on the rendered input. The picker stays open across option changes, so `useDropzone(uploader, { disabled: uploader.status === "busy" })` keeps a selection made after the upload ends. and the root's click, Enter and Space call `open()`, as does a binding's `open`. The controller passes its own signal, which it aborts when its last subscription ends and replaces on the next subscribe. Each `subscribe` call is its own subscription, so one listener subscribed twice keeps the pickers until both end. Every binding and `dropzone()` subscribe while mounted, so unmount ends every picker the dropzone opened and React StrictMode's unsubscribe and resubscribe leave `open()` working. The rendered input is not the picker. Its jobs are the browser's `required` check, which needs a focusable input in the form, and its own `change` for a `<label>` that targets it. Its value is cleared after each change, so `required` follows the uploader alone.
 
 ## Folder drops
 

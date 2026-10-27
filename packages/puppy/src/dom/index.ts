@@ -78,7 +78,7 @@ export const dropzone = (
   element.addEventListener("dragleave", zone.root.dragleave, on);
   element.addEventListener("drop", zone.root.drop, on);
 
-  if (zone.pick !== null) {
+  if (options.noClick !== true) {
     element.addEventListener("click", zone.pick.click, on);
     element.addEventListener("keydown", zone.pick.keydown, on);
     element.addEventListener("keyup", zone.pick.keyup, on);

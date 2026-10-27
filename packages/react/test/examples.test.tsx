@@ -152,6 +152,17 @@ const fileStates = (container: Element) =>
 const pickers = () =>
   document.body.querySelectorAll(':scope > input[type="file"]').length;
 
+const pickFile = (name: string) => {
+  const picker = find(
+    document.body,
+    ':scope > input[type="file"]',
+    HTMLInputElement
+  );
+
+  picker.files = transferOf([png(name)]).files;
+  picker.dispatchEvent(new Event("change"));
+};
+
 const avatarRefs = (container: Element) =>
   Array.from(
     container.querySelectorAll<HTMLInputElement>('input[name="avatar"]'),
@@ -715,6 +726,62 @@ describe("lifecycle", () => {
       }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
 
       expect(log.inputs).toStrictEqual([{ ticketId: "t-1" }]);
+    })
+  );
+
+  it.live("keeps an open picker's selection when the options change", () =>
+    Effect.gen(function* optionsChange() {
+      const config = yield* server.avatarConfig;
+      const opens: (() => void)[] = [];
+
+      interface Flags {
+        readonly disabled: boolean;
+        readonly noClick: boolean;
+        readonly required: boolean;
+      }
+
+      const Zone = (flags: Flags) => {
+        const uploader = useUploader(createClient<UploadRouter>().avatar, {
+          config,
+        });
+
+        const dz = useDropzone(uploader, flags);
+
+        opens.push(dz.open);
+
+        return (
+          <div {...dz.rootProps}>
+            <input {...dz.inputProps} />
+            <p>{uploader.files.map((file) => file.name).join(",")}</p>
+          </div>
+        );
+      };
+
+      const off = { disabled: false, noClick: false, required: false };
+      const { container, rerender } = yield* mount(<Zone {...off} />);
+
+      const rootOf = () => find(container, "div", HTMLDivElement).dataset.state;
+
+      opens.at(-1)?.();
+      rerender(<Zone disabled noClick required />);
+      const whileDisabled = [rootOf(), pickers()];
+
+      pickFile("off.png");
+      opens.at(-1)?.();
+      rerender(<Zone disabled={false} noClick required />);
+      opens.at(-1)?.();
+      rerender(<Zone {...off} />);
+      pickFile("on.png");
+
+      const listed = yield* eventually(
+        () => container.textContent,
+        (text) => text === "on.png"
+      );
+
+      expect([whileDisabled, [rootOf(), pickers(), listed]]).toStrictEqual([
+        ["disabled", 1],
+        ["idle", 0, "on.png"],
+      ]);
     })
   );
 
