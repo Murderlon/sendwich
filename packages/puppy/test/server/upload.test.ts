@@ -420,6 +420,50 @@ describe("handler PUT", () => {
       })
   );
 
+  it.effect.each([
+    ["before the first byte", []],
+    ["after the first chunk", [png]],
+  ] as const)(
+    "answers too_large with a BODY_SIZE_LIMIT hint when the host refuses the body %s",
+    ([, chunks]) =>
+      Effect.gen(function* hostLimit() {
+        const { call, grant, probe } = setup();
+        const file = yield* grant();
+
+        const refused = Object.assign(
+          new Error("Content-length of 69 exceeds limit of 10 bytes."),
+          { status: 413 }
+        );
+
+        const response = yield* call(
+          new Request(new URL(file.target.url, origin), {
+            body: new ReadableStream({
+              start: (controller) => {
+                for (const chunk of chunks) {
+                  controller.enqueue(chunk);
+                }
+
+                controller.error(refused);
+              },
+            }),
+            duplex: "half",
+            headers: { origin, "x-puppy-token": file.token },
+            method: "PUT",
+          })
+        );
+
+        expect(response.status).toBe(413);
+        expect(response.body).toEqual({
+          code: "too_large",
+          hint: "BODY_SIZE_LIMIT",
+          message:
+            "The server framework refused the body before puppy read it: Content-length of 69 exceeds limit of 10 bytes. Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.",
+          retryable: false,
+        });
+        expect(probe.puts.filter(objectKey)).toEqual([]);
+      })
+  );
+
   it.effect("refuses a token on another route or from a foreign Origin", () =>
     Effect.gen(function* tokenBinding() {
       const { call, counts, grant } = setup();

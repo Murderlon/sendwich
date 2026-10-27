@@ -76,7 +76,11 @@ export class ShortBody extends Data.TaggedError("ShortBody")<{
   readonly received: number;
 }> {}
 
-export type BodyFault = BodyTooLarge | ShortBody;
+export class HostRefusedBody extends Data.TaggedError("HostRefusedBody")<{
+  readonly reason: string;
+}> {}
+
+export type BodyFault = BodyTooLarge | ShortBody | HostRefusedBody;
 
 export class TypeMismatch extends Data.TaggedError("TypeMismatch")<{
   readonly declared: string;
@@ -131,6 +135,7 @@ export type UploadFailure =
   | OriginRejected
   | BodyTooLarge
   | ShortBody
+  | HostRefusedBody
   | TypeMismatch
   | FileRefused
   | StorageFailure
@@ -176,6 +181,11 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
     new PuppyError("server", undefined, { cause: error.cause }),
   HookRejected: (error) =>
     new PuppyError(error.code, error.message, { field: error.field }),
+  HostRefusedBody: (error) =>
+    new PuppyError(
+      "too_large",
+      `The server framework refused the body before puppy read it: ${error.reason} Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.`
+    ),
   KeyTaken: (error) => new AlreadyExists(error.key),
   OriginRejected: (error) =>
     new PuppyError(

@@ -261,7 +261,16 @@ const errorResponse = (
     const retryable = errorPolicy[error.code].retryable && !isCollision(cause);
 
     if (errorPolicy[error.code].carries !== "data") {
-      return Response.json(errorBody(error, retryable), { headers, status });
+      const hint = Cause.findErrorOption(cause).pipe(
+        Option.exists(Predicate.isTagged("HostRefusedBody"))
+      )
+        ? { hint: "BODY_SIZE_LIMIT" as const }
+        : {};
+
+      return Response.json(
+        { ...errorBody(error, retryable), ...hint },
+        { headers, status }
+      );
     }
 
     const data = yield* router.puppy.formatError(error);

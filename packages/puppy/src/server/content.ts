@@ -2,6 +2,7 @@ import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -12,6 +13,7 @@ import { lookupType, sniff, sniffLength } from "#protocol";
 import type { BodyFault, RejectionCode } from "./failures.js";
 import {
   BodyTooLarge,
+  HostRefusedBody,
   ShortBody,
   StorageFailure,
   TypeMismatch,
@@ -89,7 +91,11 @@ const openReader = (body: ReadableStream<Uint8Array> | null) =>
 const checkedBody = Effect.fnUntraced(function* checkBody(
   file: TokenFile,
   body: ReadableStream<Uint8Array> | null
-): Effect.fn.Return<CheckedBody, TypeMismatch | ShortBody, Scope.Scope> {
+): Effect.fn.Return<
+  CheckedBody,
+  TypeMismatch | ShortBody | HostRefusedBody,
+  Scope.Scope
+> {
   const reader = yield* openReader(body);
   const fault = yield* Ref.make(Option.none<BodyFault>());
   const ahead: Uint8Array[] = [];
@@ -97,7 +103,12 @@ const checkedBody = Effect.fnUntraced(function* checkBody(
   let received = 0;
 
   const readSource = Effect.tryPromise({
-    catch: () => new ShortBody({ expected: file.size, received: read }),
+    catch: (cause) =>
+      Predicate.hasProperty(cause, "status") && cause.status === 413
+        ? new HostRefusedBody({
+            reason: cause instanceof Error ? cause.message : "it answered 413.",
+          })
+        : new ShortBody({ expected: file.size, received: read }),
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the reader's Promise to tryPromise
     try: () => reader.read(),
   }).pipe(
@@ -153,7 +164,7 @@ const checkedBody = Effect.fnUntraced(function* checkBody(
 
     return queued === undefined ? readSource : Effect.succeedSome(queued);
   }).pipe(
-    Effect.catchTag("ShortBody", record),
+    Effect.catchTags({ HostRefusedBody: record, ShortBody: record }),
     Effect.flatMap(
       Option.match({
         onNone: () =>
@@ -222,6 +233,7 @@ export const publishHandler = (
           rejected(
             Match.valueTags(problem, {
               BodyTooLarge: (): RejectionCode => "too_large",
+              HostRefusedBody: (): RejectionCode => "too_large",
               ShortBody: (): RejectionCode => "bad_input",
             })
           ),
@@ -268,6 +280,7 @@ export const verifyObject = (
       const prefix = yield* checkedBody(file, object.body).pipe(
         Effect.as(true),
         Effect.catchTags({
+          HostRefusedBody: () => Effect.succeed(false),
           ShortBody: () => Effect.succeed(false),
           TypeMismatch: () => Effect.succeed(false),
         })
