@@ -10,6 +10,7 @@ const { positionals, values } = parseArgs({
     click: { multiple: true, type: "string" },
     list: { default: "#attachments-files", type: "string" },
     "offline-ms": { type: "string" },
+    ready: { type: "string" },
     out: { default: ".", type: "string" },
     target: { default: "#attachments-drop", type: "string" },
     "timeout-ms": { default: "30000", type: "string" },
@@ -40,6 +41,10 @@ const page = await context.newPage();
 page.on("console", (message) => say(`console ${message.type()}: ${message.text()}`));
 page.on("pageerror", (error) => say(`pageerror ${error.message}`));
 await page.goto(values.url ?? "http://localhost:5173");
+
+if (values.ready !== undefined) {
+  await page.locator(values.ready).waitFor({ state: "attached" });
+}
 say(`opened ${await page.title()}`);
 
 for (const selector of values.click ?? []) {

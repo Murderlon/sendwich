@@ -1,0 +1,17 @@
+{
+  "name": "playground-vue",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "typecheck": "nuxt prepare && tsc --noEmit -p .nuxt/tsconfig.app.json && tsc --noEmit -p .nuxt/tsconfig.server.json && tsc --noEmit -p .nuxt/tsconfig.shared.json && tsc --noEmit -p .nuxt/tsconfig.node.json"
+  },
+  "dependencies": {
+    "@puppy/vue": "workspace:*",
+    "effect": "catalog:",
+    "nuxt": "catalog:",
+    "puppy": "workspace:*",
+    "vue": "catalog:"
+  }
+}
