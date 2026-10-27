@@ -46,8 +46,13 @@ const { rootProps, inputProps, open } = useDropzone(uploader, { paste: true, noC
 Shape:
 
 ```ts
-useUploader(route, options) → Reactive<UploaderSnapshot> & { add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections }
+useUploader(route, options) → Reactive<UploaderSnapshot> & {
+  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections,
+  getSnapshot, subscribe, sourceAccept                 // the store's read side, never destroy
+}
 useDropzone(uploader, opts) → { rootProps: ComputedRef, inputProps: ComputedRef, isDragging: Ref<boolean>, open }
+// uploader: anything with add, getSnapshot, subscribe and sourceAccept, so a module-scope uploader works too
+// paste: true listens on the document; disabled turns paste and open off
 ```
 
 Nuxt uses the same composables. A later `@puppy/nuxt` module could auto-import them and register `server/api/upload.ts`.

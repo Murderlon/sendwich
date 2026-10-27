@@ -90,6 +90,8 @@ uploader.subscribe(({ files }) => {
 })
 ```
 
+`dropzone(el, uploader, { paste: true })` attaches the dropzone's own paste handler to the document instead: it adds clipboard files the same way, but not while the dropzone is `disabled`. `paste: true` means this in every binding.
+
 The same dropzone contract holds in every binding:
 
 ```ts

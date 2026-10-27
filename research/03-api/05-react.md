@@ -93,9 +93,11 @@ export function TicketAttachments({ ticketId }: { ticketId: string }) {
 
 ```ts
 useUploader(route, options) → UploaderSnapshot & {
-  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections   // stable identities
+  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections,  // stable identities
+  getSnapshot, subscribe, sourceAccept                                                    // the store's read side, never destroy
 }
 useDropzone(uploader, { paste?, required?, disabled?, noClick? }) → { rootProps, inputProps, isDragging, open }
+// paste: true listens on the document; disabled turns paste and open off
 ```
 
 **Pros**

@@ -83,7 +83,7 @@ Every PUT logs `puts in flight <n>` in `harness.log` as it reaches the router, s
 
 3. Build the driver: `.claude/skills/verify/browser.sh "$S"`. It installs the catalog's `playwright` into `$S/browser`, runs `playwright install chromium`, and copies `browser/drive.mts.tmpl` to `$S/browser/drive.mts`. Ready on `driver ready in <dir>`.
 
-The page has an Attachments section (a click-root dropzone `#attachments-drop` wrapping a `required` file input inside a form with a Save button, paste on the document, list `#attachments-files`) and an Avatar section on the PNG-only route (a `noClick` root `#avatar-drop` with its own `browse` button, list `#avatar-files`). Both upload on add. Each list item carries `data-state` and shows the name, the `relativePath`, the status, and Retry for a failed file. Rejections and batch errors render as `role="alert"`. The Profile photo section `#profile-drop` (list `#profile-files`) resizes any image to a 512 px WebP with `resizeImage` and shows a `preview: true` object URL. The Gallery section `#gallery-drop` (list `#gallery-files`) shows `preview: { size: 320 }` thumbnails. Each item with a preview renders an `img.preview`, and every item shows its current type and byte size in a `small`. The Detach bindings button `#detach` calls every cleanup.
+The page has an Attachments section (a click-root dropzone `#attachments-drop` wrapping a `required` file input inside a form with a Save button, `paste: true` on the dropzone, so paste on the document, list `#attachments-files`) and an Avatar section on the PNG-only route (a `noClick` root `#avatar-drop` with its own `browse` button, list `#avatar-files`). Both upload on add. Each list item carries `data-state` and shows the name, the `relativePath`, the status, and Retry for a failed file. Rejections and batch errors render as `role="alert"`. The Profile photo section `#profile-drop` (list `#profile-files`) resizes any image to a 512 px WebP with `resizeImage` and shows a `preview: true` object URL. The Gallery section `#gallery-drop` (list `#gallery-files`) shows `preview: { size: 320 }` thumbnails. Each item with a preview renders an `img.preview`, and every item shows its current type and byte size in a `small`. The Detach bindings button `#detach` calls every cleanup.
 
 ```sh
 cd "$S/browser"
@@ -116,7 +116,7 @@ cd examples/playground-svelte
 BODY_SIZE_LIMIT=Infinity PORT=4173 HOST=127.0.0.1 node build &   # drop BODY_SIZE_LIMIT for adapter-node's 512K default
 ```
 
-`/` renders the 07-svelte.md example: a click-root `.drop` with paste on the root, a list whose items carry `data-state` and a `.status` line (`<status>: <code> (<hint>), <message>` when failed), Cancel, Retry, Remove, and Upload. The "Show the uploader" checkbox unmounts it. `/two` renders two uploaders. For SSR hydration warnings use `pnpm exec vite dev --port 5174 --host 127.0.0.1`; production builds never print them.
+`/` renders the 07-svelte.md example: a click-root `.drop` with paste on the document, `preview: true` and `resizeImage({ maxWidth: 2048 })`, a list whose items carry `data-state` and a `.status` line (`<status>: <code> (<hint>), <message>` when failed), Cancel, Retry, Remove, and Upload. The "Show the uploader" checkbox unmounts it. `/two` renders two uploaders. For SSR hydration warnings use `pnpm exec vite dev --port 5174 --host 127.0.0.1`; production builds never print them.
 
 ### Vue playground (Nuxt)
 
@@ -129,7 +129,7 @@ timeout 60 sh -c 'until grep -q "Ready in" "$1/nuxt.log"; do sleep 0.5; done' sh
 ```
 
 - The page is server-rendered. Pass `--ready "[data-hydrated=true]"` to `drive.mts` so it acts only after hydration. A drop before hydration lands on inert server HTML.
-- Attachments (`#attachments-drop`, list `#attachments-files`) is the 06-vue.md example: a `noClick` root with its own `browse` button, paste on the document, captions, Cancel, Retry, and an Upload button (no auto upload). The Ticket field changes the `input` read at upload time. "Unmount attachments" toggles the component. Avatar (`#avatar-drop`, list `#avatar-files`) is a click root on the PNG-only route with auto upload.
+- Attachments (`#attachments-drop`, list `#attachments-files`) is the 06-vue.md example: a `noClick` root with its own `browse` button, paste on the document, captions, Cancel, Retry, and an Upload button (no auto upload). The Ticket field changes the `input` read at upload time. "Unmount attachments" toggles the component. Avatar (`#avatar-drop`, list `#avatar-files`) is a click root on an `image/*` route with auto upload that resizes to a 512 px WebP and shows the `preview: true` image inside the root.
 - A file whose name contains `flaky` fails its first three PUTs with a 500, one more than the default retry budget, so it ends `failed` with Retry, and Retry completes it.
 - `puppy uploaded attachments <name> ticket=<id> caption=<caption>` lines in `nuxt.log` are the server's record.
 

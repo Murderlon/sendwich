@@ -42,9 +42,20 @@
 Shape:
 
 ```ts
-createUploader(route, options) → object with $state-backed getters (files, rejections, error, status, progress, refs) + methods
-dropzone(uploader, opts) → Attachment     // drag/drop, paste, keyboard, data-state on the element
-fileInput(uploader) → Attachment          // accept/multiple/required, visually hidden but focusable
+createUploader(route, options) → object with $state-backed getters (config, files, rejections, error, status, progress, refs)
+  + add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections
+  + getSnapshot, subscribe, sourceAccept     // never destroy: unmount destroys the store
+dropzone(uploader, { paste?, disabled?, noClick? }) → Attachment   // drag/drop, keyboard, data-state on the element; paste: true listens on the document
+fileInput(uploader, { required?, disabled? }) → Attachment         // accept/multiple/required, visually hidden but focusable
+```
+
+A `noClick` root has no `open`. Its button calls `openPicker` from `puppy/dom`, which takes the Svelte uploader as it is. A pick that lands after unmount is ignored, because unmount destroys the uploader. Pass `{ signal }` to end the picker sooner.
+
+```svelte
+<div {@attach dropzone(uploader, { noClick: true })} class="drop">
+  <input {@attach fileInput(uploader)} />
+  Drop files or <button type="button" onclick={() => openPicker(uploader)}>browse</button>
+</div>
 ```
 
 **Pros**
