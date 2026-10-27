@@ -431,7 +431,7 @@ const transformed = (model: Model, preparing: Preparing | undefined): Model => {
 };
 
 const granted = (model: Model, post: Authorizing | undefined): Model => {
-  const batch = model.batches.findIndex(
+  const batch = model.batches.findLastIndex(
     (sent) => sent.join(",") === post?.names.join(",")
   );
 
@@ -1093,6 +1093,20 @@ const examples: (readonly [Sequence])[] = [
       transform: false,
     },
   ]),
+  [
+    {
+      commands: [
+        { files: ["ok", "size"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind: "authorize", pick: 0 },
+        { kind: "server", pick: 0, status: 415 },
+        { kind: "retry", pick: 0, via: "direct" },
+        { kind: "authorize", pick: 0 },
+      ],
+      held: false,
+      transform: false,
+    },
+  ],
 ];
 
 interface Job {
