@@ -494,7 +494,15 @@ export const openStore = Effect.fnUntraced(function* openStore(
       try: (signal) => Promise.resolve(hook({ files, input, signal })),
     }).pipe(
       Effect.map((verdict) => verdict !== false),
-      Effect.tapError(() => commit((state) => unqueue(state, ids)))
+      Effect.catchTag("HookFailure", ({ cause }) =>
+        Effect.sync(() => {
+          queueMicrotask(() => {
+            throw cause;
+          });
+
+          return false;
+        })
+      )
     );
   };
 
@@ -793,12 +801,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromiseWith's Promise to the caller
     upload: () =>
       Effect.runPromiseWith(services)(
-        withSignal(
-          store.upload.pipe(
-            Effect.catchTag("HookFailure", ({ cause }) => Effect.die(cause))
-          ),
-          destroyed.signal
-        )
+        withSignal(store.upload, destroyed.signal)
       ),
   };
 

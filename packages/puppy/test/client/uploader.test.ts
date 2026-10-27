@@ -1302,6 +1302,61 @@ describe("upload.<route>.uploader", () => {
   );
 
   it.effect(
+    "cancels the batch and rethrows in a microtask when onBeforeUpload throws, and still resolves upload()",
+    () =>
+      Effect.gen(function* throwingBeforeUpload() {
+        const thrown: unknown[] = [];
+        const scheduled = globalThis.queueMicrotask;
+
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi
+              .spyOn(globalThis, "queueMicrotask")
+              .mockImplementation((task) => {
+                scheduled(() => {
+                  const ran = Result.try(task);
+
+                  if (Result.isFailure(ran)) {
+                    thrown.push(ran.failure);
+                  }
+                });
+              })
+          ),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+            })
+        );
+
+        const broke = new Error("the confirm dialog broke");
+        const { upload } = setup();
+
+        const uploader = upload.gallery.uploader({
+          onBeforeUpload: () => {
+            throw broke;
+          },
+        });
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const result = yield* run(uploader.upload);
+
+        yield* quiet;
+
+        expect([result.completed, result.failed, result.error]).toStrictEqual([
+          [],
+          [],
+          null,
+        ]);
+        expect(
+          uploader.getSnapshot().files.map(({ status }) => status)
+        ).toStrictEqual(["idle"]);
+        expect(thrown).toStrictEqual([broke]);
+      })
+  );
+
+  it.effect(
     "keeps a file's progress from going backwards while an automatic retry resends it",
     () =>
       Effect.gen(function* monotoneRetry() {

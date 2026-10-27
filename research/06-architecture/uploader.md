@@ -14,7 +14,7 @@ The snapshot is the `UploaderSnapshot` of `research/03-api/00-overview.md` plus 
 | `preparing` | transform done, check fails | leaves `files`, becomes a `Rejection` |
 | `preparing` | transform throws | `failed` with code `transform` |
 | `idle` | `upload()` | `queued` |
-| `queued` | `onBeforeUpload` returns `false`, or authorize fails | `idle`, and authorize sets `error` |
+| `queued` | `onBeforeUpload` returns `false` or throws, or authorize fails | `idle`, and authorize sets `error` |
 | `queued` | granted, and a slot is free | `uploading` |
 | `uploading` | retryable failure with attempts left | `uploading` again after the backoff |
 | `uploading` | PUT answers | `complete` |
@@ -65,4 +65,4 @@ The transport reports bytes per file. Those land in a map that is not part of th
 - `preview` and `sourceAccept` are left for P16 and P12, which consume them. `preview` stays `null`.
 - `maxFiles` counts every file in the list, `canceled` and `failed` ones included, until `remove` or `reset` drops them.
 - `retry(id)` re-queues any failed file except a `transform` failure, because the user asked for it. `retry()` re-queues only failures whose error is retryable.
-- `onBeforeUpload` that throws leaves the batch `idle` and rejects `upload()` with the thrown value.
+- `onBeforeUpload` that throws cancels the batch like `false`: its files go back to `idle`, `upload()` still resolves, and the thrown value is rethrown in a microtask so the developer sees it. `upload()` rejects only on `AbortError`, as 03-api documents.
