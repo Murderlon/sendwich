@@ -606,7 +606,7 @@ describe("upload.<route>.uploader", () => {
       })
   );
 
-  it.effect("emits progress at most once per 100 ms window", () =>
+  it.effect("emits progress at most once per 100 ms tick", () =>
     Effect.gen(function* throttleProgress() {
       const puts: Put[] = [];
       const done = yield* Deferred.make<Reply, UploadFailure>();
@@ -645,15 +645,15 @@ describe("upload.<route>.uploader", () => {
       };
 
       report(100);
-      expect(loaded).toStrictEqual([0, 100]);
+      expect(loaded).toStrictEqual([0]);
 
       yield* TestClock.adjust("100 millis");
       report(1100);
-      expect(loaded).toStrictEqual([0, 100, 1000]);
+      expect(loaded).toStrictEqual([0, 1000]);
 
       yield* TestClock.adjust("100 millis");
       yield* TestClock.adjust("100 millis");
-      expect(loaded).toStrictEqual([0, 100, 1000, 2000]);
+      expect(loaded).toStrictEqual([0, 1000, 2000]);
       expect(uploader.getSnapshot().progress).toMatchObject({
         loaded: 2000,
         percent: 100,
@@ -1410,6 +1410,7 @@ describe("upload.<route>.uploader", () => {
         resent.put.onLoaded(500);
         yield* TestClock.adjust("100 millis");
         resent.put.onLoaded(2000);
+        yield* TestClock.adjust("100 millis");
         yield* Deferred.succeed(resent.done, {
           etag: null,
           status: 200,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { createClient } from "puppy/client";
 import type { Progress } from "puppy/client";
@@ -344,12 +345,13 @@ describe("upload.<route>.upload", () => {
       })
   );
 
-  it.effect(
+  it.live(
     "reports upload progress through XMLHttpRequest when the platform has one",
     () =>
       Effect.gen(function* uploadWithXhr() {
         const { fetch, router } = setup();
         const progress: number[] = [];
+        const loads: (() => void)[] = [];
 
         class FakeXhr {
           status = 0;
@@ -399,7 +401,7 @@ describe("upload.<route>.upload", () => {
               .then((text) => {
                 this.responseText = text;
                 this.listeners.get("progress")?.(body.size / 2);
-                this.listeners.get("load")?.(0);
+                loads.push(() => this.listeners.get("load")?.(0));
               });
           }
 
@@ -411,15 +413,24 @@ describe("upload.<route>.upload", () => {
         vi.stubGlobal("XMLHttpRequest", FakeXhr);
         vi.stubGlobal("fetch", fetch);
 
-        const result = yield* run(
-          createClient<typeof router>({ url: endpoint }).avatar.upload,
-          [pngFile()],
-          {
-            onProgress: ({ percent }) => {
-              progress.push(percent);
-            },
-          }
-        ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
+        const uploading = yield* Effect.forkChild(
+          run(
+            createClient<typeof router>({ url: endpoint }).avatar.upload,
+            [pngFile()],
+            {
+              onProgress: ({ percent }) => {
+                progress.push(percent);
+              },
+            }
+          ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())))
+        );
+
+        yield* Effect.repeat(Effect.sleep("5 millis"), {
+          until: () => progress.length === 1,
+        });
+        loads[0]?.();
+
+        const result = yield* Fiber.join(uploading);
 
         expect(result.completed).toHaveLength(1);
         expect(progress).toStrictEqual([50, 100]);
