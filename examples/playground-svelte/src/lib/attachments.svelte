@@ -39,5 +39,5 @@
 
 <style>
   .drop { border: 2px dashed #888; padding: 1rem; margin: 0.5rem 0; }
-  .drop[data-state="dragging"] { background: #e8f0ff; border-color: #36c; }
+  .drop:global([data-state="dragging"]) { background: #e8f0ff; border-color: #36c; }
 </style>

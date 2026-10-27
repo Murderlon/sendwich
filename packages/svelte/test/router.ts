@@ -35,4 +35,5 @@ export type UploadRouter = typeof uploadRouter;
 export interface FixtureProps {
   readonly ticketId: string;
   readonly config?: RestrictionConfig;
+  readonly disabled?: boolean;
 }

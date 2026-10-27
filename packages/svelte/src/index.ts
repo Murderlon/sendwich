@@ -24,7 +24,9 @@ export const dropzone =
   ): Attachment<HTMLElement> =>
   (element) => {
     const stopDrop = attachDropzone(element, uploader, options);
-    const stopPaste = pastes ? paste(element, uploader) : null;
+
+    const stopPaste =
+      pastes && options.disabled !== true ? paste(element, uploader) : null;
 
     return () => {
       stopDrop();

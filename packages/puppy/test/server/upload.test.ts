@@ -421,14 +421,16 @@ describe("handler PUT", () => {
   );
 
   it.effect.each([
-    ["before the first byte", []],
-    ["after the first chunk", [png]],
+    ["before the first byte", [], 1, 0],
+    ["after the first chunk", [png], 2, 1],
   ] as const)(
-    "answers too_large with a BODY_SIZE_LIMIT hint when the host refuses the body %s",
-    ([, chunks]) =>
+    "answers too_large with a BODY_SIZE_LIMIT hint and publishes nothing when the host refuses the body %s",
+    ([, chunks, reads, attempts]) =>
       Effect.gen(function* hostLimit() {
-        const { call, grant, probe } = setup();
+        const { call, grant, probe, storage } = setup();
         const file = yield* grant();
+        const pending = [...chunks];
+        let pulls = 0;
 
         const refused = Object.assign(
           new Error("Content-length of 69 exceeds limit of 10 bytes."),
@@ -438,12 +440,15 @@ describe("handler PUT", () => {
         const response = yield* call(
           new Request(new URL(file.target.url, origin), {
             body: new ReadableStream({
-              start: (controller) => {
-                for (const chunk of chunks) {
+              pull: (controller) => {
+                pulls += 1;
+                const chunk = pending.shift();
+
+                if (chunk === undefined) {
+                  controller.error(refused);
+                } else {
                   controller.enqueue(chunk);
                 }
-
-                controller.error(refused);
               },
             }),
             duplex: "half",
@@ -460,7 +465,16 @@ describe("handler PUT", () => {
             "The server framework refused the body before puppy read it: Content-length of 69 exceeds limit of 10 bytes. Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.",
           retryable: false,
         });
-        expect(probe.puts.filter(objectKey)).toEqual([]);
+        expect([pulls, probe.puts.filter(objectKey).length]).toEqual([
+          reads,
+          attempts,
+        ]);
+        expect(
+          yield* Effect.promise(
+            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
+            () => storage.head(`avatars/u1/${file.id}.png`)
+          )
+        ).toBeNull();
       })
   );
 

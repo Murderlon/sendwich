@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { flushSync, hydrate, mount, unmount } from "svelte";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
@@ -120,13 +119,26 @@ const drop = (files: readonly File[]) => {
   );
 };
 
-const mounted = () => {
-  const props = $state({ ticketId: "T-1" });
+const pasteFiles = (files: readonly File[]) => {
+  one(".drop", HTMLElement).dispatchEvent(
+    new ClipboardEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: transferOf(files),
+    })
+  );
+};
+
+const mounted = (disabled = false) => {
+  const props = $state({ disabled, ticketId: "T-1" });
   const exposed: AttachmentsUploader[] = [];
 
   const component = mount(Attachments, {
     props: {
       config,
+      get disabled() {
+        return props.disabled;
+      },
       expose: (uploader: AttachmentsUploader) => {
         exposed.push(uploader);
       },
@@ -237,16 +249,10 @@ describe("@puppy/svelte", () => {
     Effect.gen(function* pasteRefused() {
       const { component } = mounted();
 
-      one(".drop", HTMLElement).dispatchEvent(
-        new ClipboardEvent("paste", {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: transferOf([
-            new File(["hi"], "notes.txt", { type: "text/plain" }),
-            png("pasted.png"),
-          ]),
-        })
-      );
+      pasteFiles([
+        new File(["hi"], "notes.txt", { type: "text/plain" }),
+        png("pasted.png"),
+      ]);
       yield* until(() => all("li").length === 1);
       flushSync();
 
@@ -258,6 +264,39 @@ describe("@puppy/svelte", () => {
       ).toStrictEqual([
         "notes.txt is not an accepted type. Accepted types: image/*, application/pdf.",
       ]);
+
+      yield* browser.unmount(component);
+    })
+  );
+
+  it.live("takes pasted files only while the dropzone is enabled", () =>
+    Effect.gen(function* pasteWhileEnabled() {
+      const { component, props, uploader } = mounted(true);
+      const root = one(".drop", HTMLElement);
+
+      pasteFiles([png("while-disabled.png")]);
+      yield* Effect.sleep("50 millis");
+      flushSync();
+      expect([root.dataset.state, uploader.files.length]).toStrictEqual([
+        "disabled",
+        0,
+      ]);
+
+      props.disabled = false;
+      flushSync();
+      pasteFiles([png("enabled.png")]);
+      yield* until(() => uploader.files.length === 1);
+
+      props.disabled = true;
+      flushSync();
+      pasteFiles([png("disabled-again.png")]);
+      yield* Effect.sleep("50 millis");
+      flushSync();
+
+      expect([
+        one(".drop", HTMLElement).dataset.state,
+        uploader.files.map((file) => file.name),
+      ]).toStrictEqual(["disabled", ["enabled.png"]]);
 
       yield* browser.unmount(component);
     })
@@ -304,40 +343,37 @@ describe("@puppy/svelte", () => {
     })
   );
 
-  it.live("destroys the uploader when the component unmounts", () =>
-    Effect.gen(function* destroyOnUnmount() {
-      const { component, uploader } = mounted();
+  it.live(
+    "destroys the uploader on unmount mid-upload and leaves the click's upload() pending without an unhandled rejection",
+    () =>
+      Effect.gen(function* destroyOnUnmount() {
+        const { component, uploader } = mounted();
+        const unhandled: unknown[] = [];
 
-      drop([png("held.png")]);
-      yield* until(() => all("li").length === 1);
-      yield* browser.holdPosts;
+        const record = (event: PromiseRejectionEvent) => {
+          unhandled.push(event.reason);
+        };
 
-      const settled = yield* Effect.forkChild(
-        Effect.tryPromise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
-          () => uploader.upload()
-        ).pipe(
-          Effect.match({
-            onFailure: ({ cause }) =>
-              cause instanceof Error ? cause.name : "rejected",
-            onSuccess: () => "resolved",
-          })
-        ),
-        { startImmediately: true }
-      );
+        globalThis.addEventListener("unhandledrejection", record);
 
-      yield* until(() => uploader.status === "busy");
-      flushSync();
-      expect(uploadButton().disabled).toBe(true);
+        drop([png("held.png")]);
+        yield* until(() => all("li").length === 1);
+        yield* browser.holdPosts;
+        yield* browser.click(uploadButton());
+        yield* until(() => uploader.status === "busy");
+        flushSync();
+        expect(uploadButton().disabled).toBe(true);
 
-      yield* browser.unmount(component);
+        yield* browser.unmount(component);
+        uploader.add([png("after-unmount.png")]);
+        yield* Effect.sleep("300 millis");
+        globalThis.removeEventListener("unhandledrejection", record);
 
-      expect(
-        yield* Fiber.join(settled).pipe(
-          Effect.timeout("2 seconds"),
-          Effect.orElseSucceed(() => "still pending")
-        )
-      ).toBe("AbortError");
-    })
+        expect([
+          unhandled,
+          uploader.getSnapshot().status,
+          uploader.getSnapshot().files.map((file) => file.name),
+        ]).toStrictEqual([[], "busy", ["held.png"]]);
+      })
   );
 });

@@ -4,7 +4,7 @@
   import { upload } from "./upload.js"
   import type { AttachmentsUploader } from "./upload.js"
 
-  let { ticketId, config, expose }: FixtureProps & {
+  let { ticketId, config, disabled = false, expose }: FixtureProps & {
     expose?: (uploader: AttachmentsUploader) => void
   } = $props()
 
@@ -16,7 +16,7 @@
   expose?.(uploader)
 </script>
 
-<div {@attach dropzone(uploader, { paste: true })} class="drop">
+<div {@attach dropzone(uploader, { disabled, paste: true })} class="drop">
   <input {@attach fileInput(uploader)} />
   Drop files or press Enter to browse
 </div>
