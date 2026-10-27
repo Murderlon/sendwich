@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useDropzone, useUploader } from "@puppy/vue";
+import { resizeImage } from "puppy/image";
 import type { RouteConfig } from "puppy/server";
 
 import { upload } from "~/lib/upload";
@@ -11,6 +12,8 @@ const props = defineProps<{ config?: RouteConfig<UploadRouter>["avatar"] }>();
 const avatar = useUploader(upload.avatar, {
   autoUpload: true,
   config: props.config,
+  preview: true,
+  transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 
 const { rootProps, inputProps } = useDropzone(avatar, { required: true });
@@ -24,7 +27,7 @@ const { rootProps, inputProps } = useDropzone(avatar, { required: true });
       :src="avatar.files[0].preview"
       alt=""
     />
-    Drop a PNG, click, or press Enter
+    <span v-else>Drop a photo, click, or press Enter</span>
   </div>
   <ul id="avatar-files">
     <li v-for="f in avatar.files" :key="f.id" :data-state="f.status">

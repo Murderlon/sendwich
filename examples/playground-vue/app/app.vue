@@ -33,7 +33,7 @@ onMounted(() => {
     </section>
 
     <section aria-labelledby="avatar-title">
-      <h2 id="avatar-title">Avatar (PNG only)</h2>
+      <h2 id="avatar-title">Avatar</h2>
       <AvatarField :config="config?.avatar" />
     </section>
   </main>

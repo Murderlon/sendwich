@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createUploader, dropzone, fileInput } from "@puppy/svelte"
+  import { resizeImage } from "puppy/image"
   import type { RouteConfig } from "puppy/server"
   import { upload } from "#lib/upload.js"
   import type { UploadRouter } from "#lib/server/uploads.js"
@@ -9,6 +10,8 @@
   const uploader = createUploader(upload.attachments, {
     config,
     input: () => ({ ticketId }),
+    preview: true,
+    transform: resizeImage({ maxWidth: 2048 }),
   })
 </script>
 

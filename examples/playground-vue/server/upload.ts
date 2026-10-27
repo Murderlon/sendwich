@@ -63,7 +63,7 @@ export const uploadRouter = p.router({
       return { ticketId: claims.ticketId };
     }),
   avatar: p
-    .route({ accept: ["image/png"], maxFiles: 1, maxSize: "4MB" })
+    .route({ accept: ["image/*"], maxFiles: 1, maxSize: "4MB" })
     .authorize(() => ({ userId: "playground-user" }))
     .onUploaded(({ file }) => {
       say(`uploaded avatar ${file.name}`);
