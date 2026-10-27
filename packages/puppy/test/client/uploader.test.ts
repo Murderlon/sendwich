@@ -560,7 +560,7 @@ describe("upload.<route>.uploader", () => {
   );
 
   it.effect(
-    "destroy aborts in-flight PUTs, rejects upload() with AbortError and stops emitting",
+    "destroy aborts in-flight PUTs, leaves upload() pending and stops emitting",
     () =>
       Effect.gen(function* destroyMidUpload() {
         const signals: AbortSignal[] = [];
@@ -593,11 +593,15 @@ describe("upload.<route>.uploader", () => {
         uploader.add([pngFile("late.png")]);
         uploader.cancel();
 
-        const exit = yield* Fiber.join(done);
+        yield* quiet;
+        const later = yield* Effect.forkChild(run(uploader.upload));
 
-        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
-          name: "AbortError",
-        });
+        yield* quiet;
+
+        expect([done.pollUnsafe(), later.pollUnsafe()]).toStrictEqual([
+          undefined,
+          undefined,
+        ]);
         expect(signals.map((signal) => signal.aborted)).toStrictEqual([
           true,
           true,
@@ -1007,7 +1011,7 @@ describe("upload.<route>.uploader", () => {
   );
 
   it.effect(
-    "drops a file added while the config loads or backs off when cancel, reset or destroy runs, stops that GET and settles upload() without the config",
+    "drops a file added while the config loads or backs off when cancel, reset or destroy runs, stops that GET and settles upload() without the config unless destroyed",
     () =>
       Effect.gen(function* clearBeforeConfig() {
         const outcomes: unknown[] = [];
@@ -1053,7 +1057,14 @@ describe("upload.<route>.uploader", () => {
             config.open(null);
             uploader.add([pngFile("late.png")]);
 
-            const late = yield* Effect.exit(run(uploader.upload));
+            const lateFiber = yield* Effect.forkChild(run(uploader.upload));
+
+            yield* Effect.repeat(Effect.yieldNow, {
+              until: () =>
+                lateFiber.pollUnsafe() !== undefined || command === "destroy",
+            });
+            yield* quiet;
+            const late = lateFiber.pollUnsafe();
 
             const outcomeOf = (exit: typeof settledEarly) => {
               if (exit === undefined) {
@@ -1096,9 +1107,9 @@ describe("upload.<route>.uploader", () => {
 
         const destroyed = {
           command: "destroy",
-          early: "AbortError",
+          early: "pending",
           files: [],
-          late: "AbortError",
+          late: "pending",
           sent: ["GET"],
           uploaded: [],
         };

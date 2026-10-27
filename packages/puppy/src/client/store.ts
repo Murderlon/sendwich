@@ -746,7 +746,11 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromiseWith's Promise to the caller
     upload: () =>
       Effect.runPromiseWith(services)(
-        withSignal(store.upload, destroyed.signal)
+        withSignal(store.upload, destroyed.signal).pipe(
+          Effect.catchCause((cause) =>
+            destroyed.signal.aborted ? Effect.never : Effect.failCause(cause)
+          )
+        )
       ),
   };
 
