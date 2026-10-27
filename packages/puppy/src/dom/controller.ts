@@ -9,6 +9,7 @@ export interface DropzoneOptions {
   readonly noClick?: boolean;
   readonly disabled?: boolean;
   readonly required?: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export type DropzoneUploader = Pick<
@@ -144,10 +145,9 @@ const transferOf = (event: DragEventLike) =>
     ? event.dataTransfer
     : null;
 
-export const dropzoneController = (
+export const createDropzone = (
   uploader: DropzoneUploader,
-  options: DropzoneOptions,
-  picker: PickerOptions
+  options: DropzoneOptions = {}
 ): Dropzone => {
   const disabled = options.disabled === true;
   const listeners = new Set<() => void>();
@@ -253,7 +253,7 @@ export const dropzoneController = (
   const pick = {
     click: () => {
       if (!disabled) {
-        openPicker(uploader, picker);
+        openPicker(uploader, options);
       }
     },
     keydown: (event: KeyEventLike) => {
@@ -261,13 +261,13 @@ export const dropzoneController = (
         event.preventDefault();
 
         if (event.key === "Enter") {
-          openPicker(uploader, picker);
+          openPicker(uploader, options);
         }
       }
     },
     keyup: (event: KeyEventLike) => {
       if (own(event) && event.key === " ") {
-        openPicker(uploader, picker);
+        openPicker(uploader, options);
       }
     },
   };

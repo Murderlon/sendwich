@@ -9,7 +9,7 @@
 ```ts
 type DropState = "idle" | "dragging" | "disabled"
 
-interface DropzoneOptions { noClick?: boolean; disabled?: boolean; required?: boolean }
+interface DropzoneOptions { noClick?: boolean; disabled?: boolean; required?: boolean; signal?: AbortSignal }
 
 interface DropzoneSnapshot {
   state: DropState
@@ -73,6 +73,6 @@ The drop handler reads `webkitGetAsEntry()` and `getAsFile()` from every item wh
 
 - `createDropzone` and `openPicker` are public, so the bindings and a vanilla `noClick` button share them.
 - `dropzone` and `fileInput` take an optional third argument with the options `useDropzone` takes. `fileInput` takes `required` and `disabled`.
-- `openPicker` takes an optional `{ signal }` that ends the picker.
+- `openPicker` takes an optional `{ signal }` that ends the picker, and `createDropzone` takes the same `signal` for the pickers its root opens. A binding aborts it on unmount; `dropzone()` aborts it in its cleanup.
 - The handlers take structural event types, and the root has a `keyup` handler.
 - `uploader.add` also takes `{ file, relativePath }`, and `uploader.sourceAccept` exposes the option.

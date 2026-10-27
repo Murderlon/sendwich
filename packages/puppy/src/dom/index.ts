@@ -1,12 +1,11 @@
 import type { Uploader } from "puppy/client";
 
 import type {
-  Dropzone,
   DropzoneOptions,
   DropzoneSnapshot,
   DropzoneUploader,
 } from "./controller.js";
-import { dropzoneController } from "./controller.js";
+import { createDropzone } from "./controller.js";
 
 export type {
   ChangeEventLike,
@@ -23,12 +22,7 @@ export type {
   RootHandlers,
 } from "./controller.js";
 
-export { openPicker } from "./controller.js";
-
-export const createDropzone = (
-  uploader: DropzoneUploader,
-  options: DropzoneOptions = {}
-): Dropzone => dropzoneController(uploader, options, {});
+export { createDropzone, openPicker } from "./controller.js";
 
 const restorer = (element: Element, names: readonly string[]) => {
   const saved = names.map(
@@ -74,7 +68,7 @@ export const dropzone = (
   const restore = restorer(element, ["role", "tabindex", "data-state"]);
   const listening = new AbortController();
   const on = { signal: listening.signal };
-  const zone = dropzoneController(uploader, options, on);
+  const zone = createDropzone(uploader, { ...options, ...on });
 
   const { click, dragenter, dragleave, dragover, drop, keydown, keyup } =
     zone.root;
