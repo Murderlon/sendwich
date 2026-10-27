@@ -48,7 +48,7 @@ type VueArguments<Arguments extends readonly unknown[]> = {
   readonly [Index in keyof Arguments]: VueUploaderOptions<Arguments[Index]>;
 };
 
-export interface VueDropzoneOptions extends DropzoneOptions {
+export interface VueDropzoneOptions extends Omit<DropzoneOptions, "signal"> {
   readonly paste?: boolean;
 }
 
@@ -134,7 +134,8 @@ export const useDropzone = <Result, Meta, Data>(
     );
   }
 
-  const zone = createDropzone(store, options);
+  const picking = new AbortController();
+  const zone = createDropzone(store, { ...options, signal: picking.signal });
   const snapshot = shallowRef(zone.getSnapshot());
   const cleanups: (() => void)[] = [];
   const listeners = toHandlers(zone.root);
@@ -153,6 +154,8 @@ export const useDropzone = <Result, Meta, Data>(
   });
 
   onBeforeUnmount(() => {
+    picking.abort();
+
     for (const cleanup of cleanups.splice(0)) {
       cleanup();
     }
@@ -165,7 +168,7 @@ export const useDropzone = <Result, Meta, Data>(
     })),
     isDragging: computed(() => snapshot.value.state === "dragging"),
     open: () => {
-      openPicker(store);
+      openPicker(store, { signal: picking.signal });
     },
     rootProps: computed(() => ({ ...snapshot.value.root, ...listeners })),
   };

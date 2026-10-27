@@ -95,6 +95,8 @@ const button = (label: string) => {
   return match;
 };
 
+const pickers = () => all("body > input[type=file]").length;
+
 const states = () =>
   all("li").map((item) =>
     item instanceof HTMLElement ? item.dataset.state : null
@@ -221,6 +223,24 @@ describe("useDropzone", () => {
 
       expect(yield* Fiber.join(again)).toBeNull();
       expect(states()).toStrictEqual(["idle"]);
+    })
+  );
+
+  it.live("ends the picker that open started when the component unmounts", () =>
+    Effect.gen(function* unmountWithPickerOpen() {
+      const { app } = mounted(() =>
+        h(Attachments, { config, ticketId: "T-6" })
+      );
+
+      const chooser = yield* choosing([], 300);
+
+      found("[data-state] button").click();
+      expect(pickers()).toBe(1);
+
+      app.unmount();
+
+      expect(pickers()).toBe(0);
+      yield* Fiber.join(chooser);
     })
   );
 

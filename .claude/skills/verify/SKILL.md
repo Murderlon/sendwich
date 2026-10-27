@@ -118,6 +118,23 @@ BODY_SIZE_LIMIT=Infinity PORT=4173 HOST=127.0.0.1 node build &   # drop BODY_SIZ
 
 `/` renders the 07-svelte.md example: a click-root `.drop` with paste on the root, a list whose items carry `data-state` and a `.status` line (`<status>: <code> (<hint>), <message>` when failed), Cancel, Retry, Remove, and Upload. The "Show the uploader" checkbox unmounts it. `/two` renders two uploaders. For SSR hydration warnings use `pnpm exec vite dev --port 5174 --host 127.0.0.1`; production builds never print them.
 
+### Vue playground (Nuxt)
+
+`examples/playground-vue` is a Nuxt app with its own server: `server/api/upload.ts` mounts a puppy router (memory storage) with `router.fetch`, so it needs no harness. It imports the built `dist`, so run `pnpm build` first. Start it and wait for `Ready`:
+
+```sh
+pnpm --filter playground-vue exec nuxt dev --port 3414 --host 127.0.0.1 > "$S/nuxt.log" 2>&1 &
+echo $! > "$S/nuxt.pid"
+timeout 60 sh -c 'until grep -q "Ready in" "$1/nuxt.log"; do sleep 0.5; done' sh "$S"
+```
+
+- The page is server-rendered. Pass `--ready "[data-hydrated=true]"` to `drive.mts` so it acts only after hydration. A drop before hydration lands on inert server HTML.
+- Attachments (`#attachments-drop`, list `#attachments-files`) is the 06-vue.md example: a `noClick` root with its own `browse` button, paste on the document, captions, Cancel, Retry, and an Upload button (no auto upload). The Ticket field changes the `input` read at upload time. "Unmount attachments" toggles the component. Avatar (`#avatar-drop`, list `#avatar-files`) is a click root on the PNG-only route with auto upload.
+- A file whose name contains `flaky` fails its first three PUTs with a 500, one more than the default retry budget, so it ends `failed` with Retry, and Retry completes it.
+- `puppy uploaded attachments <name> ticket=<id> caption=<caption>` lines in `nuxt.log` are the server's record.
+
+Stop it with `kill "$(cat "$S/nuxt.pid")"`.
+
 ## Evidence
 
 Save each lane's terminal transcript, the command line, and the matching slice of `harness.log` to the evidence dir. The harness log is the side-effect record: `request` and `response` lines per call, `storage put <key>` per object, `hook onUploaded` per completed file. A claim such as "no request was sent" or "no object was published" is proved by the absence of those lines, so quote the full log for the run.
