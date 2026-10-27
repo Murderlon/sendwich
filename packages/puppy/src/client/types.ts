@@ -152,6 +152,8 @@ export type Transform = (
   context: { readonly signal: AbortSignal }
 ) => File | Blob | Promise<File | Blob>;
 
+export type PreviewOption = boolean | { readonly size: number };
+
 type InputOption<T extends RouteContract> = undefined extends T["inputIn"]
   ? { readonly input?: T["inputIn"] | (() => T["inputIn"]) }
   : { readonly input: T["inputIn"] | (() => T["inputIn"]) };
@@ -165,6 +167,7 @@ export type UploaderOptions<T extends RouteContract, Data> = InputOption<T> & {
     readonly backoff?: "exponential";
   };
   readonly transform?: Transform | readonly Transform[];
+  readonly preview?: PreviewOption;
   readonly sourceAccept?: readonly string[];
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {

@@ -48,6 +48,8 @@ import {
   initial,
   pend,
   prepared,
+  previewed,
+  previewsOf,
   progressed,
   pump,
   queue,
@@ -72,6 +74,7 @@ import { Transport } from "./transport.js";
 import type {
   CompletedFile,
   Messages,
+  PreviewOption,
   Transform,
   UploadResult,
   Uploader,
@@ -92,6 +95,7 @@ export interface StoreOptions {
   readonly concurrency: number;
   readonly attempts: number;
   readonly transforms: readonly Transform[];
+  readonly preview?: PreviewOption | undefined;
   readonly sourceAccept?: readonly string[] | undefined;
   readonly metaOf: (file: File) => Meta;
   readonly onBeforeAdd?: ((file: File) => File | false) | undefined;
@@ -122,6 +126,12 @@ interface Change {
   readonly before: State;
   readonly started: readonly Started[];
   readonly stopped: readonly string[];
+  readonly dropped: readonly string[];
+}
+
+interface Previewing {
+  readonly id: string;
+  readonly file: File;
 }
 
 interface Sent {
@@ -152,6 +162,31 @@ const stoppedBy = (before: State, next: State) => {
   ];
 };
 
+const droppedBy = (before: State, next: State) => {
+  const kept = previewsOf(next);
+
+  return [...previewsOf(before)].filter((url) => !kept.has(url));
+};
+
+const revoke = (urls: Iterable<string>) => {
+  for (const url of urls) {
+    URL.revokeObjectURL(url);
+  }
+};
+
+const previewOf = (file: File, preview: Exclude<PreviewOption, false>) =>
+  preview === true
+    ? Effect.succeedSome<Blob>(file)
+    : Effect.tryPromise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the lazy import's Promise to Effect
+        () => import("./thumbnail.js")
+      ).pipe(
+        Effect.flatMap((thumbnails) =>
+          thumbnails.thumbnail(file, preview.size)
+        ),
+        Effect.option
+      );
+
 const outcomeOf = (snapshot: Snapshot): Outcome => ({
   completed: snapshot.files.filter((view) => view.status === "complete"),
   error: snapshot.error,
@@ -163,9 +198,6 @@ export const openStore = Effect.fnUntraced(function* openStore(
   options: StoreOptions
 ) {
   const transport = yield* Transport;
-  const jobs = yield* FiberMap.make<string>();
-  const tasks = yield* FiberSet.make();
-  const starts = yield* Queue.unbounded<Started>();
   const listeners = new Set<Listener>();
   const loaded = new Map<string, number>();
   const adds = yield* Ref.make(0);
@@ -203,6 +235,17 @@ export const openStore = Effect.fnUntraced(function* openStore(
   };
 
   const current = () => SubscriptionRef.getUnsafe(held);
+
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      revoke(previewsOf(current().state));
+    })
+  );
+
+  const jobs = yield* FiberMap.make<string>();
+  const tasks = yield* FiberSet.make();
+  const starts = yield* Queue.unbounded<Started>();
+  const previews = yield* Queue.unbounded<Previewing>();
 
   let notified = current().snapshot;
 
@@ -261,7 +304,10 @@ export const openStore = Effect.fnUntraced(function* openStore(
           const changed = transition(before.state, now);
 
           if (changed === before.state) {
-            return [{ before: before.state, started: [], stopped: [] }, before];
+            return [
+              { before: before.state, dropped: [], started: [], stopped: [] },
+              before,
+            ];
           }
 
           const [next, started] = pump(changed, options.concurrency, now);
@@ -269,6 +315,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
           return [
             {
               before: before.state,
+              dropped: droppedBy(before.state, next),
               started,
               stopped: stoppedBy(before.state, next).filter(
                 (id) => id !== owner
@@ -283,6 +330,8 @@ export const openStore = Effect.fnUntraced(function* openStore(
           ];
         }
       );
+
+      revoke(change.dropped);
 
       for (const id of change.stopped) {
         yield* FiberSet.run(tasks, FiberMap.remove(jobs, id));
@@ -427,6 +476,44 @@ export const openStore = Effect.fnUntraced(function* openStore(
           ),
       })
     );
+
+  const showPreview = (
+    { file, id }: Previewing,
+    preview: Exclude<PreviewOption, false>
+  ) =>
+    Effect.gen(function* showFilePreview() {
+      if (!current().state.files.some(({ view }) => view.id === id)) {
+        return;
+      }
+
+      const source = yield* previewOf(file, preview);
+
+      if (Option.isSome(source)) {
+        yield* Effect.sync(() => URL.createObjectURL(source.value)).pipe(
+          Effect.tap((url) => commit((state) => previewed(state, id, url))),
+          Effect.flatMap((url) =>
+            Effect.sync(() => {
+              if (!previewsOf(current().state).has(url)) {
+                revoke([url]);
+              }
+            })
+          ),
+          Effect.uninterruptible
+        );
+      }
+    });
+
+  const preview = options.preview ?? false;
+
+  if (preview !== false) {
+    yield* FiberSet.run(
+      tasks,
+      Queue.take(previews).pipe(
+        Effect.flatMap((previewing) => showPreview(previewing, preview)),
+        Effect.forever
+      )
+    );
+  }
 
   const approved = (ids: ReadonlySet<string>, input: Json | undefined) => {
     const hook = options.onBeforeUpload;
@@ -599,6 +686,17 @@ export const openStore = Effect.fnUntraced(function* openStore(
       }
 
       const { added, config } = admitted.value;
+
+      if (preview !== false) {
+        yield* Queue.offerAll(
+          previews,
+          current().state.files.flatMap(({ file, view }) =>
+            added.has(view.id) && file.type.startsWith("image/")
+              ? [{ file, id: view.id }]
+              : []
+          )
+        );
+      }
 
       for (const id of added) {
         const target = current().state.files.find(

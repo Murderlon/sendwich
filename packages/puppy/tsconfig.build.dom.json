@@ -8,5 +8,5 @@
     "removeComments": true,
     "customConditions": []
   },
-  "include": ["src/dom/**/*.ts"]
+  "include": ["src/dom/**/*.ts", "src/image/**/*.ts"]
 }

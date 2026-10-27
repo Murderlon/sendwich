@@ -62,7 +62,7 @@ The transport reports bytes per file. Those land in a map that is not part of th
 - The snapshot carries `config: RestrictionConfig | null`.
 - `messages` lives on `createClient` as 04 shows, and the one-shot uses it too.
 - `retry.backoff` accepts only `"exponential"`. Its base is one second and it has no jitter.
-- `preview` and `sourceAccept` are left for P16 and P12, which consume them. `preview` stays `null`.
+- `sourceAccept` is P12's and `preview` is P16's. See their entries in the README.
 - `maxFiles` counts every file in the list, `canceled` and `failed` ones included, until `remove` or `reset` drops them.
 - `retry(id)` re-queues any failed file except a `transform` failure, because the user asked for it. `retry()` re-queues only failures whose error is retryable.
 - `onBeforeUpload` that throws cancels the batch like `false`: its files go back to `idle`, `upload()` still resolves, and the thrown value is rethrown in a microtask so the developer sees it. `upload()` rejects only on `AbortError`, as 03-api documents.

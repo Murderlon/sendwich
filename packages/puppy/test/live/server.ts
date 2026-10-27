@@ -225,6 +225,10 @@ const router = p.router({
     .authorize(publicAccess)
     .key(() => "collide/fixed.png")
     .onUploaded(hook("collide")),
+  gallery: p
+    .route({ accept: { "image/*": { maxSize: "25MB" } }, maxFiles: 50 })
+    .authorize(publicAccess)
+    .onUploaded(hook("gallery")),
   private: p
     .route({ accept: ["image/png"] })
     .authorize(({ ctx }) => {
@@ -237,6 +241,10 @@ const router = p.router({
       return { session: ctx.session };
     })
     .onUploaded(hook("private")),
+  profile: p
+    .route({ accept: ["image/webp"], maxFiles: 1, maxSize: "4MB" })
+    .authorize(publicAccess)
+    .onUploaded(hook("profile")),
   publicLogo: p
     .route({ accept: ["image/svg+xml"], maxSize: "1MB" })
     .authorize(publicAccess)
@@ -255,6 +263,8 @@ const serveFiles = (request: Request, session: string | null) =>
         return claims.owner !== null && claims.owner === ctx.session;
       },
       avatar: publicAccess,
+      gallery: publicAccess,
+      profile: publicAccess,
       publicLogo: publicAccess,
     },
     context: () => ({ session }),

@@ -1,5 +1,6 @@
 import { createClient } from "puppy/client";
 import { dropzone, fileInput, openPicker, paste } from "puppy/dom";
+import { resizeImage } from "puppy/image";
 import type { RouteContract } from "puppy/server";
 
 interface HarnessRoute extends RouteContract {
@@ -13,6 +14,8 @@ interface HarnessRouter {
     readonly routes: {
       readonly attachments: HarnessRoute;
       readonly avatar: HarnessRoute;
+      readonly gallery: HarnessRoute;
+      readonly profile: HarnessRoute;
     };
     readonly errorData: unknown;
   };
@@ -65,16 +68,29 @@ const statusOf = (file: Listed) => {
     : file.status;
 };
 
+const previewOf = (url: string) => {
+  const image = document.createElement("img");
+
+  image.alt = "";
+  image.className = "preview";
+  image.src = url;
+
+  return image;
+};
+
 const itemOf = (uploader: PlaygroundUploader, file: Listed) => {
   const item = document.createElement("li");
 
   item.dataset.state = file.status;
   item.append(
+    ...(file.preview === null ? [] : [previewOf(file.preview)]),
     tag("strong", file.name),
     " ",
     tag("code", file.relativePath ?? ""),
     " ",
-    tag("span", statusOf(file))
+    tag("span", statusOf(file)),
+    " ",
+    tag("small", `${file.type}, ${file.size} bytes`)
   );
 
   if (file.status === "failed") {
@@ -120,9 +136,25 @@ const attachments = upload.attachments.uploader({ autoUpload: true });
 
 const avatar = upload.avatar.uploader({ autoUpload: true });
 
+const profile = upload.profile.uploader({
+  autoUpload: true,
+  preview: true,
+  sourceAccept: ["image/*"],
+  transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
+});
+
+const gallery = upload.gallery.uploader({
+  autoUpload: true,
+  preview: { size: 320 },
+});
+
 render(attachments, "attachments");
 
 render(avatar, "avatar");
+
+render(profile, "profile");
+
+render(gallery, "gallery");
 
 const browsing = new AbortController();
 
@@ -135,6 +167,8 @@ const cleanups = [
   }),
   paste(document, attachments),
   dropzone(byId("avatar-drop", HTMLElement), avatar, { noClick: true }),
+  dropzone(byId("profile-drop", HTMLElement), profile),
+  dropzone(byId("gallery-drop", HTMLElement), gallery),
   () => {
     browsing.abort();
   },

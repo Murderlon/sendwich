@@ -17,6 +17,7 @@ import type {
   Client,
   ClientOptions,
   CompletedFile,
+  PreviewOption,
   Progress,
   RouterTypes,
   Transform,
@@ -31,6 +32,7 @@ export type {
   FailedFile,
   FileBase,
   Messages,
+  PreviewOption,
   Progress,
   Rejection,
   RouteClient,
@@ -62,6 +64,7 @@ interface LooseUploaderOptions {
   readonly concurrency?: number;
   readonly retry?: { readonly attempts?: number };
   readonly transform?: Transform | readonly Transform[];
+  readonly preview?: PreviewOption;
   readonly sourceAccept?: readonly string[];
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
@@ -77,7 +80,14 @@ const reserved = (name: string) => name === "then" || name.startsWith("$");
 const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 const limits = Schema.decodeUnknownSync(
-  Schema.Struct({ attempts: atLeastOne, concurrency: atLeastOne })
+  Schema.Struct({
+    attempts: atLeastOne,
+    concurrency: atLeastOne,
+    preview: Schema.Union([
+      Schema.Boolean,
+      Schema.Struct({ size: atLeastOne }),
+    ]),
+  })
 );
 
 const noMeta = () => ({});
@@ -138,9 +148,10 @@ export const createClient = <R extends RouterTypes>(
         )
       ),
     uploader: (uploader: LooseUploaderOptions = {}) => {
-      const { attempts, concurrency } = limits({
+      const { attempts, concurrency, preview } = limits({
         attempts: uploader.retry?.attempts ?? 3,
         concurrency: uploader.concurrency ?? 3,
+        preview: uploader.preview ?? false,
       });
 
       const store: StoreOptions = {
@@ -157,6 +168,7 @@ export const createClient = <R extends RouterTypes>(
         onBeforeAdd: uploader.onBeforeAdd,
         onBeforeUpload: uploader.onBeforeUpload,
         onFileComplete: uploader.onFileComplete,
+        preview,
         route,
         sourceAccept: uploader.sourceAccept,
         transforms:

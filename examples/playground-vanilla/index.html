@@ -33,6 +33,24 @@
       <ul id="avatar-files"></ul>
     </section>
 
+    <section aria-labelledby="profile-title">
+      <h2 id="profile-title">Profile photo (resized to a 512 px WebP)</h2>
+      <div id="profile-drop" class="drop">
+        Drop a photo or press Enter to browse
+      </div>
+      <div id="profile-rejections"></div>
+      <ul id="profile-files"></ul>
+    </section>
+
+    <section aria-labelledby="gallery-title">
+      <h2 id="gallery-title">Gallery (320 px thumbnails)</h2>
+      <div id="gallery-drop" class="drop">
+        Drop images or press Enter to browse
+      </div>
+      <div id="gallery-rejections"></div>
+      <ul id="gallery-files" class="gallery"></ul>
+    </section>
+
     <button id="detach" type="button">Detach bindings</button>
 
     <script type="module" src="/src/main.ts"></script>

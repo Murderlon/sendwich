@@ -22,7 +22,7 @@ puppy is a library. Its user is an app developer who installs the tarball, serve
    URL=$(grep -o "http://[0-9.:]*" "$S/harness.log")
    ```
 
-   Flags: `--storage memory|null|disk`, `--dir <path>` for disk, `--allowed-origin <origin>` (repeatable), `--clock-offset-ms <n>`, `--stall-after-publish`, `--drop-puts <n>` (destroys the socket of the first `n` PUTs, logged as `fault dropped PUT`, so the client sees a network failure). Routes: `avatar` (PNG up to 4 MB), `attachments` (PDF up to 300 MB, `image/*` up to 8 MB, 10 files), `collide` (fixed key), `private` (needs a `session` cookie, else `forbidden`).
+   Flags: `--storage memory|null|disk`, `--dir <path>` for disk, `--allowed-origin <origin>` (repeatable), `--clock-offset-ms <n>`, `--stall-after-publish`, `--drop-puts <n>` (destroys the socket of the first `n` PUTs, logged as `fault dropped PUT`, so the client sees a network failure). Routes: `avatar` (PNG up to 4 MB), `attachments` (PDF up to 300 MB, `image/*` up to 8 MB, 10 files), `collide` (fixed key), `private` (needs a `session` cookie, else `forbidden`), `profile` (WebP up to 4 MB, one file), `gallery` (`image/*` up to 25 MB, 50 files).
 
 4. Build the consumer: `.claude/skills/verify/consumer.sh "$S"`. It packs the tarball, runs `npm install` of it into `$S/consumer`, and writes `router.mts`, `upload.mts` and `uploader.mts` there from the `consumer/*.mts.tmpl` templates (templates, so the repo lint never type-checks a file outside a package). Ready on `consumer ready in <dir>`.
 
@@ -83,7 +83,7 @@ Every PUT logs `puts in flight <n>` in `harness.log` as it reaches the router, s
 
 3. Build the driver: `.claude/skills/verify/browser.sh "$S"`. It installs the catalog's `playwright` into `$S/browser`, runs `playwright install chromium`, and copies `browser/drive.mts.tmpl` to `$S/browser/drive.mts`. Ready on `driver ready in <dir>`.
 
-The page has an Attachments section (a click-root dropzone `#attachments-drop` wrapping a `required` file input inside a form with a Save button, paste on the document, list `#attachments-files`) and an Avatar section on the PNG-only route (a `noClick` root `#avatar-drop` with its own `browse` button, list `#avatar-files`). Both upload on add. Each list item carries `data-state` and shows the name, the `relativePath`, the status, and Retry for a failed file. Rejections and batch errors render as `role="alert"`. The Detach bindings button `#detach` calls every cleanup.
+The page has an Attachments section (a click-root dropzone `#attachments-drop` wrapping a `required` file input inside a form with a Save button, paste on the document, list `#attachments-files`) and an Avatar section on the PNG-only route (a `noClick` root `#avatar-drop` with its own `browse` button, list `#avatar-files`). Both upload on add. Each list item carries `data-state` and shows the name, the `relativePath`, the status, and Retry for a failed file. Rejections and batch errors render as `role="alert"`. The Profile photo section `#profile-drop` (list `#profile-files`) resizes any image to a 512 px WebP with `resizeImage` and shows a `preview: true` object URL. The Gallery section `#gallery-drop` (list `#gallery-files`) shows `preview: { size: 320 }` thumbnails. Each item with a preview renders an `img.preview`, and every item shows its current type and byte size in a `small`. The Detach bindings button `#detach` calls every cleanup.
 
 ```sh
 cd "$S/browser"

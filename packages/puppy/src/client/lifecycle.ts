@@ -475,6 +475,16 @@ export const remove = (state: State, id: string): State =>
     ? { ...state, files: state.files.filter(({ view }) => view.id !== id) }
     : state;
 
+export const previewed = (state: State, id: string, url: string): State =>
+  edit(
+    state,
+    ({ view }) => view.id === id && view.preview === null,
+    (tracked) => ({ ...tracked, view: { ...tracked.view, preview: url } })
+  );
+
+export const previewsOf = (state: State): ReadonlySet<string> =>
+  new Set(state.files.flatMap(({ view }) => view.preview ?? []));
+
 export const setMeta = (state: State, id: string, meta: Partial<Meta>): State =>
   edit(
     state,

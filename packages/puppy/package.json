@@ -62,7 +62,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p src/image && tsc --noEmit -p test/image",
     "test": "vitest run"
   },
   "dependencies": {

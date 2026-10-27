@@ -77,7 +77,7 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          exclude: ["test/dom/**"],
+          exclude: ["test/dom/**", "test/image/**"],
           include: ["test/**/*.test.ts"],
           name: "node",
           unstubGlobals: true,
@@ -99,8 +99,8 @@ export default defineConfig({
             }),
             screenshotFailures: false,
           },
-          include: ["test/dom/**/*.test.ts"],
-          name: "dom",
+          include: ["test/dom/**/*.test.ts", "test/image/**/*.test.ts"],
+          name: "browser",
         },
       },
     ],
