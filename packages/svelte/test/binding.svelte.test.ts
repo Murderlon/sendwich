@@ -1,0 +1,325 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { flushSync, hydrate, mount, unmount } from "svelte";
+import { afterEach } from "vitest";
+import { commands, userEvent } from "vitest/browser";
+
+import Attachments from "./attachments.svelte";
+import type { FixtureProps } from "./router.js";
+import type { AttachmentsUploader } from "./upload.js";
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    readonly renderOnServer: (
+      fixture: string,
+      props: FixtureProps
+    ) => Promise<{ readonly body: string; readonly fetches: number }>;
+    readonly failNextPut: (status: number) => Promise<void>;
+    readonly holdPosts: () => Promise<void>;
+    readonly unroute: () => Promise<void>;
+  }
+}
+
+const config = {
+  accept: [
+    { maxSize: 8_000_000, pattern: "image/*" },
+    { maxSize: 32_000_000, pattern: "application/pdf" },
+  ],
+  inputRequired: true,
+  maxFiles: 10,
+};
+
+const pngBytes = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+  ),
+  (char) => char.codePointAt(0) ?? 0
+);
+
+const png = (name: string) => new File([pngBytes], name, { type: "image/png" });
+
+// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's and Svelte's Promises to Effect
+const browser = {
+  click: (target: Element) => Effect.promise(() => userEvent.click(target)),
+  failNextPut: (status: number) =>
+    Effect.promise(() => commands.failNextPut(status)),
+  fill: (target: Element, text: string) =>
+    Effect.promise(() => userEvent.fill(target, text)),
+  holdPosts: Effect.promise(() => commands.holdPosts()),
+  renderOnServer: (props: FixtureProps) =>
+    Effect.promise(() =>
+      commands.renderOnServer("/test/attachments.svelte", props)
+    ),
+  unmount: (component: ReturnType<typeof mount>) =>
+    Effect.promise(() => unmount(component)),
+};
+
+afterEach(() => {
+  document.body.innerHTML = "";
+
+  return commands.unroute();
+});
+// oxlint-enable typescript/promise-function-async
+
+const one = <E extends Element>(
+  selector: string,
+  kind: abstract new () => E
+) => {
+  const found = document.querySelector(selector);
+
+  if (!(found instanceof kind)) {
+    throw new TypeError(`The page has no ${selector}`);
+  }
+
+  return found;
+};
+
+const target = () => {
+  document.body.innerHTML = "<main></main>";
+
+  return one("main", HTMLElement);
+};
+
+const all = (selector: string) => [
+  ...document.querySelectorAll<HTMLElement>(selector),
+];
+
+const states = () => all("li").map((item) => item.dataset.state);
+
+const uploadButton = () => one("body > main > button", HTMLButtonElement);
+
+const until = (done: () => boolean) =>
+  Effect.repeat(Effect.sleep("10 millis"), { until: done }).pipe(
+    Effect.timeout("5 seconds"),
+    Effect.orDie
+  );
+
+const transferOf = (files: readonly File[]) => {
+  const transfer = new DataTransfer();
+
+  for (const file of files) {
+    transfer.items.add(file);
+  }
+
+  return transfer;
+};
+
+const drop = (files: readonly File[]) => {
+  one(".drop", HTMLElement).dispatchEvent(
+    new DragEvent("drop", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: transferOf(files),
+    })
+  );
+};
+
+const mounted = () => {
+  const props = $state({ ticketId: "T-1" });
+  const exposed: AttachmentsUploader[] = [];
+
+  const component = mount(Attachments, {
+    props: {
+      config,
+      expose: (uploader: AttachmentsUploader) => {
+        exposed.push(uploader);
+      },
+      get ticketId() {
+        return props.ticketId;
+      },
+    },
+    target: target(),
+  });
+
+  flushSync();
+
+  const [uploader] = exposed;
+
+  if (uploader === undefined) {
+    throw new TypeError("The fixture did not expose its uploader");
+  }
+
+  return { component, props, uploader };
+};
+
+describe("@puppy/svelte", () => {
+  it.live(
+    "renders on the server with no request and hydrates without a warning",
+    () =>
+      Effect.gen(function* renderAndHydrate() {
+        const { body, fetches } = yield* browser.renderOnServer({
+          config,
+          ticketId: "T-1",
+        });
+
+        const withoutConfig = yield* browser.renderOnServer({
+          ticketId: "T-1",
+        });
+
+        expect([fetches, withoutConfig.fetches]).toStrictEqual([0, 0]);
+        expect(body).toContain(
+          '<div class="drop"><input/> Drop files or press Enter to browse</div>'
+        );
+
+        const warnings: unknown[][] = [];
+        const { warn } = console;
+
+        console.warn = (...args: unknown[]) => {
+          warnings.push(args);
+        };
+
+        const main = target();
+
+        main.innerHTML = body;
+
+        const component = hydrate(Attachments, {
+          props: { config, ticketId: "T-1" },
+          target: main,
+        });
+
+        flushSync();
+        console.warn = warn;
+
+        expect(warnings).toStrictEqual([]);
+        expect(one(".drop", HTMLElement).dataset.state).toBe("idle");
+        expect(one(".drop input", HTMLInputElement).accept).toBe(
+          "image/*,application/pdf"
+        );
+
+        yield* browser.unmount(component);
+      })
+  );
+
+  it.live("uploads dropped files with the ticket read at upload time", () =>
+    Effect.gen(function* uploadDropped() {
+      const { component, props, uploader } = mounted();
+      const root = one(".drop", HTMLElement);
+
+      expect([root.getAttribute("role"), root.tabIndex]).toStrictEqual([
+        "button",
+        0,
+      ]);
+
+      drop([png("first.png"), png("second.png")]);
+      yield* until(() => all("li").length === 2);
+      flushSync();
+      expect(states()).toStrictEqual(["idle", "idle"]);
+
+      yield* browser.fill(one("li input", HTMLInputElement), "Front door");
+      props.ticketId = "T-2";
+      flushSync();
+      yield* browser.click(uploadButton());
+      yield* until(() => uploader.status === "done");
+      flushSync();
+
+      expect(states()).toStrictEqual(["complete", "complete"]);
+      expect(all('input[name="attachments"]')).toHaveLength(2);
+      expect(
+        uploader.files.map((file) =>
+          file.status === "complete" ? file.result : file.status
+        )
+      ).toStrictEqual([
+        { caption: "Front door", ticketId: "T-2" },
+        { caption: null, ticketId: "T-2" },
+      ]);
+
+      yield* browser.unmount(component);
+    })
+  );
+
+  it.live("adds pasted files and shows the message for a refused type", () =>
+    Effect.gen(function* pasteRefused() {
+      const { component } = mounted();
+
+      one(".drop", HTMLElement).dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: transferOf([
+            new File(["hi"], "notes.txt", { type: "text/plain" }),
+            png("pasted.png"),
+          ]),
+        })
+      );
+      yield* until(() => all("li").length === 1);
+      flushSync();
+
+      expect(all("li").map((item) => item.textContent.trim())).toStrictEqual([
+        "pasted.png    Remove",
+      ]);
+      expect(
+        all('[role="alert"]').map((alert) => alert.textContent)
+      ).toStrictEqual([
+        "notes.txt is not an accepted type. Accepted types: image/*, application/pdf.",
+      ]);
+
+      yield* browser.unmount(component);
+    })
+  );
+
+  it.live("retries a failed file and removes a file", () =>
+    Effect.gen(function* retryAndRemove() {
+      const { component, uploader } = mounted();
+
+      drop([png("flaky.png"), png("extra.png")]);
+      yield* until(() => all("li").length === 2);
+      yield* browser.click(all("li button")[1] ?? document.body);
+      flushSync();
+      expect(states()).toStrictEqual(["idle"]);
+
+      yield* browser.failNextPut(400);
+      yield* browser.click(uploadButton());
+      yield* until(() => uploader.status === "done");
+      flushSync();
+      expect(states()).toStrictEqual(["failed"]);
+
+      yield* browser.click(one("li button", HTMLButtonElement));
+      yield* until(
+        () => uploader.status === "done" && states()[0] !== "failed"
+      );
+      flushSync();
+      expect(states()).toStrictEqual(["complete"]);
+      expect(all('input[name="attachments"]')).toHaveLength(1);
+
+      yield* browser.unmount(component);
+    })
+  );
+
+  it.live("destroys the uploader when the component unmounts", () =>
+    Effect.gen(function* destroyOnUnmount() {
+      const { component, uploader } = mounted();
+
+      drop([png("held.png")]);
+      yield* until(() => all("li").length === 1);
+      yield* browser.holdPosts;
+
+      const settled = yield* Effect.forkChild(
+        Effect.tryPromise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
+          () => uploader.upload()
+        ).pipe(
+          Effect.match({
+            onFailure: ({ cause }) =>
+              cause instanceof Error ? cause.name : "rejected",
+            onSuccess: () => "resolved",
+          })
+        ),
+        { startImmediately: true }
+      );
+
+      yield* until(() => uploader.status === "busy");
+      flushSync();
+      expect(uploadButton().disabled).toBe(true);
+
+      yield* browser.unmount(component);
+
+      expect(
+        yield* Fiber.join(settled).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => "still pending")
+        )
+      ).toBe("AbortError");
+    })
+  );
+});
