@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 import type { Json } from "#protocol";
 import { checkFile, tokenPayload } from "#protocol";
 
-import { publishHandler } from "./content.js";
+import { publishHandler, readCapped } from "./content.js";
 import type { StorageKey } from "./domain.js";
 import { storageKey } from "./domain.js";
 import { toPromise } from "./edge.js";
@@ -151,37 +151,6 @@ const verifyRefs = (
     : Effect.all(values.map((value) => verifyRef(router, route, value)));
 };
 
-const bodyUnreadable = () =>
-  new BadRequest({
-    field: "body",
-    reason:
-      "The body stream failed before it ended. Pass a body that can be read to the end.",
-  });
-
-const bufferedUnder = (
-  source: ReadableStream<Uint8Array> | null,
-  cap: number,
-  tooLarge: FileRefused
-): Effect.Effect<SizedBody, BadRequest | FileRefused> => {
-  let size = 0;
-
-  return Stream.fromReadableStream({
-    evaluate: () => source ?? Stream.toReadableStream(Stream.empty),
-    onError: bodyUnreadable,
-  }).pipe(
-    Stream.mapEffect((chunk: Uint8Array) => {
-      size += chunk.byteLength;
-
-      return size > cap ? Effect.fail(tooLarge) : Effect.succeed(chunk);
-    }),
-    Stream.mkUint8Array,
-    Effect.map((bytes) => ({
-      size: bytes.byteLength,
-      stream: Stream.toReadableStream(Stream.make(bytes)),
-    }))
-  );
-};
-
 const sizedBody = (
   body: UploadBody,
   cap: number,
@@ -198,10 +167,18 @@ const sizedBody = (
     return known(body.byteLength, Stream.toReadableStream(Stream.make(body)));
   }
 
-  return bufferedUnder(
-    body instanceof Response ? body.body : body,
-    cap,
-    tooLarge
+  return readCapped(body instanceof Response ? body.body : body, cap, {
+    tooLarge,
+    unreadable: new BadRequest({
+      field: "body",
+      reason:
+        "The body stream failed before it ended. Pass a body that can be read to the end.",
+    }),
+  }).pipe(
+    Effect.map((bytes) => ({
+      size: bytes.byteLength,
+      stream: Stream.toReadableStream(Stream.make(bytes)),
+    }))
   );
 };
 

@@ -195,6 +195,28 @@ const checkedBody = Effect.fnUntraced(function* checkBody(
   return { body: Stream.toReadableStream(guarded), fault: Ref.get(fault) };
 });
 
+export const readCapped = <TooLarge, Unreadable>(
+  source: ReadableStream<Uint8Array> | null,
+  cap: number,
+  failures: { readonly tooLarge: TooLarge; readonly unreadable: Unreadable }
+): Effect.Effect<Uint8Array, TooLarge | Unreadable> => {
+  let size = 0;
+
+  return Stream.fromReadableStream({
+    evaluate: () => source ?? Stream.toReadableStream(Stream.empty),
+    onError: () => failures.unreadable,
+  }).pipe(
+    Stream.mapEffect((chunk: Uint8Array) => {
+      size += chunk.byteLength;
+
+      return size > cap
+        ? Effect.fail(failures.tooLarge)
+        : Effect.succeed(chunk);
+    }),
+    Stream.mkUint8Array
+  );
+};
+
 export const publishHandler = (
   store: StoragePort,
   grant: Pick<Grant, "file" | "id" | "key">,

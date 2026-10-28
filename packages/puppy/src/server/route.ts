@@ -4,7 +4,6 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import type {
   AuthorizeResponse,
@@ -24,6 +23,7 @@ import {
   routeParam,
 } from "#protocol";
 
+import { readCapped } from "./content.js";
 import type { StorageKey } from "./domain.js";
 import { storageKey } from "./domain.js";
 import type { PuppyError } from "./errors.js";
@@ -350,33 +350,17 @@ const authorizeBodyLimit = 1_000_000;
 
 const decodeAuthorize = decodeJson(authorizeRequest);
 
-const readBody = (request: Request): Effect.Effect<string, BadRequest> => {
-  let size = 0;
-
-  const tooLarge = new BadRequest({
-    field: undefined,
-    reason: `The authorize request body is larger than ${authorizeBodyLimit} bytes. Send fewer files or smaller meta in one batch.`,
-  });
-
-  return Stream.fromReadableStream({
-    evaluate: () => request.body ?? Stream.toReadableStream(Stream.empty),
-    onError: () =>
-      new BadRequest({
-        field: undefined,
-        reason: "The authorize request body could not be read. Send it again.",
-      }),
-  }).pipe(
-    Stream.mapEffect((chunk: Uint8Array) => {
-      size += chunk.byteLength;
-
-      return size > authorizeBodyLimit
-        ? Effect.fail(tooLarge)
-        : Effect.succeed(chunk);
+const readBody = (request: Request): Effect.Effect<string, BadRequest> =>
+  readCapped(request.body, authorizeBodyLimit, {
+    tooLarge: new BadRequest({
+      field: undefined,
+      reason: `The authorize request body is larger than ${authorizeBodyLimit} bytes. Send fewer files or smaller meta in one batch.`,
     }),
-    Stream.mkUint8Array,
-    Effect.map((body) => new TextDecoder().decode(body))
-  );
-};
+    unreadable: new BadRequest({
+      field: undefined,
+      reason: "The authorize request body could not be read. Send it again.",
+    }),
+  }).pipe(Effect.map((body) => new TextDecoder().decode(body)));
 
 const issuePath = (path: StandardSchemaV1Issue["path"]): string =>
   (path ?? [])
