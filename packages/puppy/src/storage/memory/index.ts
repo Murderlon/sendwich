@@ -72,17 +72,15 @@ export const memoryStorage = (options?: {
     }).pipe(
       Stream.runCollect,
       Effect.raceFirst(whenAborted(key, signal)),
-      Effect.flatMap((chunks) =>
-        Effect.suspend(() => {
-          if (ifAbsent && objects.has(key)) {
-            return Effect.fail(new AlreadyExists(key));
-          }
+      Effect.flatMap((chunks) => {
+        if (ifAbsent && objects.has(key)) {
+          return Effect.fail(new AlreadyExists(key));
+        }
 
-          objects.set(key, { bytes: concat(chunks), type, uploadId });
+        objects.set(key, { bytes: concat(chunks), type, uploadId });
 
-          return Effect.void;
-        })
-      )
+        return Effect.void;
+      })
     );
 
   const head = (key: string): Effect.Effect<ObjectHead | null> =>

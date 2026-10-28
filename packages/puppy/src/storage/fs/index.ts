@@ -186,8 +186,9 @@ export const fsStorage = ({
       const stat = yield* io(fs.lstat, current);
 
       if (stat.isSymbolicLink() || (create && !stat.isDirectory())) {
-        return yield* Effect.fail(
-          failure(`Unsafe storage parent "${current}"`, pathMessage)
+        return yield* failure(
+          `Unsafe storage parent "${current}"`,
+          pathMessage
         );
       }
     }
@@ -244,9 +245,7 @@ export const fsStorage = ({
       length > maxMetadata ||
       prefixSize + length > stat.size
     ) {
-      return yield* Effect.fail(
-        failure("Invalid puppy file header", metadataMessage)
-      );
+      return yield* failure("Invalid puppy file header", metadataMessage);
     }
 
     const header = yield* readPrefix(file, length, prefixSize);
@@ -318,11 +317,9 @@ export const fsStorage = ({
     );
 
     if (header.length > maxMetadata) {
-      return yield* Effect.fail(
-        failure(
-          "Puppy object metadata exceeds 64 KiB",
-          "Puppy object metadata exceeds 64 KiB. Shorten the type or uploadId."
-        )
+      return yield* failure(
+        "Puppy object metadata exceeds 64 KiB",
+        "Puppy object metadata exceeds 64 KiB. Shorten the type or uploadId."
       );
     }
 
@@ -357,9 +354,7 @@ export const fsStorage = ({
         yield* io(file.sync.bind(file));
 
         if (options.signal.aborted) {
-          return yield* Effect.fail(
-            failure(options.signal.reason, abortMessage)
-          );
+          return yield* failure(options.signal.reason, abortMessage);
         }
 
         yield* io(
