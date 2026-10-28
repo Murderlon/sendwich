@@ -77,31 +77,28 @@ const spawn = (url: string) =>
   });
 
 export const thumbnail = (file: File, size: number) =>
-  script.pipe(
-    Effect.flatMap((url) =>
-      Effect.acquireUseRelease(
-        spawn(url),
-        (worker) =>
-          Effect.callback<Blob, ThumbnailFailure>((resume) => {
-            worker.addEventListener("message", ({ data }) => {
-              resume(
-                Option.match(reply(data), {
-                  onNone: () => Effect.fail(new ThumbnailFailure()),
-                  onSome: ({ blob }) => Effect.succeed(blob),
-                })
-              );
-            });
-            worker.addEventListener("error", () => {
-              resume(Effect.fail(new ThumbnailFailure()));
-            });
-            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker.postMessage takes no target origin; only window.postMessage does
-            worker.postMessage({ file, size });
-          }),
-        (worker) =>
-          Effect.sync(() => {
-            worker.terminate();
+  Effect.gen(function* makeThumbnail() {
+    const url = yield* script;
+
+    const worker = yield* Effect.acquireRelease(spawn(url), (spawned) =>
+      Effect.sync(() => {
+        spawned.terminate();
+      })
+    );
+
+    return yield* Effect.callback<Blob, ThumbnailFailure>((resume) => {
+      worker.addEventListener("message", ({ data }) => {
+        resume(
+          Option.match(reply(data), {
+            onNone: () => Effect.fail(new ThumbnailFailure()),
+            onSome: ({ blob }) => Effect.succeed(blob),
           })
-      )
-    ),
-    Effect.scoped
-  );
+        );
+      });
+      worker.addEventListener("error", () => {
+        resume(Effect.fail(new ThumbnailFailure()));
+      });
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker.postMessage takes no target origin; only window.postMessage does
+      worker.postMessage({ file, size });
+    });
+  }).pipe(Effect.scoped);
