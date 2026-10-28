@@ -191,7 +191,7 @@ const sdkPut = (
   Effect.gen(function* putFile() {
     const safeKey = yield* parseKey(key);
 
-    const accepted = yield* Result.match(
+    const accepted = yield* Effect.fromResult(
       checkFile(route.definition.restrictions, { size: 0, type }).pipe(
         Result.flatMap(({ known, rule }) =>
           Result.map(decodeTypeName(known.type), (name) => ({
@@ -199,19 +199,16 @@ const sdkPut = (
             maxSize: rule.maxSize,
             type: name,
           }))
-        )
-      ),
-      {
-        onFailure: () =>
-          Effect.fail(
+        ),
+        Result.mapError(
+          () =>
             new FileRefused({
               code: "invalid_type",
               field: "type",
               reason: `Route "${route.name}" does not accept ${type}. Put a file of an accepted type.`,
             })
-          ),
-        onSuccess: Effect.succeed,
-      }
+        )
+      )
     );
 
     const cap = accepted.maxSize;

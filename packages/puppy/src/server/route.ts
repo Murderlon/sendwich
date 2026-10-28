@@ -437,18 +437,14 @@ export const authorizeBatch = (
   CoreServices
 > =>
   Effect.gen(function* authorizeFiles() {
-    const body = yield* readBody(request).pipe(
-      Effect.flatMap((text) =>
-        Result.match(decodeAuthorize(text), {
-          onFailure: (error) =>
-            Effect.fail(
-              new BadRequest({
-                field: error.field ?? undefined,
-                reason: error.message,
-              })
-            ),
-          onSuccess: Effect.succeed,
-        })
+    const body = yield* Effect.fromResult(
+      Result.mapError(
+        decodeAuthorize(yield* readBody(request)),
+        (problem) =>
+          new BadRequest({
+            field: problem.field ?? undefined,
+            reason: problem.message,
+          })
       )
     );
 
