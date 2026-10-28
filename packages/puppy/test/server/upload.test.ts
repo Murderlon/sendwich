@@ -286,6 +286,34 @@ describe("authorize", () => {
     })
   );
 
+  it.effect(
+    "refuses an authorize body over 1,000,000 bytes before context",
+    () =>
+      Effect.gen(function* oversizedBody() {
+        const { call, counts } = setup();
+        const meta = { note: "x".repeat(1_000_000) };
+
+        const response = yield* call(
+          authorizeRequest(
+            "avatar",
+            JSON.stringify({ files: [{ ...declared(), meta }] })
+          )
+        );
+
+        const message =
+          "The authorize request body is larger than 1000000 bytes. Send fewer files or smaller meta in one batch.";
+
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({
+          code: "bad_input",
+          data: { message },
+          message,
+          retryable: false,
+        });
+        expect(counts.context).toBe(0);
+      })
+  );
+
   it.effect("refuses a key held by an outside object and leaves it alone", () =>
     Effect.gen(function* outsideObject() {
       const storage = memoryStorage();
