@@ -59,23 +59,20 @@ const liveOf = ([given]: readonly unknown[]) =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime check can name it
   given as LiveOptions | undefined;
 
-const blankSnapshot = <Result, Meta, Data>(
-  config: LiveOptions["config"]
-): UploaderSnapshot<Result, Meta, Data> => ({
-  config: config ?? null,
-  error: null,
-  files: [],
-  progress: { bytesPerSecond: 0, eta: null, loaded: 0, percent: 0, total: 0 },
-  refs: [],
-  rejections: [],
-  status: "idle",
-});
-
 const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
   route: RouteHandle<Result, Meta, Data, Options>,
   latest: { readonly current: LiveOptions | undefined }
 ): Omit<Uploader<Result, Meta, Data>, "destroy"> => {
-  const blank = blankSnapshot<Result, Meta, Data>(latest.current?.config);
+  const blank: UploaderSnapshot<Result, Meta, Data> = {
+    config: latest.current?.config ?? null,
+    error: null,
+    files: [],
+    progress: { bytesPerSecond: 0, eta: null, loaded: 0, percent: 0, total: 0 },
+    refs: [],
+    rejections: [],
+    status: "idle",
+  };
+
   let uploader: Uploader<Result, Meta, Data> | null = null;
   let destroyed = false;
   let unmounted = false;
