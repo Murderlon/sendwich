@@ -3,7 +3,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { playwright } from "@vitest/browser-playwright";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -16,10 +15,6 @@ const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
   "base64"
 );
-
-class HarnessFailed extends Data.TaggedError("HarnessFailed")<{
-  readonly cause: unknown;
-}> {}
 
 const TestServer = Schema.Struct({
   testServer: Schema.declare(
@@ -43,10 +38,9 @@ const chooseFiles: BrowserCommand<[names: string[], timeout: number]> = (
 ) =>
   Effect.runPromise(
     Effect.gen(function* pickFiles() {
-      const chooser = yield* Effect.tryPromise({
-        catch: () => new HarnessFailed({ cause: "no file chooser opened" }),
-        try: () => page.waitForEvent("filechooser", { timeout }),
-      });
+      const chooser = yield* Effect.tryPromise(() =>
+        page.waitForEvent("filechooser", { timeout })
+      );
 
       yield* Effect.promise(() =>
         chooser.setFiles(
@@ -62,10 +56,7 @@ const uploadServer = (): Plugin => ({
   configureServer: (server) => {
     const loaded = Effect.runSync(
       Effect.cached(
-        Effect.tryPromise({
-          catch: (cause) => new HarnessFailed({ cause }),
-          try: () => server.ssrLoadModule("./test/server.ts"),
-        }).pipe(
+        Effect.tryPromise(() => server.ssrLoadModule("./test/server.ts")).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(TestServer)),
           Effect.map(({ testServer }) => testServer())
         )
