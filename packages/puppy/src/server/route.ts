@@ -122,6 +122,7 @@ export interface CoreRoute {
   readonly name: string;
   readonly storage: Storage;
   readonly definition: RouteDefinition;
+  readonly authorize: AuthorizeHook;
   readonly key: (args: KeyArgs) => Effect.Effect<StorageKey, HookError>;
 }
 
@@ -272,6 +273,7 @@ const compileRoute = (
   }
 
   return {
+    authorize: definition.authorize.value,
     definition,
     key: compileKey(definition.key),
     name,
@@ -511,15 +513,11 @@ export const authorizeBatch = (
 
     const ctx = yield* context;
 
-    const returned = yield* Option.match(route.definition.authorize, {
-      onNone: () => Effect.succeed<Json>({}),
-      onSome: (authorize) =>
-        invokeUser("authorize", authorize, {
-          ctx,
-          files: declared,
-          input,
-          request,
-        }),
+    const returned = yield* invokeUser("authorize", route.authorize, {
+      ctx,
+      files: declared,
+      input,
+      request,
     });
 
     const claims = yield* Option.match(toJson(returned), {
