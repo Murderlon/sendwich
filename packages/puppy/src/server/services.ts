@@ -149,24 +149,22 @@ export interface StoragePort {
 
 const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-const objectHead = Schema.NullOr(
-  Schema.Struct({
-    size: byteCount,
-    type: Schema.String,
-    uploadId: Schema.NullOr(Schema.String),
-  })
-);
+const headFields = {
+  size: byteCount,
+  type: Schema.String,
+  uploadId: Schema.NullOr(Schema.String),
+};
+
+const objectHead = Schema.NullOr(Schema.Struct(headFields));
 
 const objectBody = Schema.NullOr(
   Schema.Struct({
+    ...headFields,
     body: Schema.declare(
       (value): value is ReadableStream<Uint8Array> =>
         value instanceof ReadableStream,
       { expected: "a ReadableStream" }
     ),
-    size: byteCount,
-    type: Schema.String,
-    uploadId: Schema.NullOr(Schema.String),
   })
 );
 
