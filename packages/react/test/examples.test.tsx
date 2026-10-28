@@ -37,6 +37,11 @@ const server = {
   fault: (failPuts: number, holdPuts: boolean) =>
     Effect.promise(() => commands.faultServer(failPuts, holdPuts)),
   log: Effect.promise(() => commands.serverLog()),
+  logUntil: (done: (log: ServerLog) => boolean) =>
+    Effect.repeat(
+      Effect.promise(() => commands.serverLog()),
+      { until: done }
+    ).pipe(Effect.timeout("5 seconds"), Effect.orDie),
   reset: Effect.promise(() => commands.resetServer()),
   verifyAvatars: (refs: string[]) =>
     Effect.promise(() => commands.verifyAvatars(refs)),
@@ -433,14 +438,12 @@ describe("attachments", () => {
         () => states(container),
         (listed) => listed[0]?.[1] === "uploading"
       );
-      yield* Effect.repeat(server.log, {
-        until: (current) => current.puts === 1,
-      }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+      yield* server.logUntil((current) => current.puts === 1);
       unmount();
 
-      const log = yield* Effect.repeat(server.log, {
-        until: (current) => current.abortedPuts === 1,
-      }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+      const log = yield* server.logUntil(
+        (current) => current.abortedPuts === 1
+      );
 
       expect([log.puts, log.abortedPuts]).toStrictEqual([1, 1]);
     })
@@ -617,14 +620,12 @@ describe("lifecycle", () => {
           .catch(() => {
             outcomes.push("rejected");
           });
-        yield* Effect.repeat(server.log, {
-          until: (current) => current.puts === 1,
-        }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+        yield* server.logUntil((current) => current.puts === 1);
         unmount();
 
-        const log = yield* Effect.repeat(server.log, {
-          until: (current) => current.abortedPuts === 1,
-        }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+        const log = yield* server.logUntil(
+          (current) => current.abortedPuts === 1
+        );
 
         yield* Effect.sleep("200 millis");
         window.removeEventListener("unhandledrejection", record);
@@ -721,9 +722,9 @@ describe("lifecycle", () => {
       );
       rerender(<Tickets tick={1} />);
 
-      const log = yield* Effect.repeat(server.log, {
-        until: (current) => current.inputs.length > 0,
-      }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
+      const log = yield* server.logUntil(
+        (current) => current.inputs.length > 0
+      );
 
       expect(log.inputs).toStrictEqual([{ ticketId: "t-1" }]);
     })
