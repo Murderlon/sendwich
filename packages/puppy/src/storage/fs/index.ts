@@ -49,8 +49,6 @@ const safeKey = Schema.String.check(
   )
 );
 
-const decodeKey = Schema.decodeUnknownEffect(safeKey);
-
 const codeIs = (cause: unknown, code: string) =>
   Predicate.hasProperty(cause, "code") && cause.code === code;
 
@@ -59,6 +57,11 @@ const pathMessage =
 
 const keyMessage =
   "Invalid puppy storage key. Use a relative path with non-empty segments and no dot segments, backslashes or control characters.";
+
+const checkKey = flow(
+  Schema.decodeUnknownEffect(safeKey),
+  Effect.mapError((cause) => new DiskFailure({ cause, message: keyMessage }))
+);
 
 const metadataMessage =
   "Invalid puppy file metadata. Restore or delete the damaged object.";
@@ -159,9 +162,7 @@ export const fsStorage = ({
     key: string,
     create: boolean
   ) {
-    yield* decodeKey(key).pipe(
-      Effect.mapError((cause) => failure(cause, keyMessage))
-    );
+    yield* checkKey(key);
 
     if (create) {
       yield* io(fs.mkdir, root, { recursive: true });
@@ -386,8 +387,7 @@ export const fsStorage = ({
     );
 
   const url = (key: string) =>
-    decodeKey(key).pipe(
-      Effect.mapError((cause) => failure(cause, keyMessage)),
+    checkKey(key).pipe(
       Effect.as(
         baseUrl === undefined
           ? null
