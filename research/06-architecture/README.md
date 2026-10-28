@@ -8,24 +8,25 @@ puppy needs a private wire protocol and a portable server core behind the review
 
 ## Usage (caller's view)
 
-The full caller's view is [`sketch/src/server/usage.example.ts`](sketch/src/server/usage.example.ts). It mirrors `research/03-api/01-server-router.md` and `03-storage-and-files.md`. Three call sites show what changed for the caller.
+The arena's caller's view is [`sketch/src/server/usage.example.ts`](sketch/src/server/usage.example.ts). It predates the public API redesign that `research/decisions.tsv` records under phase `public-api`, so it still shows the staged builder and `router.serve`. `research/03-api/01-server-router.md` and `03-storage-and-files.md` show the current API. Three call sites show what changed for the caller.
 
 ```ts
-const p = createPuppy<Context>()({
-  storage: fsStorage({ directory: "./uploads", publicUrl: "/files" }),
+const p = createPuppy<Context>({
   secret: process.env.PUPPY_SECRET,
-  formatError: ({ error }) => ({ message: error.message, field: error.field ?? null }),
+  storage: fsStorage({ directory: "./uploads", publicUrl: "/files" }),
 })
 
-p.route({ accept: { "image/*": { maxSize: "8MB" } }, input: Schema.toStandardSchemaV1(TicketInput) })
-
-uploadRouter.serve(request, {
-  context: () => ({ user }),
-  authorize: { avatar: publicAccess, attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id },
+p.route({
+  accept: { "image/*": { maxSize: "8MB" } },
+  authorize: ({ context, input }) => ({ ticketId: input.ticketId, userId: context.user?.id ?? null }),
+  input: Schema.toStandardSchemaV1(TicketInput),
+  read: ({ claims, context }) => claims.userId !== null && claims.userId === context.user?.id,
 })
+
+app.use("/files", toNodeHandler(uploadRouter, { context: (req) => ({ user: req.user ?? null }) }))
 ```
 
-`publicUrl: "/files"` is the one place the mount is written. `fsStorage` derives both `url(key)` and the serve mount from it, so `serve` keeps the research call shape with no `basePath`. Effect Schema users call `Schema.toStandardSchemaV1`, which is the real v4 name. `p.route` throws at startup when an accepted type is not in the registry. The test's view is [`sketch/test/receipts.test.ts`](sketch/test/receipts.test.ts), which runs each named adversarial schedule from [`sketch/test/receipt-model.ts`](sketch/test/receipt-model.ts) under `@effect/vitest`.
+`publicUrl: "/files"` is the one place the mount is written. `fsStorage` derives both `url(key)` and the storage's `mount` from it, and `router.fetch` serves GET and HEAD under that mount for routes that set `read`, so no adapter takes a path option and there is no `basePath`. Effect Schema users call `Schema.toStandardSchemaV1`, which is the real v4 name. `p.route` throws at startup when an accepted type is not in the registry. The test's view is [`sketch/test/receipts.test.ts`](sketch/test/receipts.test.ts), which runs each named adversarial schedule from [`sketch/test/receipt-model.ts`](sketch/test/receipt-model.ts) under `@effect/vitest`.
 
 ## Shape
 
@@ -45,10 +46,10 @@ Load-bearing decisions follow.
 - Recovery converges from any crash point because each step either finds its fact already written or writes it create-only (**Make Operations Idempotent**). A losing writer reads and returns the winner. Two concurrent hooks that return different JSON both answer with the first durable result.
 - Nothing in the core deletes an object it did not just fail to publish.
 - Every response is built by `respond`, so a replay late in the token TTL still carries a ref with its full lifetime. Nothing time-bound is persisted.
-- Parsing happens where data enters (**Boundary Discipline**). `services.storageLayer` parses every storage result and turns `AlreadyExists` into the `exists` outcome value. Tokens are authenticated before their payload is parsed. Hook results are JSON-checked inside the closure the route compiler builds.
-- The staged builder makes `authorize` structural. A route without it is not assignable to `p.router`, and claims, results and schema outputs must be `JsonSafe` (**Type System Discipline**). The planted-bug checks in the verification note prove both.
+- Parsing happens where data enters (**Boundary Discipline**). `services.storageLayer` parses every storage result, including the `written` or `exists` outcome that `put` resolves. Tokens are authenticated before their payload is parsed. Hook results are JSON-checked inside the closure the route compiler builds.
+- `authorize` is a required field of the route object, so a route without it is a type error, and claims, results and schema outputs must be `JsonSafe` (**Type System Discipline**). The planted-bug checks in the verification note prove both.
 
-Interface depth. The route author writes policy in five stages and never coordinates receipt steps. The storage author implements five Promise methods and an optional `mount`. `fetch`, `serve`, `files` and `routeConfig` hide transport choice, reservation, byte verification, recovery, hook execution, replay, ref signing and cache headers. The public index exports no envelope, receipt, service or Effect type. The one addition to the public surface is `Storage.mount` (D2), and it removes a hand-synced path option.
+Interface depth. The route author writes policy as one route object with `authorize`, `read`, `key`, `onUploaded` and `onError`, and never coordinates receipt steps. The storage author implements five Promise methods and an optional `mount`. `fetch`, `files` and `routeConfig` hide transport choice, reservation, byte verification, recovery, hook execution, replay, ref signing and cache headers. The public index exports no envelope, receipt, service or Effect type. The one addition to the public surface is `Storage.mount` (D2), and it removes a hand-synced path option.
 
 The design deliberately does not delete rejected or orphaned bytes, run hooks exactly once, sweep expired reservations, serve SDK writes, or accept types it cannot sniff.
 
@@ -64,10 +65,10 @@ Every path is under `packages/puppy/src/`.
 - `protocol/wire.ts` owns query and header names and the request, target, config and completed envelopes.
 - `protocol/tickets.ts` owns versioned token and ref payload shapes.
 - `server/index.ts` owns the public entry and synchronous construction.
-- `server/types.ts` owns staged inference, hook arguments and router and serve contracts.
+- `server/types.ts` owns route definition inference, hook arguments, the read rule, the router contract and the `Register` error data.
 - `server/standard-schema.ts` owns the copied Standard Schema V1 types.
-- `server/errors.ts` owns the public `PuppyError`, `RefError` and `AlreadyExists`, the internal tagged errors, and the `toPublic` table.
-- `server/storage.ts` owns the public `Storage` contract and `defineStorage`.
+- `server/errors.ts` owns the public `PuppyError` and `RefError`. `server/failures.ts` owns the internal tagged errors and the `toPublic` table.
+- `server/storage.ts` owns the public `Storage` contract, its `PutOutcome`, and the runtime `parseStorage` check.
 - `server/domain.ts` owns branded identities, grants, byte facts and rejections.
 - `server/services.ts` owns the storage port with its `written | exists` outcome, crypto services and hook invocation.
 - `server/route.ts` owns route compilation and batch authorization.
@@ -75,7 +76,7 @@ Every path is under `packages/puppy/src/`.
 - `server/receipts.ts` owns receipt facts, resume, verdicts, completion and the one response builder.
 - `server/content.ts` owns the checked body with its own fault, handler publication and object verification.
 - `server/http.ts` owns `Action`, `classify` and the dispatch switch, with Origin, CORS and cache rules.
-- `server/serve.ts` owns mount matching from storages, receipt-based access, safe headers, ranges and ETags.
+- `server/serve.ts` owns mount matching from storages, receipt-based access through each route's `read`, safe headers, ranges and ETags.
 - `server/files.ts` owns the files API, ref verification and SDK put.
 - `server/edge.ts` owns the single Effect-to-Promise runner.
 

@@ -5,13 +5,14 @@ Full detail in `03-api/`. Review trail in `04-review/`.
 ## 1. One file's lifecycle (the core data shape)
 
 ```ts
-type UploadFile<Result, Meta, ErrData> =
-  | { status: "idle" | "preparing" | "queued" | "canceled"; ...Base }
+type UploadFile<Result, Meta> =
+  | { status: "idle" | "preparing" | "queued"; ...Base }
+  | { status: "canceled";  ...Base }
   | { status: "uploading"; ...Base; progress: { loaded; total; percent; bytesPerSecond; eta } }
   | { status: "complete";  ...Base; key: string; url: string | null; ref: FileRef; result: Result }
-  | { status: "failed";    ...Base; error: UploadError<ErrData>; attempts: number }
+  | { status: "failed";    ...Base; error: UploadError; attempts: number }
 
-uploader.getSnapshot() // { files, rejections, error, status: "idle"|"busy"|"done", progress, refs }
+uploader.getSnapshot() // { config, accept, files, rejections, error, status: "idle"|"busy"|"complete", progress, refs }
 ```
 
 - ✅ Illegal states don't compile. `result` exists only on `complete`.
@@ -22,36 +23,44 @@ uploader.getSnapshot() // { files, rejections, error, status: "idle"|"busy"|"don
 ## 2. Server route
 
 ```ts
-const p = createPuppy<{ user: User | null }>()({
-  storage: fsStorage({ directory: "./uploads" }),
-  secret: process.env.PUPPY_SECRET,
+declare module "puppy/server" {
+  interface Register { errorData: { message: string; field: string | null } }   // typed `data` on client errors
+}
+
+const p = createPuppy<{ user: User | null }>({
   formatError: ({ error }) => ({ message: error.message, field: error.field ?? null }),
+  secret: process.env.PUPPY_SECRET,
+  storage: fsStorage({ directory: "./uploads", publicUrl: "/files" }),
 })
 
 export const uploadRouter = p.router({
-  avatar: p
-    .route({ accept: ["image/*"], maxSize: "4MB", maxFiles: 1 })
-    .authorize(({ ctx }) => {
-      if (!ctx.user) throw new PuppyError("forbidden")
-      return { userId: ctx.user.id }                        // claims, signed into the token
-    })
-    .key(({ claims, file }) => `avatars/${claims.userId}/${file.id}${file.ext}`)
-    .onUploaded(async ({ claims, file }) => {
+  avatar: p.route({
+    accept: ["image/*"],
+    authorize: ({ context }) => {
+      if (!context.user) throw new PuppyError("forbidden")
+      return { userId: context.user.id }                    // claims, signed into the token
+    },
+    key: ({ claims, file }) => `avatars/${claims.userId}/${file.id}${file.ext}`,
+    maxFiles: 1,
+    maxSize: "4MB",
+    onUploaded: async ({ claims, file }) => {
       await db.user.update({ where: { id: claims.userId }, data: { avatarKey: file.key } })
       return { avatarKey: file.key }                        // typed result on the client
-    }),
+    },
+    read: "public",                                         // served at /files/<key> by the same handler
+  }),
 
-  logo: p.route({ accept: ["image/svg+xml"], maxFiles: 1 }).authorize(publicAccess),
+  logo: p.route({ accept: ["image/svg+xml"], authorize: () => ({}), maxFiles: 1 }),   // public upload
 })
 export type UploadRouter = typeof uploadRouter
 ```
 
-- ✅ `authorize` is a required stage. A missing check is a type error, and public routes say `publicAccess`.
-- ✅ `claims` are inferred into later hooks in any order (verified with `tsc` by both reviewers).
+- ✅ `authorize` is a required field. A missing check is a type error, and a public route says `authorize: () => ({})`.
+- ✅ One object per route, with `read` beside `authorize`, so the read rule gets that route's typed `claims`. No stage order to learn.
 - ✅ Safe by default: server-minted ids, ext from the accepted type, a first-chunk sniff, raster-only `image/*`, sanitized keys.
-- ❌ It reads close to uploadthing's builder, with five method names to learn.
-- ❌ `createPuppy<Ctx>()({...})` is curried only so that `formatError` gets inferred.
-- 🔀 One object per route (`p.route({ accept, authorize, onUploaded })`). More compact, but inference breaks when properties are reordered.
+- ❌ `claims` infer only into hooks written after `authorize`. Sorted keys put it first, so the lint keeps the order.
+- ❌ Error data is one app-wide shape, declared by augmenting `Register`.
+- 🔀 The staged builder (`p.route({...}).authorize(...)`). It inferred in any order, but the chain existed only to carry types, and it left the read rule to a separate serve map (`research/decisions.tsv`, phase `public-api`).
 
 ## 3. Framework integrations
 
@@ -72,12 +81,12 @@ export const loader = ({ request, context }: Route.LoaderArgs) => uploadRouter.f
 // TanStack Start: createFileRoute("/api/upload")({ server: { handlers: { GET: h, POST: h, PUT: h } } })
 // SolidStart: export { handle as GET, handle as POST, handle as PUT }
 // Express: app.use("/api/upload", toNodeHandler(uploadRouter, { context: (req) => ({ user: req.user }) }))
-// Fastify: app.register(puppyFastify, { router: uploadRouter, prefix: "/api/upload", context })
+// Fastify: app.register(puppyFastify, { context, prefix: "/api/upload", router: uploadRouter })
 // Hono / Bun / Workers: app.all("/api/upload", (c) => uploadRouter.fetch(c.req.raw, …))
 ```
 
 - ✅ One web-standard `fetch(request)`. Adapters exist only for Next, Node and Fastify.
-- ✅ `context` comes from each framework's own auth (`locals`, `req.user`, `auth()`), and it's lazy: it runs only on authorize.
+- ✅ `context` comes from each framework's own auth (`locals`, `req.user`, `auth()`), and it's lazy: it runs only on authorize and on a file read that a `read` function guards.
 - ✅ One URL with query dispatch, so no catch-all routes are needed. The same integration stays when bytes later go to a bucket.
 - ❌ Only with fs/memory storage do bytes pass through the handler and hit platform body limits (Vercel about 4.5 MB, SvelteKit adapter-node 512 KB). With a `presign` storage the handler sees only JSON.
 - ❌ Each framework has its own gotcha (Next `PUT` export, Astro `prerender`), and every docs page has to cover it.
@@ -86,14 +95,13 @@ export const loader = ({ request, context }: Route.LoaderArgs) => uploadRouter.f
 ## 4. Storage, files SDK, form refs
 
 ```ts
-const myStorage = defineStorage({
+const myStorage = {
   id: "r2-main",
-  put: (key, body, { size, type, signal, ifAbsent, uploadId }) => …,   // create-only, atomic
-  get: (key, { range }) => …, head: (key) => ({ size, type, uploadId }), delete: (key) => …,
-  url: (key, { expiresIn }) => … /* or null when private */,
-  presign: (key, { size, type, uploadId, expiresIn }) => ({ url, method: "PUT", headers }),   // optional: direct uploads
-})
-// with presign: browser PUTs straight to S3/R2/GCS/your upload server, then POSTs ?action=complete → onUploaded
+  put: (key, body, { size, type, signal, ifAbsent, uploadId }) => …,   // create-only, atomic. Resolves "written" or "exists"
+  get: (key, { range } = {}) => …, head: (key) => ({ size, type, uploadId }), delete: (key) => …,
+  url: (key, { expiresIn } = {}) => … /* or null when private */,
+} satisfies Storage
+// after the MVP, presign: browser PUTs straight to S3/R2/GCS/your upload server, then POSTs ?action=complete → onUploaded
 
 await uploadRouter.files.avatar.delete(key)                                   // route-scoped SDK
 
@@ -101,8 +109,8 @@ await uploadRouter.files.avatar.delete(key)                                   //
 const avatar = await uploadRouter.files.avatar.verify(form.get("avatar"))     // claims typed
 const docs = await uploadRouter.files.attachments.verifyAll(form.getAll("attachments"), { min: 1, max: 10 })
 
-// serving (only without a CDN): one mount per storage, a rule per route
-uploadRouter.serve(request, { context, authorize: { avatar: publicAccess, attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id } })
+// serving (only without a CDN): the route's read rule, the same handler mounted at the storage's publicUrl
+app.use("/files", toNodeHandler(uploadRouter, { context: (req) => ({ user: req.user }) }))
 ```
 
 - ✅ Five methods, Promise and `ReadableStream`. Any backend fits. Add `presign` and bytes skip your server entirely (an R2/S3 version is about 10 lines with the AWS SDK).
@@ -131,7 +139,7 @@ uploader.subscribe(render)
 - ✅ Limits are declared once on the server. Type and size are checked after `transform`, so a resized 12 MB photo passes a 4 MB limit.
 - ✅ SSR-safe: config is passed in per uploader, otherwise fetched once.
 - ❌ The proxy client reserves route names (`then`, `$…`).
-- ❌ `fileMeta` is validated only on the server.
+- ❌ `meta` is validated only on the server.
 - 🔀 String route names (`upload("avatar", files)`). No proxy, and no go-to-definition.
 
 ## 6. React

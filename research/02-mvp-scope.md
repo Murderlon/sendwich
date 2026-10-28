@@ -29,10 +29,10 @@ In the MVP, the step 2 target is always the puppy handler itself. Each target ca
 ## Proposed MVP (✅ in, ⏭ later)
 
 **Server**
-- ✅ File router: per-route type/size/count limits, `input` and `fileMeta` via Standard Schema (zod, valibot, arktype, Effect Schema), a required `authorize` stage returning signed claims, `key`, typed `onUploaded` → `result`, `onError`, `formatError`
+- ✅ File router: per-route type/size/count limits, `input` and `meta` via Standard Schema (zod, valibot, arktype, Effect Schema), a required `authorize` hook returning signed claims, `key`, typed `onUploaded` → `result`, `onError`, a per-route `read` rule for serving stored files, `formatError`
 - ✅ Storage interface + filesystem adapter + memory adapter (tests). `put`, `get`, `delete`, `url`, `head`
 - ✅ Server-side enforcement: byte limits while streaming, declared vs actual size, magic-byte type check
-- ✅ One fetch-style `router.fetch` plus three adapters: `puppy/next` (App Router), `puppy/node` (Next Pages, Express, node:http), `puppy/fastify`. Every other framework (SvelteKit, Nuxt/h3, React Router/Remix, Astro, TanStack Start, SolidStart, Hono, Bun, Deno, Workers) calls `router.fetch` directly, documented as recipes in `03-api/02-server-adapters.md`
+- ✅ One fetch-style `router.fetch`, which answers uploads and file reads, plus three adapters: `puppy/next` (App Router), `puppy/node` (Next Pages, Express, node:http), `puppy/fastify`. Every other framework (SvelteKit, Nuxt/h3, React Router/Remix, Astro, TanStack Start, SolidStart, Hono, Bun, Deno, Workers) calls `router.fetch` directly, documented as recipes in `03-api/02-server-adapters.md`
 - ✅ Server SDK for the same storage: `files.delete`, `files.url`, server-side `upload`
 - ⏭ Direct-to-bucket uploads (`presign` plus `complete`), shipped S3/R2/GCS adapters, multipart for huge files, tus, Companion-style remote sources, URL import
 

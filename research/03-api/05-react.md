@@ -6,9 +6,11 @@
 "use client"
 import { useUploader, useDropzone } from "@puppy/react"
 import { resizeImage } from "puppy/image"
+import type { RouterConfig } from "puppy/server"
 import { upload } from "~/lib/upload"
+import type { UploadRouter } from "~/server/uploads"
 
-export function AvatarField({ config }: { config?: RouteConfig<UploadRouter>["avatar"] }) {   // from routeConfig() in an RSC parent
+export function AvatarField({ config }: { config?: RouterConfig<UploadRouter>["avatar"] }) {   // from routeConfig() in an RSC parent
   const avatar = useUploader(upload.avatar, {
     config,
     autoUpload: true,
@@ -92,16 +94,17 @@ export function TicketAttachments({ ticketId }: { ticketId: string }) {
 ## Shape of the hooks
 
 ```ts
-useUploader(route, options) → UploaderSnapshot & {
-  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections,  // stable identities
-  getSnapshot, subscribe, sourceAccept                                                    // the store's read side, never destroy
+useUploader(route, options) → BoundUploader<Result, Meta> = UploaderSnapshot & {    // from puppy/client, shared by all bindings
+  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection,               // stable identities
+  getSnapshot, subscribe                                                              // the store's read side, never destroy
 }
-useDropzone(uploader, { paste?, required?, disabled?, noClick? }) → { rootProps, inputProps, isDragging, open }
+useDropzone(uploader, { paste?, required?, disabled?, noClick? }) → ReactDropzone { rootProps, inputProps, isDragging, open }
 // paste: true listens on the document; disabled turns paste and open off
 ```
 
 **Pros**
 - Hooks take the shared route handle (`upload.avatar`). There's no React-specific setup file and no `generateReactHelpers<Router>()`.
+- `useUploader` returns `BoundUploader` from `puppy/client`, the same type Vue and Svelte return, so a helper typed against it works with every binding.
 - `useUploader` is `useSyncExternalStore` over the vanilla store, with a matching empty server snapshot. The store is created lazily on first subscribe, so StrictMode's mount-unmount-mount never leaves a destroyed store.
 - Option changes (a new `ticketId` prop) are picked up at upload time, with no dependency array.
 - Prop getters are the react-dropzone pattern React devs already know. They include the ARIA role, `data-state` and keyboard handling. The one rule is to keep buttons outside a clickable root, or use `noClick` and render your own button.

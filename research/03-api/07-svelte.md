@@ -4,9 +4,11 @@
 <script lang="ts">
   import { createUploader, dropzone, fileInput } from "@puppy/svelte"
   import { resizeImage } from "puppy/image"
+  import type { RouterConfig } from "puppy/server"
   import { upload } from "$lib/upload"
+  import type { UploadRouter } from "$lib/server/uploads"
 
-  let { ticketId, config }: { ticketId: string; config?: RouteConfig<UploadRouter>["attachments"] } = $props()
+  let { ticketId, config }: { ticketId: string; config?: RouterConfig<UploadRouter>["attachments"] } = $props()
 
   const uploader = createUploader(upload.attachments, {
     config,                                            // from +page.server.ts: routeConfig(uploadRouter).attachments
@@ -42,9 +44,9 @@
 Shape:
 
 ```ts
-createUploader(route, options) → object with $state-backed getters (config, files, rejections, error, status, progress, refs)
-  + add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections
-  + getSnapshot, subscribe, sourceAccept     // never destroy: unmount destroys the store
+createUploader(route, options) → BoundUploader<Result, Meta>, with $state-backed getters (config, accept, files, rejections, error, status, progress, refs)
+  + add, remove, retry, cancel, setMeta, upload, reset, dismissRejection
+  + getSnapshot, subscribe                   // never destroy: unmount destroys the store
 dropzone(uploader, { paste?, disabled?, noClick? }) → Attachment   // drag/drop, keyboard, data-state on the element; paste: true listens on the document
 fileInput(uploader, { required?, disabled? }) → Attachment         // accept/multiple/required, visually hidden but focusable
 ```

@@ -4,9 +4,11 @@
 <script setup lang="ts">
 import { useUploader, useDropzone } from "@puppy/vue"
 import { resizeImage } from "puppy/image"
+import type { RouterConfig } from "puppy/server"
 import { upload } from "~/lib/upload"
+import type { UploadRouter } from "~/server/uploads"
 
-const props = defineProps<{ ticketId: string; config?: RouteConfig<UploadRouter>["attachments"] }>()
+const props = defineProps<{ ticketId: string; config?: RouterConfig<UploadRouter>["attachments"] }>()
 
 const uploader = useUploader(upload.attachments, {
   config: props.config,                              // from routeConfig() in a Nuxt server route / useFetch
@@ -46,12 +48,12 @@ const { rootProps, inputProps, open } = useDropzone(uploader, { paste: true, noC
 Shape:
 
 ```ts
-useUploader(route, options) → Reactive<UploaderSnapshot> & {
-  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection, clearRejections,
-  getSnapshot, subscribe, sourceAccept                 // the store's read side, never destroy
+useUploader(route, options) → BoundUploader<Result, Meta>, reactive: UploaderSnapshot & {
+  add, remove, retry, cancel, setMeta, upload, reset, dismissRejection,
+  getSnapshot, subscribe                               // the store's read side, never destroy
 }
-useDropzone(uploader, opts) → { rootProps: ComputedRef, inputProps: ComputedRef, isDragging: Ref<boolean>, open }
-// uploader: anything with add, getSnapshot, subscribe and sourceAccept, so a module-scope uploader works too
+useDropzone(uploader, opts) → VueDropzone { rootProps: ComputedRef, inputProps: ComputedRef, isDragging: ComputedRef<boolean>, open }
+// uploader: a DropzoneUploader, anything with add, getSnapshot and subscribe, so a module-scope uploader works too
 // paste: true listens on the document; disabled turns paste and open off
 ```
 

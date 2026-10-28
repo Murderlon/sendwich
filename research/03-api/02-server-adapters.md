@@ -8,7 +8,8 @@ The core is one web-standard function:
 uploadRouter.fetch(request: Request, opts: { context: () => Context | Promise<Context> }): Promise<Response>
 ```
 
-- `context` is lazy. It runs only on the authorize POST, not on config GETs or byte PUTs (those carry a signed token).
+- `context` is lazy. It runs only on the authorize POST and on a file read that a `read` function guards, not on config GETs or byte PUTs (those carry a signed token).
+- The same function serves stored files. A GET or HEAD under the storage mount of a route with `read` is a file read. Every other request goes to the upload endpoint.
 - Same-origin by default. The POST requires a matching `Origin`, and cross-origin needs `cors: { origins: [...] }`.
 
 ## Next.js App Router
@@ -113,11 +114,12 @@ app.use("/api/upload", toNodeHandler(uploadRouter, {
 ```ts
 import { puppyFastify } from "puppy/fastify"
 await app.register(puppyFastify, {
-  router: uploadRouter,
-  prefix: "/api/upload",                                    // Fastify only honors prefix in register options
   context: (req) => ({ user: req.user ?? null }),
+  prefix: "/api/upload",                                    // Fastify only honors prefix in register options
+  router: uploadRouter,
 })
 // registers its own content-type parser in its encapsulation context, so bodyLimit doesn't buffer the PUT
+// answers every method at the prefix, and GET and HEAD under <prefix>/*. Register it again per storage mount to serve files
 ```
 
 ## Hono, Bun, Deno, Cloudflare Workers
@@ -129,41 +131,44 @@ app.all("/api/upload", (c) => uploadRouter.fetch(c.req.raw, { context: () => ({ 
 
 ## Serving stored files (only when storage has no CDN)
 
-One mount per storage. Core reads `.puppy/receipts/<key>.json` to find the key's route and claims, then applies that route's rule.
+Mount the same handler a second time, at the storage's `publicUrl` path. Core reads `.puppy/receipts/<key>.json` to find the key's route and claims, then applies that route's `read` rule from `01-server-router.md`. A route without `read`, or a key without a receipt, gets a 404.
 
 ```ts
-import { publicAccess } from "puppy/server"
+// SvelteKit: src/routes/files/[...path]/+server.ts
+export const GET: RequestHandler = ({ request, locals }) =>
+  uploadRouter.fetch(request, { context: () => ({ user: locals.user }) })
 
-// fetch-native: SvelteKit, Astro, Hono, …
-uploadRouter.serve(request, {
-  context: () => ({ user: locals.user }),
-  authorize: {
-    avatar: publicAccess,
-    attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id,   // claims typed per route, no DB lookup
-  },                                                                    // route not listed, or key without receipt → 404
-})
-// Next.js: app/files/[...key]/route.ts
-export const GET = toNextFileHandler(uploadRouter, {
+// Next.js: app/files/[...path]/route.ts
+export const { GET } = toNextHandler(uploadRouter, {
   context: async () => ({ user: (await auth())?.user ?? null }),
-  authorize: { avatar: publicAccess, attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id },
 })
+
 // Express
-app.use("/files", toNodeFileHandler(uploadRouter, {
+app.use("/files", toNodeHandler(uploadRouter, {
   context: (req) => ({ user: req.user ?? null }),
-  authorize: { avatar: publicAccess, attachments: ({ ctx, claims }) => claims.userId === ctx.user?.id },
 }))
+
+// Fastify
+await app.register(puppyFastify, {
+  context: (req) => ({ user: req.user ?? null }),
+  prefix: "/files",
+  router: uploadRouter,
+})
+
+// Hono. A Bun.serve or Worker fetch that takes every path covers the mount already
+app.on(["GET", "HEAD"], "/files/*", (c) => uploadRouter.fetch(c.req.raw, { context: () => ({ user: c.get("user") }) }))
 ```
 
-Pass the options inline. A `const files = { … }` declared first loses its contextual type, so `ctx` and `claims` become implicit `any` and strict mode rejects them (TS7031). Inline is also where each framework's own `context` belongs.
+The rule lives on the route, so each adapter passes only its framework's `context`. `claims` in `read` are typed from that route's `authorize`, with no options object to keep inline.
 
-Every served file gets `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. It is sent `Content-Disposition: attachment` unless its type is on the inline allowlist (raster images, audio, video). PDF stays off the default list until its rendering under `sandbox` is tested. Range requests and ETag are supported. `url` on completed files is non-null once the storage declares where it is mounted (`fsStorage({ directory, publicUrl: "/files" })`).
+Every served file gets `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. It is sent `Content-Disposition: attachment` unless its type is on the inline allowlist (raster images, audio, video). PDF stays off the default list until its rendering under `sandbox` is tested. Range requests and ETag are supported. `url` on completed files is non-null once the storage declares where it is mounted (`fsStorage({ directory, publicUrl: "/files" })`). `p.router` throws when a route sets `read` but its storage has no mount, because no URL path reaches its files.
 
 ## Skip the config fetch (SSR, every framework)
 
 ```ts
 // any server loader: Next RSC, SvelteKit load, Nuxt, React Router loader, Astro frontmatter
 import { routeConfig } from "puppy/server"
-const uploadConfig = routeConfig(uploadRouter)       // RouteConfig<UploadRouter>: JSON keyed by route
+const uploadConfig = routeConfig(uploadRouter)       // RouterConfig<UploadRouter>: a RouteConfig per route
 // pass uploadConfig.avatar to useUploader(upload.avatar, { config }) on the client
 ```
 
@@ -171,7 +176,8 @@ const uploadConfig = routeConfig(uploadRouter)       // RouteConfig<UploadRouter
 - `context` comes from each framework's own way of getting the user (`locals`, `event.context`, `req.user`, `auth()`), with no puppy-specific auth plumbing.
 - Fetch-native frameworks need zero adapter code. Adapters exist only for Node, Fastify and Next's named exports, and h3 uses its own `toWebRequest`.
 - One URL with query-string dispatch, so each file-based router needs a single route file and no catch-all.
-- File serving is private unless you say otherwise. It has an explicit `authorize` and safe headers, so stored XSS from user uploads is off by default.
+- File serving is private unless you say otherwise. A route serves its files only when it sets `read`, and every file gets safe headers, so stored XSS from user uploads is off by default.
+- One handler answers uploads and file reads, because the router already knows every storage mount. There is no `serve` method, no file-handler export per adapter, and no second options type (`research/decisions.tsv`, phase `public-api`).
 - `routeConfig()` works in every SSR framework. uploadthing's equivalent is Next-only.
 - Routes never import framework types, so one router can serve a Next app and a Hono worker.
 
@@ -180,6 +186,8 @@ const uploadConfig = routeConfig(uploadRouter)       // RouteConfig<UploadRouter
 - Next.js needs `GET, POST, PUT`. Forgetting `PUT` gives a 405 at upload time, not at build time.
 - Astro needs `prerender = false` and SvelteKit needs `BODY_SIZE_LIMIT`. These are framework gotchas the docs must surface on each page.
 - Serving from your app origin remains a second-best path even with safe headers. A separate file domain or CDN is better.
+- The handler tells a file read from an upload request by path. A GET or HEAD outside every mount reaches the upload endpoint, so a path the URL parser normalizes out of the mount (`/files/%2e%2e/x`) answers the public route config instead of a 404.
+- Fastify needs one registration per prefix, because a plugin cannot register routes outside its prefix or read the router's mounts through the public type.
 
 **Alternatives**
 - uploadthing-style per-framework builders, so hooks receive native `req`/`event`. More native types, but the router is locked to one framework.

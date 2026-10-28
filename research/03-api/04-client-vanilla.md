@@ -22,9 +22,9 @@ Routes are properties. Cmd-click `upload.avatar` jumps to the server route. Noth
 ## One-shot: upload these files, give me results
 
 ```ts
-const { completed, failed, error } = await upload.attachments.upload(fileList, {
+const { completed, failed, error } = await upload.attachments.upload(fileList, {   // File, or { file, relativePath } from a folder drop
   input: { ticketId },                                 // required: route declared `input`
-  meta: (file) => ({ caption: file.name }),            // typed from the route's fileMeta (InferInput)
+  meta: (file) => ({ caption: file.name }),            // typed from the route's meta (InferInput)
   onProgress: ({ percent }) => (bar.value = percent),
   signal: controller.signal,
 })
@@ -42,10 +42,10 @@ const uploader = upload.attachments.uploader({
   input: () => ({ ticketId: currentTicketId() }),      // read at upload time
   autoUpload: false,
   concurrency: 3,
-  retry: { attempts: 3, backoff: "exponential" },      // network, timeout and 5xx only
+  retry: { attempts: 3 },                              // network, timeout and 5xx only, exponential delay from 1 s
   preview: true,                                       // object URLs, or { size: 320 } for downscaled thumbnails
   transform: resizeImage({ maxWidth: 2048, format: "webp" }),
-  sourceAccept: ["image/jpeg", "image/png", "image/heic", "application/pdf"],  // what the picker offers. Default: route accept
+  sourceAccept: ["image/jpeg", "image/png", "image/heic", "application/pdf"],  // what the picker offers, as snapshot.accept. Default: route accept
   onBeforeAdd: (file) => (file.name.startsWith(".") ? false : file),
   onBeforeUpload: async ({ files, input, signal }) => {        // last chance to cancel the batch
     if (files.length > 5 && !(await confirmDialog(signal))) return false
@@ -55,13 +55,13 @@ const uploader = upload.attachments.uploader({
 
 uploader.add(input.files)          // count checked now. transform runs, then type + size checked on the result
 uploader.subscribe((snap) => render(snap))
-uploader.getSnapshot()             // { files, rejections, error, status, progress, refs }
+uploader.getSnapshot()             // { config, accept, files, rejections, error, status, progress, refs }
 
 uploader.setMeta(fileId, { caption: "Invoice" })
 uploader.remove(fileId)
 uploader.retry(fileId)             // or retry() for all retryable failures
 uploader.cancel(fileId)            // or cancel() for all
-uploader.dismissRejection(id)      // or clearRejections()
+uploader.dismissRejection(id)      // or dismissRejection() for all
 const { completed, failed, error } = await uploader.upload()
 uploader.reset()
 uploader.destroy()                 // revokes preview URLs, aborts in-flight requests
@@ -76,7 +76,7 @@ import { dropzone, fileInput, paste } from "puppy/dom"
 
 const cleanups = [
   dropzone(document.querySelector("#drop")!, uploader),   // role=button, tabindex, Enter/Space opens picker, data-state
-  fileInput(document.querySelector("#pick")!, uploader),  // sets accept/multiple/required from config
+  fileInput(document.querySelector("#pick")!, uploader),  // accept from snapshot.accept, multiple from config.maxFiles
   paste(document, uploader),
 ]
 
@@ -111,8 +111,8 @@ file input                → tabIndex=-1, visually hidden but focusable, so the
 
 **Cons**
 - A proxy-based client reserves names, so routes can't be called `then` or start with `$`.
-- `fileMeta` can't be validated on the client (the schema lives on the server). A bad caption fails at authorize as `bad_input`.
-- `sourceAccept` vs route `accept` is a subtle distinction, needed only when `transform` changes formats.
+- `meta` can't be validated on the client (the schema lives on the server). A bad caption fails at authorize as `bad_input`.
+- `sourceAccept` vs route `accept` is a subtle distinction, needed only when `transform` changes formats. The client resolves it once into `snapshot.accept`, so `puppy/dom` and the bindings never repeat the rule.
 
 **Alternatives**
 - `upload("attachments", files)` with string route names. No proxy magic, but no go-to-definition.

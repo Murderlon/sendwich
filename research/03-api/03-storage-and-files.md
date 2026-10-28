@@ -7,29 +7,29 @@ import { fsStorage } from "puppy/storage/fs"
 import { memoryStorage } from "puppy/storage/memory"
 
 fsStorage({ directory: "./uploads" })                                 // private: file.url is null. id defaults to "fs:./uploads"
-fsStorage({ directory: "./public-uploads", publicUrl: "/files" })     // you mount a serve handler at /files
-memoryStorage()                                                       // tests
+fsStorage({ directory: "./public-uploads", publicUrl: "/files" })     // you mount the router's handler at /files too
+memoryStorage()                                                       // tests. { publicUrl: "/files" } gives URLs and a mount
 
 // Per-route override: public avatars here, private docs there
-p.route({ accept: ["application/pdf"], storage: privateDocs })
+p.route({ accept: ["application/pdf"], authorize: () => ({}), storage: privateDocs })
 ```
 
-Write your own with a plain object:
+Write your own as a plain object, checked with `satisfies Storage`. `createPuppy` and `p.route` validate it again at runtime.
 
 ```ts
-import { defineStorage } from "puppy/server"
+import type { Storage } from "puppy/server"
 
-export const myStorage = defineStorage({
+export const myStorage = {
   id: "r2-main",                                               // stable identity, bound into tokens and refs
-  put:    async (key, body /* ReadableStream */, { size, type, signal, ifAbsent, uploadId }) => { ... },
-          // ifAbsent: throw AlreadyExists instead of overwriting, and keep the existing object.
+  put:    async (key, body /* ReadableStream */, { size, type, signal, ifAbsent, uploadId }) => { ...; return "written" },
+          // ifAbsent and the key is taken: keep the existing object and resolve "exists" instead of overwriting.
           // Publish bytes and uploadId together, atomically and durably: nothing visible if body errors or signal aborts
-  get:    async (key, { range }) => ({ body, size, type, uploadId }) /* or null. range support optional. uploadId: the one put stored with these bytes */,
+  get:    async (key, { range } = {}) => ({ body, size, type, uploadId }) /* or null. range support optional. uploadId: the one put stored with these bytes */,
   head:   async (key) => ({ size, type, uploadId }) /* or null. uploadId: null for objects written without one */,
   delete: async (key) => { ... },
-  url:    async (key, { expiresIn }) => `https://cdn.example.com/${key}` /* or null when private */,
-  presign: async (key, { size, type, uploadId, expiresIn }) => ({ url, method: "PUT", headers }),  // optional
-})
+  url:    async (key, { expiresIn } = {}) => `https://cdn.example.com/${key}` /* or null when private */,
+  mount:  "/files",                                            // optional: the URL path where the router serves this storage's files
+} satisfies Storage
 ```
 
 ## Direct uploads: implement `presign` with your own SDK
@@ -41,11 +41,12 @@ No AWS adapter ships in the MVP, but any presigned-URL backend is about 10 lines
 ```ts
 import { S3Client, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3"   // works for S3, R2, MinIO
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
+import type { Storage } from "puppy/server"
 
 const s3 = new S3Client({ region: "auto", endpoint: process.env.R2_ENDPOINT })
 const Bucket = "uploads"
 
-export const r2 = defineStorage({
+export const r2 = {
   id: "r2:uploads",
   presign: async (key, { size, type, uploadId, expiresIn }) => {
     const cmd = new PutObjectCommand({ Bucket, Key: key, ContentLength: size, ContentType: type,
@@ -56,14 +57,14 @@ export const r2 = defineStorage({
   head: async (key) => { const o = await s3.send(new HeadObjectCommand({ Bucket, Key: key })).catch(() => null)
                          return o && { size: o.ContentLength!, type: o.ContentType!, uploadId: o.Metadata?.["puppy-upload-id"] ?? null } },
   put, get, delete: del, url,     // same SDK, used for receipts, files.put and serving
-})
+} satisfies Storage                // presign joins the Storage interface in that follow-up
 ```
 
 Your own upload server works the same way. `presign` returns a URL on that server (for example a Node box running `toNodeHandler` with fs storage), signed with the shared `secret`. Your hooks keep running on serverless.
 
 **Pros**
 - Five methods, Promise-based, `ReadableStream` in and out. Any backend (disk, an R2 binding, Supabase, the GCS SDK, a DB blob column) fits without an SDK of ours.
-- Create-only `put`, atomic publish with a per-object `uploadId` (object metadata, such as `x-amz-meta-*` on S3), and a stable `id` are the whole contract. Core keeps its receipts in the same storage under `.puppy/`, so retries are safe on any backend with no extra methods.
+- Create-only `put`, atomic publish with a per-object `uploadId` (object metadata, such as `x-amz-meta-*` on S3), and a stable `id` are the whole contract. A taken key is a value, `put` resolving `"exists"`, not a thrown class, so the check still works when a storage package bundles its own copy of puppy. Core keeps its receipts in the same storage under `.puppy/`, so retries are safe on any backend with no extra methods.
 - When a storage has `presign`, clients upload straight to the bucket and the handler only sees JSON, so serverless body limits stop mattering. Without it, bytes go through the handler. Client code is the same either way.
 - `url → null` represents private storage honestly instead of handing out a URL that 404s or leaks.
 
@@ -72,10 +73,11 @@ Your own upload server works the same way. `presign` returns a URL on that serve
 - Direct uploads need CORS on the bucket (allow `PUT` from your origin, expose `ETag`). That's a classic first-run failure, so puppy's `too_large`/`network` error should hint at it.
 - If the client never calls `complete` (tab closed), the object sits in the bucket without a hook having run. That's the same orphan problem as unsubmitted refs, and it needs a sweeper later.
 - Whether the bucket enforces signed `Content-Length` and `If-None-Match` varies by provider. `complete` re-checks, but an oversized object can exist briefly before it's deleted.
-- fs storage needs a serve mount for any URL at all. That's one more file in Next, though safer than `public/` (which Next only serves for files present at build time).
+- fs storage needs the router's handler mounted at its `publicUrl` for any URL at all. That's one more route file in Next, though safer than `public/` (which Next only serves for files present at build time).
 
 **Alternatives**
 - Bind to an existing abstraction (unstorage, flydrive). Free drivers, but no streaming size enforcement, create-only, or presign hook.
+- A `defineStorage` helper, the previous design. It ran the same check `createPuppy` already runs, so it only duplicated `satisfies Storage`.
 - Ship an S3 adapter in the MVP. You deferred it, and the interface leaves room for it.
 
 ## The files API (server SDK), scoped by route
@@ -84,6 +86,7 @@ Your own upload server works the same way. `presign` returns a URL on that serve
 const avatars = uploadRouter.files.avatar                 // storage, key rules and type sniffing of that route
 
 await avatars.put("imports/logo.png", await fetch(remoteUrl), { type: "image/png" })  // ReadableStream | Blob | Uint8Array | Response
+// a taken key rejects with PuppyError "bad_input", field "key"
 await avatars.url(key, { expiresIn: "5m" })               // string | null
 await avatars.head(key)                                    // { size, type } | null
 await avatars.delete(key)
