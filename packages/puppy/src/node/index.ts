@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type {
   MaybePromise,
@@ -42,8 +43,7 @@ const webRequest = (incoming: IncomingMessage, signal: AbortSignal) =>
       }
 
       const path =
-        "originalUrl" in incoming &&
-        Schema.is(Schema.String)(incoming.originalUrl)
+        "originalUrl" in incoming && Predicate.isString(incoming.originalUrl)
           ? incoming.originalUrl
           : (incoming.url ?? "/");
 
