@@ -128,32 +128,36 @@ describe("previews", () => {
     })
   );
 
-  it.live("makes an upright downscaled thumbnail, null until it is ready", () =>
-    Effect.gen(function* thumbnails() {
-      const uploader = uploaderOf({
-        config: config(10, ["image/jpeg"]),
-        preview: { size: 10 },
-      });
+  it.live(
+    "makes an upright downscaled thumbnail in a worker it then ends, null until it is ready",
+    () =>
+      Effect.gen(function* thumbnails() {
+        const uploader = uploaderOf({
+          config: config(10, ["image/jpeg"]),
+          preview: { size: 10 },
+        });
 
-      const seen: (string | null)[] = [];
+        const terminate = vi.spyOn(Worker.prototype, "terminate");
+        const seen: (string | null)[] = [];
 
-      uploader.subscribe(({ files }) => {
-        seen.push(...files.map((file) => file.preview));
-      });
+        uploader.subscribe(({ files }) => {
+          seen.push(...files.map((file) => file.preview));
+        });
 
-      uploader.add([yield* rotatedJpeg("portrait.jpg", 40, 20)]);
+        uploader.add([yield* rotatedJpeg("portrait.jpg", 40, 20)]);
 
-      const url = yield* previewOf(uploader, "portrait.jpg");
-      const served = yield* fetched(url);
-      const thumbnail = Option.getOrElse(served, () => new Blob());
+        const url = yield* previewOf(uploader, "portrait.jpg");
+        const served = yield* fetched(url);
+        const thumbnail = Option.getOrElse(served, () => new Blob());
 
-      expect(seen[0]).toBeNull();
-      expect(thumbnail.type).toBe("image/webp");
-      expect(yield* sizeOf(thumbnail)).toEqual({ height: 10, width: 5 });
-      uploader.destroy();
+        expect(seen[0]).toBeNull();
+        expect(thumbnail.type).toBe("image/webp");
+        expect(yield* sizeOf(thumbnail)).toEqual({ height: 10, width: 5 });
+        expect(terminate).toHaveBeenCalledOnce();
+        uploader.destroy();
 
-      expect(yield* revoked(url)).toBe(true);
-    })
+        expect(yield* revoked(url)).toBe(true);
+      })
   );
 
   it.live("revokes a preview once when a subscriber removes its file", () =>
