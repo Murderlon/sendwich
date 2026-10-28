@@ -63,13 +63,7 @@ import {
   unqueue,
 } from "./lifecycle.js";
 import type { CachedConfig, HeadersOption } from "./requests.js";
-import {
-  authorize,
-  endpointOf,
-  fetchConfig,
-  read,
-  withSignal,
-} from "./requests.js";
+import { authorize, endpointOf, fetchConfig, read } from "./requests.js";
 import { Transport } from "./transport.js";
 import type {
   CompletedFile,
@@ -775,10 +769,10 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
   const store = yield* openStore(options).pipe(Scope.provide(scope));
   const commands = yield* FiberSet.make().pipe(Scope.provide(scope));
   const services = yield* Effect.context<Transport>();
-  const destroyed = new AbortController();
+  let destroyed = false;
 
   const run = (effect: Effect.Effect<unknown, never, Transport>) => {
-    if (!destroyed.signal.aborted) {
+    if (!destroyed) {
       Effect.runForkWith(services)(FiberSet.run(commands, effect));
     }
   };
@@ -809,11 +803,11 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
       command(clearRejections);
     },
     destroy: () => {
-      if (destroyed.signal.aborted) {
+      if (destroyed) {
         return;
       }
 
-      destroyed.abort();
+      destroyed = true;
       store.listeners.clear();
       Effect.runForkWith(services)(Scope.close(scope, Exit.void));
     },
@@ -845,9 +839,10 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromiseWith's Promise to the caller
     upload: () =>
       Effect.runPromiseWith(services)(
-        withSignal(store.upload, destroyed.signal).pipe(
+        FiberSet.run(commands, store.upload).pipe(
+          Effect.flatMap(Fiber.join),
           Effect.catchCause((cause) =>
-            destroyed.signal.aborted ? Effect.never : Effect.failCause(cause)
+            destroyed ? Effect.never : Effect.failCause(cause)
           )
         )
       ),
