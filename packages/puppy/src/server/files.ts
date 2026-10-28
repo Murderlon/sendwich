@@ -37,7 +37,7 @@ import type {
   VerifiedFile,
 } from "./types.js";
 
-export interface VerifiedRef extends StoredFile {
+interface VerifiedRef extends StoredFile {
   readonly id: string;
   readonly claims: Json;
 }

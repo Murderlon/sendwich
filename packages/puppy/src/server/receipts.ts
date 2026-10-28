@@ -26,7 +26,7 @@ import type { ObjectHead } from "./storage.js";
 import type { Grant } from "./tickets.js";
 import { sealRef } from "./tickets.js";
 
-export interface Complete {
+interface Complete {
   readonly bytes: Bytes;
   readonly result: Json;
 }

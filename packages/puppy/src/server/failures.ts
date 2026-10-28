@@ -18,14 +18,14 @@ export type HookStage =
   | "formatError"
   | "serve";
 
-export class HookRejected extends Data.TaggedError("HookRejected")<{
+class HookRejected extends Data.TaggedError("HookRejected")<{
   readonly stage: HookStage;
   readonly code: ServerErrorCode;
   readonly message: string;
   readonly field: string | undefined;
 }> {}
 
-export class HookFailed extends Data.TaggedError("HookFailed")<{
+class HookFailed extends Data.TaggedError("HookFailed")<{
   readonly stage: HookStage;
   readonly cause: unknown;
 }> {}

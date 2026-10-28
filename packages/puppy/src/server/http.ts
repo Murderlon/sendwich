@@ -18,7 +18,7 @@ import { invokeUser } from "./services.js";
 import type { Grant } from "./tickets.js";
 import { openToken } from "./tickets.js";
 
-export type Action =
+type Action =
   | { readonly kind: "config"; readonly head: boolean }
   | { readonly kind: "preflight" }
   | { readonly kind: "authorize"; readonly route: CoreRoute }
@@ -34,7 +34,7 @@ const methods = "GET, HEAD, POST, PUT, OPTIONS";
 const routeList = (router: CoreRouter): string =>
   [...router.routes.keys()].join(", ");
 
-export const classify = (router: CoreRouter, request: Request): Action => {
+const classify = (router: CoreRouter, request: Request): Action => {
   const query = [...new URL(request.url).searchParams];
 
   switch (request.method) {

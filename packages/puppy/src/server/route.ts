@@ -61,7 +61,7 @@ import type {
   routeTypes,
 } from "./types.js";
 
-export interface AuthorizeArgs {
+interface AuthorizeArgs {
   readonly ctx: unknown;
   readonly request: Request;
   readonly input: Json | undefined;
@@ -74,25 +74,23 @@ export interface KeyArgs {
   readonly file: KeyFile<Json>;
 }
 
-export interface UploadedArgs extends HookArgs<Json | undefined, Json, Json> {
+interface UploadedArgs extends HookArgs<Json | undefined, Json, Json> {
   readonly request: Request;
 }
 
-export interface ErrorArgs extends HookArgs<Json | undefined, Json, Json> {
+interface ErrorArgs extends HookArgs<Json | undefined, Json, Json> {
   readonly error: PuppyError;
 }
 
-export type AuthorizeHook = (args: AuthorizeArgs) => MaybePromise<Json>;
+type AuthorizeHook = (args: AuthorizeArgs) => MaybePromise<Json>;
 
-export type KeyHook = (args: KeyArgs) => string;
+type KeyHook = (args: KeyArgs) => string;
 
-export type UploadedHook = (
-  args: UploadedArgs
-) => MaybePromise<Json | undefined>;
+type UploadedHook = (args: UploadedArgs) => MaybePromise<Json | undefined>;
 
-export type ErrorHook = (args: ErrorArgs) => MaybePromise<void>;
+type ErrorHook = (args: ErrorArgs) => MaybePromise<void>;
 
-export interface RouteDefinition {
+interface RouteDefinition {
   readonly restrictions: RestrictionConfig;
   readonly storage: Option.Option<Storage>;
   readonly input: Option.Option<StandardSchemaV1>;
@@ -103,7 +101,7 @@ export interface RouteDefinition {
   readonly onError: Option.Option<ErrorHook>;
 }
 
-export interface RouteValue extends AuthorizedRoute {
+interface RouteValue extends AuthorizedRoute {
   readonly [routeTypes]: RouteContract;
   readonly authorize: (fn: AuthorizeHook) => RouteValue;
   readonly key: (fn: KeyHook) => RouteValue;
@@ -111,7 +109,7 @@ export interface RouteValue extends AuthorizedRoute {
   readonly onError: (fn: ErrorHook) => RouteValue;
 }
 
-export interface PuppyCore {
+interface PuppyCore {
   readonly storage: Storage;
   readonly secrets: readonly [string, ...string[]];
   readonly formatError: (
@@ -137,7 +135,7 @@ export interface CoreRouter {
 
 const drafts = new WeakMap<AuthorizedRoute, RouteDefinition>();
 
-export interface RouterHandle {
+interface RouterHandle {
   readonly $types?: unknown;
   readonly fetch: (
     request: Request,

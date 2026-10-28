@@ -10,18 +10,18 @@ import { BadRequest, RefRejected, TokenRejected } from "./failures.js";
 import type { CoreRouter } from "./route.js";
 import { Hmac } from "./services.js";
 
-export const tokenTtlMillis = 10 * 60 * 1000;
+const tokenTtlMillis = 10 * 60 * 1000;
 
-export const refTtlMillis = 60 * 60 * 1000;
+const refTtlMillis = 60 * 60 * 1000;
 
-export const tokenByteLimit = 6000;
+const tokenByteLimit = 6000;
 
 export type Grant = Omit<
   TokenPayload,
   "version" | "purpose" | "issuedAt" | "expiresAt"
 >;
 
-export type RefGrant = Omit<RefPayload, "version" | "purpose" | "expiresAt">;
+type RefGrant = Omit<RefPayload, "version" | "purpose" | "expiresAt">;
 
 type Purpose = (TokenPayload | RefPayload)["purpose"];
 

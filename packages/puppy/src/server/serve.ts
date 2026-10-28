@@ -40,7 +40,7 @@ export interface CoreServeOptions extends FetchOptions<unknown> {
   >;
 }
 
-export interface ServeMap {
+interface ServeMap {
   readonly mounts: readonly Mount[];
   readonly rules: ReadonlyMap<string, Rule | "public">;
 }
