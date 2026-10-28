@@ -2,7 +2,6 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 
 import { errorPolicy, routeParam, tokenHeader } from "#protocol";
 
@@ -227,11 +226,6 @@ const dispatch = (
   );
 };
 
-const isCollision = (cause: Cause.Cause<UploadFailure>): boolean =>
-  Cause.findErrorOption(cause).pipe(
-    Option.exists(Predicate.isTagged("ReceiptCollision"))
-  );
-
 const errorBody = (error: PuppyError, retryable: boolean) => ({
   code: error.code,
   message: error.message,
@@ -246,26 +240,20 @@ const errorResponse = (
     yield* logRedacted(cause);
 
     const error = puppyError(cause);
+    const policy = errorPolicy[error.code];
+    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
 
-    const unroutable = Cause.findErrorOption(cause).pipe(
-      Option.filter((failure) => failure instanceof Unroutable)
-    );
-
-    const status = Option.match(unroutable, {
-      onNone: () => errorPolicy[error.code].status,
-      onSome: (rejected) => rejected.status,
-    });
+    const status =
+      failure?._tag === "Unroutable" ? failure.status : policy.status;
 
     const headers = status === 405 ? { ...noStore, allow: methods } : noStore;
+    const retryable = policy.retryable && failure?._tag !== "ReceiptCollision";
 
-    const retryable = errorPolicy[error.code].retryable && !isCollision(cause);
-
-    if (errorPolicy[error.code].carries !== "data") {
-      const hint = Cause.findErrorOption(cause).pipe(
-        Option.exists(Predicate.isTagged("HostRefusedBody"))
-      )
-        ? { hint: "BODY_SIZE_LIMIT" as const }
-        : {};
+    if (policy.carries !== "data") {
+      const hint =
+        failure?._tag === "HostRefusedBody"
+          ? { hint: "BODY_SIZE_LIMIT" as const }
+          : {};
 
       return Response.json(
         { ...errorBody(error, retryable), ...hint },

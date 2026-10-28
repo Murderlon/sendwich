@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -70,19 +69,12 @@ const storageContract = Schema.Struct({
 
 const decodeStorage = Schema.decodeUnknownResult(storageContract);
 
-const storageProblem = (storage: Storage): Option.Option<string> =>
-  Result.match(decodeStorage(storage), {
-    onFailure: (error) =>
-      Option.some(
-        `puppy storage is not valid: ${error.message}. Build it with defineStorage({ id, put, get, head, delete, url }).`
-      ),
-    onSuccess: () => Option.none(),
-  });
-
 export const defineStorage = <const S extends Storage>(storage: S): S =>
-  Option.match(storageProblem(storage), {
-    onNone: () => storage,
-    onSome: (problem) => {
-      throw new TypeError(problem);
+  Result.match(decodeStorage(storage), {
+    onFailure: (error) => {
+      throw new TypeError(
+        `puppy storage is not valid: ${error.message}. Build it with defineStorage({ id, put, get, head, delete, url }).`
+      );
     },
+    onSuccess: () => storage,
   });
