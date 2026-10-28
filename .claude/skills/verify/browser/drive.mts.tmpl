@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { chromium } from "playwright";
@@ -18,7 +18,8 @@ const { positionals, values } = parseArgs({
   },
 });
 
-const [action = "", ...paths] = positionals;
+const [action = "", ...given] = positionals;
+const paths = given.map((path) => resolve(path));
 const start = Date.now();
 const say = (line: string) => console.log(`${String(Date.now() - start).padStart(6)} ms  ${line}`);
 
