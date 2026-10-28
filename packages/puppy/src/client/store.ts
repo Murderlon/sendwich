@@ -18,7 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { CompletedResponse, Json, RestrictionConfig } from "#protocol";
+import type { CompletedResponse, Json, RouteConfig } from "#protocol";
 import { completedResponse, routeConfigJson } from "#protocol";
 
 import { messageOf, serverFailure, UploadFailure } from "./failure.js";
@@ -36,7 +36,6 @@ import {
   admit,
   asFile,
   cancel,
-  clearRejections,
   complete,
   configured,
   dismissRejection,
@@ -74,7 +73,7 @@ import type {
   Uploader,
 } from "./types.js";
 
-export type Outcome = UploadResult<Json, Meta, Json>;
+export type Outcome = UploadResult<Json, Meta>;
 
 export interface StoreOptions {
   readonly url: string;
@@ -192,6 +191,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
   options: StoreOptions
 ) {
   const transport = yield* Transport;
+  const sourceAccept = options.sourceAccept ?? null;
   const listeners = new Set<Listener>();
   const loaded = new Map<string, number>();
   const adds = yield* Ref.make(0);
@@ -218,7 +218,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
         };
 
   const held = yield* SubscriptionRef.make<Held>({
-    snapshot: snapshotOf(start, null),
+    snapshot: snapshotOf(start, null, sourceAccept),
     state: start,
   });
 
@@ -318,7 +318,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
             {
               snapshot: sameView(next, before.state)
                 ? before.snapshot
-                : snapshotOf(next, before.snapshot),
+                : snapshotOf(next, before.snapshot, sourceAccept),
               state: next,
             },
           ];
@@ -457,7 +457,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
       return file;
     });
 
-  const prepare = (id: string, source: File, config: RestrictionConfig) =>
+  const prepare = (id: string, source: File, config: RouteConfig) =>
     transformed(source).pipe(
       Effect.matchEffect({
         onFailure: ({ error }) =>
@@ -789,7 +789,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     }
   };
 
-  const uploader: Uploader<Json, Meta, Json> = {
+  const uploader: Uploader<Json, Meta> = {
     add: (files) => {
       run(store.add(Array.from(files, addedOf)));
     },
@@ -797,9 +797,6 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
       command((state) =>
         cancel(state, id === undefined ? null : new Set([id]))
       );
-    },
-    clearRejections: () => {
-      command(clearRejections);
     },
     destroy: () => {
       if (destroyed) {
@@ -826,7 +823,6 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
     setMeta: (id, meta) => {
       command((state) => setMeta(state, id, meta));
     },
-    sourceAccept: options.sourceAccept ?? null,
     subscribe: (listener) => {
       store.listeners.add(listener);
       prime();

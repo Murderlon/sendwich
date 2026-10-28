@@ -1,23 +1,15 @@
-import type { Uploader, UploaderSnapshot } from "puppy/client";
-
-export type SvelteUploader<Result, Meta, Data> = UploaderSnapshot<
-  Result,
-  Meta,
-  Data
-> &
-  Omit<Uploader<Result, Meta, Data>, "destroy">;
+import type { BoundUploader, Uploader } from "puppy/client";
 
 export const createUploader = <
   Options extends readonly unknown[],
   Result,
   Meta,
-  Data,
 >(
   route: {
-    readonly uploader: (...options: Options) => Uploader<Result, Meta, Data>;
+    readonly uploader: (...options: Options) => Uploader<Result, Meta>;
   },
   ...options: NoInfer<Options>
-): SvelteUploader<Result, Meta, Data> => {
+): BoundUploader<Result, Meta> => {
   const store = route.uploader(...options);
   let snapshot = $state.raw(store.getSnapshot());
 
@@ -35,9 +27,11 @@ export const createUploader = <
   });
 
   return {
+    get accept() {
+      return snapshot.accept;
+    },
     add: store.add,
     cancel: store.cancel,
-    clearRejections: store.clearRejections,
     get config() {
       return snapshot.config;
     },
@@ -62,7 +56,6 @@ export const createUploader = <
     reset: store.reset,
     retry: store.retry,
     setMeta: store.setMeta,
-    sourceAccept: store.sourceAccept,
     get status() {
       return snapshot.status;
     },

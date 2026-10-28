@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { createPuppy, defineStorage, publicAccess } from "puppy/server";
-import type { ServeRule, Storage } from "puppy/server";
+import { createPuppy, routeConfig } from "puppy/server";
+import type { ReadRule, Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 import {
@@ -40,31 +40,41 @@ const uploader = () => ({ user: "u1" });
 
 type Claims = Readonly<{ userId: string }>;
 
-const ownerOnly: ServeRule<Context, Claims> = ({ ctx, claims }) =>
-  claims.userId === ctx.user;
+const ownerOnly: ReadRule<Context, Claims> = ({ context, claims }) =>
+  claims.userId === context.user;
 
 const setup = ({
-  storage = memoryStorage({ mount: "/files" }),
+  storage = memoryStorage({ publicUrl: "/files" }),
   attachments = ownerOnly,
   context = (user: string | null): Context => ({ user }),
 }: {
   readonly storage?: Storage;
-  readonly attachments?: ServeRule<Context, Claims>;
+  readonly attachments?: ReadRule<Context, Claims>;
   readonly context?: (user: string | null) => Context;
 } = {}) => {
-  const p = createPuppy<Context>()({ secret, storage });
+  const p = createPuppy<Context>({ secret, storage });
 
   const router = p.router({
-    attachments: p
-      .route({ accept: ["image/png"] })
-      .authorize(({ ctx }) => ({ userId: ctx.user ?? "anonymous" }))
-      .key(
-        ({ claims, file }) =>
-          `attachments/${claims.userId}/${file.id}${file.ext}`
-      ),
-    avatar: p.route({ accept: ["image/png"] }).authorize(publicAccess),
-    drafts: p.route({ accept: ["image/png"] }).authorize(publicAccess),
-    publicLogo: p.route({ accept: ["image/svg+xml"] }).authorize(publicAccess),
+    attachments: p.route({
+      accept: ["image/png"],
+      authorize: ({ context: session }) => ({
+        userId: session.user ?? "anonymous",
+      }),
+      key: ({ claims, file }) =>
+        `attachments/${claims.userId}/${file.id}${file.ext}`,
+      read: attachments,
+    }),
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: () => ({}),
+      read: "public",
+    }),
+    drafts: p.route({ accept: ["image/png"], authorize: () => ({}) }),
+    publicLogo: p.route({
+      accept: ["image/svg+xml"],
+      authorize: () => ({}),
+      read: "public",
+    }),
   });
 
   const upload = (
@@ -102,16 +112,9 @@ const setup = ({
     Effect.promise(
       // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
       () =>
-        router.serve(
+        router.fetch(
           new Request(`http://localhost${path}`, { headers, method }),
-          {
-            authorize: {
-              attachments,
-              avatar: publicAccess,
-              publicLogo: publicAccess,
-            },
-            context: () => context(user),
-          }
+          { context: () => context(user) }
         )
     ).pipe(
       Effect.flatMap((response) =>
@@ -152,7 +155,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("router.serve", () => {
+describe("router.fetch serving files", () => {
   it.effect("serves a completed PNG inline with the safe headers", () =>
     Effect.gen(function* allowed() {
       const { serve, upload } = setup();
@@ -171,6 +174,10 @@ describe("router.serve", () => {
         etag: served.headers.etag,
       });
       expect(served.headers.etag).toMatch(/^"[\w-]{22}"$/u);
+      expect(yield* serve(done.url, null, {}, "HEAD")).toStrictEqual({
+        ...served,
+        body: new Uint8Array(),
+      });
     })
   );
 
@@ -189,7 +196,7 @@ describe("router.serve", () => {
     })
   );
 
-  it.effect("404s a completed upload of a route the map does not list", () =>
+  it.effect("404s a completed upload of a route without read", () =>
     Effect.gen(function* unlisted() {
       const { serve, upload } = setup();
       const done = yield* upload("drafts", png, "image/png");
@@ -250,7 +257,7 @@ describe("router.serve", () => {
 
   it.effect("404s an object replaced while the rule runs", () =>
     Effect.gen(function* replacedDuringRule() {
-      const storage = memoryStorage({ mount: "/files" });
+      const storage = memoryStorage({ publicUrl: "/files" });
       const replaced = { key: "" };
 
       const { serve, upload } = setup({
@@ -320,18 +327,18 @@ describe("router.serve", () => {
   it.effect("logs a storage failure and answers 500", () =>
     Effect.gen(function* broken() {
       const output = logged();
-      const inner = memoryStorage({ mount: "/files" });
+      const inner = memoryStorage({ publicUrl: "/files" });
       let reads = true;
 
       const { serve, upload } = setup({
-        storage: defineStorage({
+        storage: {
           ...inner,
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this get only hands memory's Promise or a rejection to serve
           get: (key, options) =>
             reads
               ? inner.get(key, options)
               : Promise.reject(new Error("the bucket is gone")),
-        }),
+        },
       });
 
       const done = yield* upload("avatar", png, "image/png");
@@ -413,38 +420,87 @@ describe("router.serve", () => {
     })
   );
 
-  it.effect("404s traversal and reserved receipt paths", () =>
-    Effect.gen(function* traversal() {
-      const { serve, upload } = setup();
-      const done = yield* upload("avatar", png, "image/png");
-      const name = done.key.split("/").at(-1) ?? "";
+  it.effect(
+    "never serves a file through an encoded slash, a dot segment, the mount root or a receipt path",
+    () =>
+      Effect.gen(function* traversal() {
+        const { router, serve, upload } = setup();
+        const done = yield* upload("avatar", png, "image/png");
+        const name = done.key.split("/").at(-1) ?? "";
+        const escaped = yield* serve(`/files/%2e%2e/${name}`);
 
-      expect((yield* serve(`/files/${name}`)).status).toBe(200);
-      expect(yield* serve(`/files/x%2F..%2F${name}`)).toStrictEqual(missing);
-      expect(yield* serve(`/files/%2e%2e/${name}`)).toStrictEqual(missing);
-      expect(yield* serve(`/files/.puppy/receipts/${name}.json`)).toStrictEqual(
-        missing
-      );
-      expect(yield* serve(`/files/%E0%A4%A`)).toStrictEqual(missing);
+        expect((yield* serve(`/files/${name}`)).status).toBe(200);
+        expect(yield* serve("/files")).toStrictEqual(missing);
+        expect(yield* serve(`/files/x%2F..%2F${name}`)).toStrictEqual(missing);
+        expect(escaped.headers["content-type"]).toBe("application/json");
+        expect(
+          JSON.parse(new TextDecoder().decode(escaped.body))
+        ).toStrictEqual(routeConfig(router));
+        expect(
+          yield* serve(`/files/.puppy/receipts/${name}.json`)
+        ).toStrictEqual(missing);
+        expect(yield* serve(`/files/%E0%A4%A`)).toStrictEqual(missing);
+      })
+  );
+
+  it.effect("hands the read rule the context and the upload's claims", () =>
+    Effect.gen(function* readArgs() {
+      const seen: unknown[] = [];
+
+      const { serve, upload } = setup({
+        attachments: (args) => {
+          seen.push(args);
+
+          return false;
+        },
+      });
+
+      const done = yield* upload("attachments", png, "image/png");
+
+      expect(yield* serve(done.url, "u2")).toStrictEqual(missing);
+      expect(seen).toStrictEqual([
+        { claims: { userId: "u1" }, context: { user: "u2" } },
+      ]);
     })
   );
 
-  it("throws at the first serve when a listed route's storage has no mount", () => {
-    const p = createPuppy<Context>()({ secret, storage: memoryStorage() });
+  it.effect("sends a POST under the mount to the upload endpoint", () =>
+    Effect.gen(function* postUnderMount() {
+      const { router } = setup();
 
-    const router = p.router({
-      avatar: p.route({ accept: ["image/png"] }).authorize(publicAccess),
-    });
+      const authorized = yield* send(
+        router,
+        new Request("http://localhost/files/avatar.png?route=avatar", {
+          body: JSON.stringify({ files: [declared()] }),
+          headers: {
+            "content-type": "application/json",
+            origin: "http://localhost",
+          },
+          method: "POST",
+        }),
+        uploader
+      );
 
-    expect(
-      // oxlint-disable-next-line typescript/promise-function-async -- serve throws before it builds a Promise, and toThrow needs the call wrapped
-      () =>
-        router.serve(new Request("http://localhost/files/a.png"), {
-          authorize: { avatar: publicAccess },
-          context: () => ({ user: null }),
-        })
+      expect(authorized.status).toBe(200);
+      expect(granted(authorized.body).files[0].target.url).toBe(
+        "/files/avatar.png?route=avatar"
+      );
+    })
+  );
+
+  it("throws at p.router when a route with read has a storage without a mount", () => {
+    const p = createPuppy<Context>({ secret, storage: memoryStorage() });
+
+    expect(() =>
+      p.router({
+        avatar: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          read: "public",
+        }),
+      })
     ).toThrow(
-      'serve lists route "avatar", whose storage "memory" has no mount, so no URL path reaches its files. Set publicUrl on fsStorage, such as fsStorage({ directory, publicUrl: "/files" }), or set mount on defineStorage.'
+      'Route "avatar" sets read, but its storage "memory" has no mount, so puppy has no URL path to serve its files from. read applies only when puppy serves the files: give the storage a root-relative publicUrl, such as fsStorage({ directory, publicUrl: "/files" }), or remove read when a CDN serves them.'
     );
   });
 });

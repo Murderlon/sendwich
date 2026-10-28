@@ -1,7 +1,27 @@
-import { createPuppy, PuppyError, publicAccess } from "puppy/server";
+import { createServer } from "node:http";
+import { parseArgs } from "node:util";
+
+import { toNodeHandler } from "puppy/node";
+import { createPuppy, PuppyError } from "puppy/server";
+import type { ServerErrorCode } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
-const p = createPuppy<{ readonly session: string | null }>()({
+declare module "puppy/server" {
+  interface Register {
+    errorData: {
+      readonly code: ServerErrorCode;
+      readonly field: string | null;
+      readonly message: string;
+    };
+  }
+}
+
+const p = createPuppy<{ readonly session: string | null }>({
+  formatError: ({ error }) => ({
+    code: error.code,
+    field: error.field ?? null,
+    message: error.message,
+  }),
   secret: "the-live-harness-secret-of-at-least-32-bytes",
   storage: memoryStorage(),
 });
@@ -14,35 +34,61 @@ const hook =
   });
 
 const router = p.router({
-  attachments: p
-    .route({
-      accept: {
-        "application/pdf": { maxSize: "300MB" },
-        "image/*": { maxSize: "8MB" },
-      },
-      maxFiles: 10,
-    })
-    .authorize(() => ({}))
-    .onUploaded(hook("attachments")),
-  avatar: p
-    .route({ accept: ["image/png"], maxSize: "4MB" })
-    .authorize(() => ({}))
-    .onUploaded(hook("avatar")),
-  collide: p
-    .route({ accept: ["image/png"] })
-    .authorize(publicAccess)
-    .key(() => "collide/fixed.png")
-    .onUploaded(hook("collide")),
-  private: p
-    .route({ accept: ["image/png"] })
-    .authorize(({ ctx }) => {
-      if (ctx.session === null) {
-        throw new PuppyError("forbidden", "Sign in to upload");
+  attachments: p.route({
+    accept: {
+      "application/pdf": { maxSize: "300MB" },
+      "image/*": { maxSize: "8MB" },
+    },
+    authorize: () => ({}),
+    maxFiles: 10,
+    onUploaded: hook("attachments"),
+  }),
+  avatar: p.route({
+    accept: ["image/png"],
+    authorize: () => ({}),
+    maxSize: "4MB",
+    onUploaded: hook("avatar"),
+  }),
+  collide: p.route({
+    accept: ["image/png"],
+    authorize: () => ({}),
+    key: () => "collide/fixed.png",
+    onUploaded: hook("collide"),
+  }),
+  private: p.route({
+    accept: ["image/png"],
+    authorize: ({ context }) => {
+      if (context.session === null) {
+        throw new PuppyError("forbidden", "Sign in to upload", {
+          field: "session",
+        });
       }
 
-      return { session: ctx.session };
-    })
-    .onUploaded(hook("private")),
+      return { session: context.session };
+    },
+    onUploaded: hook("private"),
+  }),
 });
 
 export type HarnessRouter = typeof router;
+
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: { port: { default: "0", type: "string" } },
+  });
+
+  const server = createServer(
+    toNodeHandler(router, {
+      context: (request) => ({
+        session: /(?:^|;\s*)session=([^;]+)/u.exec(request.headers.cookie ?? "")?.[1] ?? null,
+      }),
+    })
+  );
+
+  server.listen(Number(values.port), "127.0.0.1", () => {
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : values.port;
+
+    console.log(`consumer router ready on http://127.0.0.1:${port}`);
+  });
+}

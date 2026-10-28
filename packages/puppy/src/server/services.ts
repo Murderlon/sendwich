@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { AlreadyExists } from "./errors.js";
 import type { HookError, HookStage, StorageOperation } from "./failures.js";
 import {
   CryptoFailure,
@@ -14,7 +13,13 @@ import {
   InvalidStorageResult,
   StorageFailure,
 } from "./failures.js";
-import type { ByteRange, ObjectBody, ObjectHead, Storage } from "./storage.js";
+import type {
+  ByteRange,
+  ObjectBody,
+  ObjectHead,
+  PutOutcome,
+  Storage,
+} from "./storage.js";
 import type { MaybePromise } from "./types.js";
 
 export class Hmac extends Context.Service<
@@ -120,8 +125,6 @@ export const invokeUser = <Args extends readonly unknown[], A>(
     try: () => Promise.resolve(hook(...args)),
   });
 
-export type PutOutcome = "written" | "exists";
-
 export interface StoragePort {
   readonly id: string;
   readonly put: (
@@ -171,6 +174,10 @@ const objectBody = Schema.NullOr(
 const decodeHead = Schema.decodeUnknownResult(objectHead);
 
 const decodeBody = Schema.decodeUnknownResult(objectBody);
+
+const decodePut = Schema.decodeUnknownResult(
+  Schema.Literals(["written", "exists"])
+);
 
 const decodeUrl = Schema.decodeUnknownResult(Schema.NullOr(Schema.String));
 
@@ -235,12 +242,7 @@ export const storagePort = (storage: Storage): StoragePort => {
         // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
         (signal) =>
           storage.put(key, body, { ...options, ifAbsent: true, signal }),
-        () => Result.succeed<PutOutcome>("written")
-      ).pipe(
-        Effect.catchIf(
-          (failure) => failure.cause instanceof AlreadyExists,
-          () => Effect.succeed<PutOutcome>("exists")
-        )
+        decodePut
       ),
     url: (key, expiresIn) =>
       call(

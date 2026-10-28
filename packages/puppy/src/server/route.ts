@@ -6,12 +6,14 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type {
+  Accept,
   AuthorizeResponse,
   AuthorizedFile,
   FileRejection,
   Json,
-  RestrictionConfig,
+  RouteConfig,
   RouteConfigJson,
+  Size,
   WireFile,
 } from "#protocol";
 import {
@@ -46,10 +48,9 @@ import type {
   StandardSchemaV1Issue,
 } from "./standard-schema.js";
 import type { Storage } from "./storage.js";
-import { defineStorage } from "./storage.js";
+import { parseStorage } from "./storage.js";
 import { sealToken } from "./tickets.js";
 import type {
-  AuthorizedRoute,
   DeclaredFile,
   FetchOptions,
   HookArgs,
@@ -57,12 +58,11 @@ import type {
   MaybePromise,
   RouteContract,
   RouteMap,
-  RouteOptions,
   routeTypes,
 } from "./types.js";
 
 interface AuthorizeArgs {
-  readonly ctx: unknown;
+  readonly context: unknown;
   readonly request: Request;
   readonly input: Json | undefined;
   readonly files: readonly DeclaredFile<Json>[];
@@ -90,23 +90,25 @@ type UploadedHook = (args: UploadedArgs) => MaybePromise<Json | undefined>;
 
 type ErrorHook = (args: ErrorArgs) => MaybePromise<void>;
 
-interface RouteDefinition {
-  readonly restrictions: RestrictionConfig;
+export type ReadHook = (args: {
+  readonly context: unknown;
+  readonly claims: unknown;
+}) => MaybePromise<boolean>;
+
+interface RouteSpec {
+  readonly restrictions: RouteConfig;
   readonly storage: Option.Option<Storage>;
   readonly input: Option.Option<StandardSchemaV1>;
-  readonly fileMeta: Option.Option<StandardSchemaV1>;
-  readonly authorize: Option.Option<AuthorizeHook>;
+  readonly meta: Option.Option<StandardSchemaV1>;
+  readonly authorize: AuthorizeHook;
+  readonly read: Option.Option<ReadHook | "public">;
   readonly key: Option.Option<KeyHook>;
   readonly onUploaded: Option.Option<UploadedHook>;
   readonly onError: Option.Option<ErrorHook>;
 }
 
-interface RouteValue extends AuthorizedRoute {
+interface RouteValue {
   readonly [routeTypes]: RouteContract;
-  readonly authorize: (fn: AuthorizeHook) => RouteValue;
-  readonly key: (fn: KeyHook) => RouteValue;
-  readonly onUploaded: (fn: UploadedHook) => RouteValue;
-  readonly onError: (fn: ErrorHook) => RouteValue;
 }
 
 interface PuppyCore {
@@ -121,20 +123,25 @@ interface PuppyCore {
 export interface CoreRoute {
   readonly name: string;
   readonly storage: Storage;
-  readonly definition: RouteDefinition;
-  readonly authorize: AuthorizeHook;
+  readonly definition: RouteSpec;
   readonly key: (args: KeyArgs) => Effect.Effect<StorageKey, HookError>;
+}
+
+export interface Mount {
+  readonly path: string;
+  readonly storage: Storage;
 }
 
 export interface CoreRouter {
   readonly puppy: PuppyCore;
+  readonly mounts: readonly Mount[];
   readonly routes: ReadonlyMap<string, CoreRoute>;
   readonly config: RouteConfigJson;
   readonly configBody: string;
   readonly configTag: string;
 }
 
-const drafts = new WeakMap<AuthorizedRoute, RouteDefinition>();
+const specs = new WeakMap<RouteValue, RouteSpec>();
 
 interface RouterHandle {
   readonly $types?: unknown;
@@ -145,26 +152,6 @@ interface RouterHandle {
 }
 
 const routers = new WeakMap<RouterHandle, CoreRouter>();
-
-const draft = (definition: RouteDefinition): RouteValue => {
-  const stages = {
-    authorize: (fn: AuthorizeHook) =>
-      draft({ ...definition, authorize: Option.some(fn) }),
-    key: (fn: KeyHook) => draft({ ...definition, key: Option.some(fn) }),
-    onError: (fn: ErrorHook) =>
-      draft({ ...definition, onError: Option.some(fn) }),
-    onUploaded: (fn: UploadedHook) =>
-      draft({ ...definition, onUploaded: Option.some(fn) }),
-  };
-
-  // SAFETY: the authorized and routeTypes keys are type-only markers with no runtime value; drafts records which stages ran.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the markers exist only in the type system, so no runtime value can carry them
-  const value = Object.freeze(stages) as RouteValue;
-
-  drafts.set(value, definition);
-
-  return value;
-};
 
 const isStandardProps = Schema.is(
   Schema.Struct({
@@ -181,60 +168,90 @@ const standardSchema = Schema.declare(
   { expected: "a Standard Schema V1" }
 );
 
-const routeSchemas = Schema.Struct({
-  fileMeta: Schema.optional(standardSchema),
-  input: Schema.optional(standardSchema),
+const hook = Schema.declare(Predicate.isFunction, {
+  expected: "a function",
 });
 
-const decodeRouteSchemas = Schema.decodeUnknownResult(routeSchemas);
+const routeHooks = Schema.Struct({
+  authorize: hook,
+  input: Schema.optional(standardSchema),
+  key: Schema.optional(hook),
+  meta: Schema.optional(standardSchema),
+  onError: Schema.optional(hook),
+  onUploaded: Schema.optional(hook),
+  read: Schema.optional(Schema.Union([Schema.Literal("public"), hook])),
+});
+
+const decodeRouteHooks = Schema.decodeUnknownResult(routeHooks);
 
 const routeProblem = (message: string): TypeError =>
   new TypeError(`puppy route options are not valid: ${message}`);
 
-export const defineRoute = (options: RouteOptions): RouteValue => {
+interface RouteInput {
+  readonly accept: Accept;
+  readonly maxSize?: Size;
+  readonly maxFiles?: number;
+  readonly storage?: Storage;
+  readonly input?: StandardSchemaV1;
+  readonly meta?: StandardSchemaV1;
+  readonly authorize: AuthorizeHook;
+  readonly read?: ReadHook | "public";
+  readonly key?: KeyHook;
+  readonly onUploaded?: UploadedHook;
+  readonly onError?: ErrorHook;
+}
+
+export const defineRoute = (definition: RouteInput): RouteValue => {
   const restrictions = normalizeRestrictions({
-    ...options,
-    inputRequired: options.input !== undefined,
+    ...definition,
+    inputRequired: definition.input !== undefined,
   });
 
   if (Result.isFailure(restrictions)) {
     throw routeProblem(restrictions.failure.message);
   }
 
-  const schemas = decodeRouteSchemas(options);
+  const hooks = decodeRouteHooks(definition);
 
-  if (Result.isFailure(schemas)) {
+  if (Result.isFailure(hooks)) {
     throw routeProblem(
-      `${schemas.failure.message}. Pass a Standard Schema, such as Schema.toStandardSchemaV1(MySchema).`
+      `${hooks.failure.message}. Pass authorize as a function, such as authorize: () => ({}) for a public upload, read as "public" or a function, and input and meta as Standard Schemas, such as Schema.toStandardSchemaV1(MySchema).`
     );
   }
 
   const storage = Option.map(
-    Option.fromNullishOr(options.storage),
-    defineStorage
+    Option.fromNullishOr(definition.storage),
+    parseStorage
   );
 
-  return draft({
-    authorize: Option.none(),
-    fileMeta: Option.fromNullishOr(options.fileMeta),
-    input: Option.fromNullishOr(options.input),
-    key: Option.none(),
-    onError: Option.none(),
-    onUploaded: Option.none(),
+  // SAFETY: the routeTypes key is a type-only marker with no runtime value; specs records the parsed definition.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the marker exists only in the type system, so no runtime value can carry it
+  const value = Object.freeze({}) as RouteValue;
+
+  specs.set(value, {
+    authorize: definition.authorize,
+    input: Option.fromNullishOr(definition.input),
+    key: Option.fromNullishOr(definition.key),
+    meta: Option.fromNullishOr(definition.meta),
+    onError: Option.fromNullishOr(definition.onError),
+    onUploaded: Option.fromNullishOr(definition.onUploaded),
+    read: Option.fromNullishOr(definition.read),
     restrictions: restrictions.success,
     storage,
   });
+
+  return value;
 };
 
 const decodeKey = Schema.decodeUnknownResult(storageKey);
 
 const compileKey =
-  (hook: RouteDefinition["key"]) =>
+  (keyHook: RouteSpec["key"]) =>
   (args: KeyArgs): Effect.Effect<StorageKey, HookError> =>
     Effect.try({
       catch: fromHook("key"),
       try: () =>
-        Option.match(hook, {
+        Option.match(keyHook, {
           onNone: () => `${args.file.id}${args.file.ext}`,
           onSome: (key) => key(args),
         }),
@@ -256,7 +273,7 @@ const reservedName = (name: string): boolean =>
 const compileRoute = (
   puppy: PuppyCore,
   name: string,
-  value: AuthorizedRoute
+  value: RouteValue
 ): CoreRoute => {
   if (reservedName(name)) {
     throw new TypeError(
@@ -264,20 +281,27 @@ const compileRoute = (
     );
   }
 
-  const definition = drafts.get(value);
+  const definition = specs.get(value);
 
-  if (definition === undefined || Option.isNone(definition.authorize)) {
+  if (definition === undefined) {
     throw new TypeError(
-      `Route "${name}" has no authorize stage. Add .authorize(...) to check the user, or .authorize(publicAccess) for a public route.`
+      `Route "${name}" was not built by p.route(...). Pass the value p.route returned.`
+    );
+  }
+
+  const storage = Option.getOrElse(definition.storage, () => puppy.storage);
+
+  if (Option.isSome(definition.read) && storage.mount === undefined) {
+    throw new TypeError(
+      `Route "${name}" sets read, but its storage "${storage.id}" has no mount, so puppy has no URL path to serve its files from. read applies only when puppy serves the files: give the storage a root-relative publicUrl, such as fsStorage({ directory, publicUrl: "/files" }), or remove read when a CDN serves them.`
     );
   }
 
   return {
-    authorize: definition.authorize.value,
     definition,
     key: compileKey(definition.key),
     name,
-    storage: Option.getOrElse(definition.storage, () => puppy.storage),
+    storage,
   };
 };
 
@@ -314,10 +338,21 @@ export const compileRouter = (
 
   const configBody = JSON.stringify(config);
 
+  const mounts = new Map(
+    compiled.flatMap(({ definition, storage }) =>
+      Option.isSome(definition.read) && storage.mount !== undefined
+        ? [[storage.mount, { path: storage.mount, storage }] as const]
+        : []
+    )
+  );
+
   return {
     config,
     configBody,
     configTag: `"${Hash.string(configBody)}"`,
+    mounts: [...mounts.values()].toSorted(
+      (left, right) => right.path.length - left.path.length
+    ),
     puppy,
     routes: new Map(compiled.map((route) => [route.name, route])),
   };
@@ -373,7 +408,7 @@ const issuePath = (path: StandardSchemaV1Issue["path"]): string =>
 
 const parseWith = (
   standard: StandardSchemaV1,
-  stage: "input" | "fileMeta",
+  stage: "input" | "meta",
   field: string,
   value: Json | undefined
 ): Effect.Effect<Json | undefined, BadRequest | HookError> =>
@@ -474,10 +509,10 @@ export const authorizeBatch = (
 
     const declared = yield* Effect.all(
       accepted.map(({ file, known }, index) =>
-        Option.match(route.definition.fileMeta, {
+        Option.match(route.definition.meta, {
           onNone: () => Effect.succeed<Json | undefined>({}),
           onSome: (schema) =>
-            parseWith(schema, "fileMeta", `files[${index}].meta`, file.meta),
+            parseWith(schema, "meta", `files[${index}].meta`, file.meta),
         }).pipe(
           Effect.map((meta) => ({
             ext: known.ext,
@@ -491,14 +526,16 @@ export const authorizeBatch = (
       )
     );
 
-    const ctx = yield* context;
-
-    const returned = yield* invokeUser("authorize", route.authorize, {
-      ctx,
-      files: declared,
-      input,
-      request,
-    });
+    const returned = yield* invokeUser(
+      "authorize",
+      route.definition.authorize,
+      {
+        context: yield* context,
+        files: declared,
+        input,
+        request,
+      }
+    );
 
     const claims = yield* Option.match(toJson(returned), {
       onNone: () =>

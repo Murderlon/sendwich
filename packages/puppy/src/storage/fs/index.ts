@@ -15,7 +15,7 @@ import { flow } from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AlreadyExists, defineStorage, PuppyError } from "puppy/server";
+import { PuppyError } from "puppy/server";
 import type { PutOptions, Storage } from "puppy/server";
 
 class DiskFailure extends Data.TaggedError("DiskFailure")<{
@@ -358,23 +358,30 @@ export const fsStorage = ({
           return yield* failure(options.signal.reason, abortMessage);
         }
 
-        yield* io(
+        const linked = yield* io(
           options.ifAbsent ? fs.link : fs.rename,
           temporary,
           target
         ).pipe(
+          Effect.as(true),
           Effect.catchIf(
             (error) => codeIs(error.cause, "EEXIST"),
-            () => Effect.fail(new AlreadyExists(key))
+            () => Effect.succeed(false)
           )
         );
+
+        if (!linked) {
+          return "exists" as const;
+        }
 
         const parent = yield* Effect.acquireRelease(
           io(fs.open, path.dirname(target), "r"),
           close
         );
 
-        return yield* io(parent.sync.bind(parent));
+        yield* io(parent.sync.bind(parent));
+
+        return "written" as const;
       })
     );
   });
@@ -395,7 +402,7 @@ export const fsStorage = ({
       )
     );
 
-  return defineStorage({
+  return {
     delete: flow(remove, Effect.asVoid, publicResult),
     get: flow(get, publicResult),
     head: flow(head, publicResult),
@@ -403,5 +410,5 @@ export const fsStorage = ({
     mount,
     put: flow(put, publicResult),
     url: flow(url, publicResult),
-  });
+  };
 };

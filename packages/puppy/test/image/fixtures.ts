@@ -12,7 +12,6 @@ interface PhotoRoute extends RouteContract {
 interface PhotoRouter {
   readonly $types?: {
     readonly routes: { readonly photos: PhotoRoute };
-    readonly errorData: unknown;
   };
 }
 
@@ -22,7 +21,7 @@ export const config = (maxFiles: number, patterns: readonly string[]) => ({
   maxFiles,
 });
 
-export const uploaderOf = (options: UploaderOptions<PhotoRoute, unknown>) =>
+export const uploaderOf = (options: UploaderOptions<PhotoRoute>) =>
   createClient<PhotoRouter>().photos.uploader(options);
 
 export type PhotoUploader = ReturnType<typeof uploaderOf>;

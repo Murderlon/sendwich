@@ -227,7 +227,7 @@ describe("@puppy/svelte", () => {
       props.ticketId = "T-2";
       flushSync();
       yield* browser.click(uploadButton());
-      yield* until(() => uploader.status === "done");
+      yield* until(() => uploader.status === "complete");
       flushSync();
 
       expect(states()).toStrictEqual(["complete", "complete"]);
@@ -255,8 +255,8 @@ describe("@puppy/svelte", () => {
           uploader.config?.maxFiles,
           uploader.config === uploader.getSnapshot().config,
           "destroy" in uploader,
-          uploader.sourceAccept,
-        ]).toStrictEqual([10, true, false, null]);
+          uploader.accept,
+        ]).toStrictEqual([10, true, false, ["image/*", "application/pdf"]]);
 
         yield* browser.unmount(component);
       })
@@ -266,7 +266,7 @@ describe("@puppy/svelte", () => {
     "adds files pasted anywhere in the document and shows the message for a refused type",
     () =>
       Effect.gen(function* pasteRefused() {
-        const { component } = mounted();
+        const { component, uploader } = mounted();
 
         pasteFiles([
           new File(["hi"], "notes.txt", { type: "text/plain" }),
@@ -282,6 +282,14 @@ describe("@puppy/svelte", () => {
           all('[role="alert"]').map((alert) => alert.textContent)
         ).toStrictEqual([
           "notes.txt is not an accepted type. Accepted types: image/*, application/pdf.",
+        ]);
+
+        uploader.dismissRejection();
+        flushSync();
+
+        expect([uploader.rejections, all('[role="alert"]')]).toStrictEqual([
+          [],
+          [],
         ]);
 
         yield* browser.unmount(component);
@@ -333,13 +341,13 @@ describe("@puppy/svelte", () => {
 
       yield* browser.failNextPut(400);
       yield* browser.click(uploadButton());
-      yield* until(() => uploader.status === "done");
+      yield* until(() => uploader.status === "complete");
       flushSync();
       expect(states()).toStrictEqual(["failed"]);
 
       yield* browser.click(one("li button", HTMLButtonElement));
       yield* until(
-        () => uploader.status === "done" && states()[0] !== "failed"
+        () => uploader.status === "complete" && states()[0] !== "failed"
       );
       flushSync();
       expect(states()).toStrictEqual(["complete"]);

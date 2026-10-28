@@ -1,7 +1,12 @@
-import type { Uploader, UploaderSnapshot } from "puppy/client";
-import type { DropzoneOptions, DropzoneUploader } from "puppy/dom";
+import type { BoundUploader, Uploader } from "puppy/client";
+import type {
+  Dropzone,
+  DropzoneOptions,
+  DropzoneSnapshot,
+  DropzoneUploader,
+} from "puppy/dom";
 import { createDropzone } from "puppy/dom";
-import type { MaybeRefOrGetter } from "vue";
+import type { ComputedRef, MaybeRefOrGetter } from "vue";
 import {
   computed,
   onBeforeUnmount,
@@ -13,13 +18,6 @@ import {
   toRef,
   toValue,
 } from "vue";
-
-export type VueUploader<Result, Meta, Data> = UploaderSnapshot<
-  Result,
-  Meta,
-  Data
-> &
-  Omit<Uploader<Result, Meta, Data>, "destroy">;
 
 type InputOf<Options> = Options extends { readonly input?: infer Input }
   ? Exclude<Input, (...input: never) => void>
@@ -35,30 +33,32 @@ type VueArguments<Arguments extends readonly unknown[]> = {
   readonly [Index in keyof Arguments]: VueUploaderOptions<Arguments[Index]>;
 };
 
-export interface VueDropzoneOptions extends DropzoneOptions {
-  readonly paste?: boolean;
+export interface VueDropzone {
+  readonly rootProps: ComputedRef<DropzoneSnapshot["root"]>;
+  readonly inputProps: ComputedRef<
+    DropzoneSnapshot["input"] & {
+      readonly onChange: Dropzone["input"]["change"];
+    }
+  >;
+  readonly isDragging: ComputedRef<boolean>;
+  readonly open: () => void;
 }
 
-export function useUploader<
-  Arguments extends readonly unknown[],
-  Result,
-  Meta,
-  Data,
->(
+export function useUploader<Arguments extends readonly unknown[], Result, Meta>(
   route: {
-    readonly uploader: (...options: Arguments) => Uploader<Result, Meta, Data>;
+    readonly uploader: (...options: Arguments) => Uploader<Result, Meta>;
   },
   ...options: VueArguments<Arguments>
-): VueUploader<Result, Meta, Data>;
+): BoundUploader<Result, Meta>;
 
 export function useUploader<Input>(
   route: {
     readonly uploader: (options: {
       readonly input: () => Input | undefined;
-    }) => Uploader<unknown, unknown, unknown>;
+    }) => Uploader<unknown, unknown>;
   },
   options: { readonly input?: MaybeRefOrGetter<Input> } = {}
-): VueUploader<unknown, unknown, unknown> {
+): BoundUploader<unknown, unknown> {
   const store = route.uploader({
     ...options,
     input: () => toValue(options.input),
@@ -67,9 +67,9 @@ export function useUploader<Input>(
   const snapshot = shallowRef(store.getSnapshot());
 
   const uploader = reactive({
+    accept: toRef(() => snapshot.value.accept),
     add: store.add,
     cancel: store.cancel,
-    clearRejections: store.clearRejections,
     config: toRef(() => snapshot.value.config),
     dismissRejection: store.dismissRejection,
     error: toRef(() => snapshot.value.error),
@@ -82,7 +82,6 @@ export function useUploader<Input>(
     reset: store.reset,
     retry: store.retry,
     setMeta: store.setMeta,
-    sourceAccept: store.sourceAccept,
     status: toRef(() => snapshot.value.status),
     subscribe: store.subscribe,
     upload: store.upload,
@@ -104,8 +103,8 @@ export function useUploader<Input>(
 
 export const useDropzone = (
   uploader: DropzoneUploader,
-  options: VueDropzoneOptions = {}
-) => {
+  options: DropzoneOptions = {}
+): VueDropzone => {
   const zone = createDropzone(uploader, options);
   const snapshot = shallowRef(zone.getSnapshot());
 

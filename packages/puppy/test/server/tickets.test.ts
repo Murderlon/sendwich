@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { Base64Url } from "effect/encoding";
 import * as Result from "effect/Result";
 import { TestClock } from "effect/testing";
-import { createPuppy, PuppyError, publicAccess, RefError } from "puppy/server";
+import { createPuppy, PuppyError, RefError } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 import {
@@ -28,14 +28,14 @@ const current = "the-current-secret-of-at-least-32-bytes";
 const previous = "the-previous-secret-of-at-least-32-bytes";
 
 const router = (secret: string | [string, string], storageId = "memory") => {
-  const p = createPuppy()({
+  const p = createPuppy({
     secret,
     storage: memoryStorage({ id: storageId }),
   });
 
   return coreRouter(
     p.router({
-      avatar: p.route({ accept: ["image/png"] }).authorize(publicAccess),
+      avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
     })
   );
 };

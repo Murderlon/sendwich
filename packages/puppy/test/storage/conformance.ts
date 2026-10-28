@@ -2,8 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { AlreadyExists } from "puppy/server";
-import type { PutOptions, Storage } from "puppy/server";
+import type { PutOptions, PutOutcome, Storage } from "puppy/server";
 
 class StorageRejected extends Data.TaggedError("StorageRejected")<{
   readonly cause: unknown;
@@ -39,14 +38,9 @@ const effects = (storage: Storage) => ({
   put: lift(storage.put),
 });
 
-const outcome = (put: Effect.Effect<void, StorageRejected>) =>
+const outcome = (put: Effect.Effect<PutOutcome, StorageRejected>) =>
   put.pipe(
-    Effect.as("stored"),
-    Effect.catchTag("StorageRejected", ({ cause }) =>
-      Effect.succeed(
-        cause instanceof AlreadyExists ? "already exists" : "failed"
-      )
-    )
+    Effect.catchTag("StorageRejected", () => Effect.succeed("failed" as const))
   );
 
 const readAll = (storage: ReturnType<typeof effects>, key: string) =>
@@ -118,12 +112,13 @@ export const storageConformance = (
       Effect.gen(function* readAfterWrite() {
         const storage = effects(makeStorage());
 
-        yield* storage.put(
-          "avatars/u1.png",
-          bodyOf(png.subarray(0, 3), png.subarray(3)),
-          options({ uploadId: "upl_1" })
-        );
-
+        expect(
+          yield* storage.put(
+            "avatars/u1.png",
+            bodyOf(png.subarray(0, 3), png.subarray(3)),
+            options({ uploadId: "upl_1" })
+          )
+        ).toBe("written");
         expect(yield* storage.head("avatars/u1.png")).toEqual({
           size: 8,
           type: "image/png",
@@ -196,9 +191,9 @@ export const storageConformance = (
           );
 
           const head = yield* storage.head("avatars/u1.png");
-          const winner = results[0] === "stored" ? "upl_a" : "upl_b";
+          const winner = results[0] === "written" ? "upl_a" : "upl_b";
 
-          expect(results.toSorted()).toEqual(["already exists", "stored"]);
+          expect(results.toSorted()).toEqual(["exists", "written"]);
           expect(head).toEqual({
             size: 2,
             type: "image/png",
@@ -223,8 +218,8 @@ export const storageConformance = (
             )
           );
 
-        expect(yield* put("upl_a", 1)).toBe("stored");
-        expect(yield* put("upl_b", 2)).toBe("already exists");
+        expect(yield* put("upl_a", 1)).toBe("written");
+        expect(yield* put("upl_b", 2)).toBe("exists");
         expect(yield* storage.head("avatars/u1.png")).toEqual({
           size: 1,
           type: "image/png",

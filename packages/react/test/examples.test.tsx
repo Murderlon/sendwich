@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { createClient } from "puppy/client";
-import type { RouteConfig } from "puppy/server";
+import type { RouterConfig } from "puppy/server";
 import { Activity, StrictMode, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -16,7 +16,7 @@ import type { ServerLog, UploadRouter } from "./router.js";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    readonly avatarConfig: () => Promise<RouteConfig<UploadRouter>["avatar"]>;
+    readonly avatarConfig: () => Promise<RouterConfig<UploadRouter>["avatar"]>;
     readonly chooseFiles: (
       names: string[],
       timeout: number
@@ -466,7 +466,6 @@ describe("useUploader", () => {
         renders.push([
           uploader.add,
           uploader.cancel,
-          uploader.clearRejections,
           uploader.dismissRejection,
           uploader.getSnapshot,
           uploader.remove,
@@ -497,6 +496,53 @@ describe("useUploader", () => {
       ).toStrictEqual(renders.map(() => 0));
       expect(counts.at(-1)).toBe(1);
     })
+  );
+});
+
+describe("the bound uploader", () => {
+  it.live(
+    "exposes the picker's accept and clears every rejection on dismissRejection()",
+    () =>
+      Effect.gen(function* dismissAll() {
+        const config = yield* server.avatarConfig;
+        const upload = createClient<UploadRouter>();
+
+        const seen: Pick<
+          ReturnType<typeof useUploader>,
+          "accept" | "add" | "dismissRejection" | "rejections"
+        >[] = [];
+
+        const Probe = () => {
+          const uploader = useUploader(upload.avatar, { config });
+
+          seen.push(uploader);
+
+          return <p>{uploader.rejections.length}</p>;
+        };
+
+        const refused = [
+          new File(["one"], "one.txt", { type: "text/plain" }),
+          new File(["two"], "two.txt", { type: "text/plain" }),
+        ];
+
+        yield* mount(<Probe />);
+        seen.at(-1)?.add(refused);
+        yield* eventually(
+          () => seen.at(-1)?.rejections.length,
+          (count) => count === 2
+        );
+        seen.at(-1)?.dismissRejection();
+
+        const last = yield* eventually(
+          () => seen.at(-1),
+          (uploader) => uploader?.rejections.length === 0
+        );
+
+        expect([last?.accept, last?.rejections]).toStrictEqual([
+          ["image/png"],
+          [],
+        ]);
+      })
   );
 });
 

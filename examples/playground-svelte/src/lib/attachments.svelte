@@ -1,11 +1,11 @@
 <script lang="ts">
   import { createUploader, dropzone, fileInput } from "@puppy/svelte"
   import { resizeImage } from "puppy/image"
-  import type { RouteConfig } from "puppy/server"
+  import type { RouterConfig } from "puppy/server"
   import { upload } from "#lib/upload.js"
   import type { UploadRouter } from "#lib/server/uploads.js"
 
-  let { ticketId, config }: { ticketId: string; config?: RouteConfig<UploadRouter>["attachments"] } = $props()
+  let { ticketId, config }: { ticketId: string; config?: RouterConfig<UploadRouter>["attachments"] } = $props()
 
   const uploader = createUploader(upload.attachments, {
     config,

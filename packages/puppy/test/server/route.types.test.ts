@@ -1,15 +1,8 @@
 import * as Schema from "effect/Schema";
-import {
-  createPuppy,
-  PuppyError,
-  publicAccess,
-  routeConfig,
-} from "puppy/server";
-import type { InferRoute } from "puppy/server";
+import { createPuppy, PuppyError, routeConfig } from "puppy/server";
+import type { ErrorData, InferRoute } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 import { describe, expect, expectTypeOf, it } from "vitest";
-
-import type { DefaultErrorData } from "#protocol";
 
 import { secret } from "./fixtures.js";
 
@@ -21,13 +14,9 @@ declare const at: Date;
 
 declare const maybeCaption: string | undefined;
 
-const p = createPuppy<Context>()({
-  formatError: ({ error }) => ({
-    field: error.field ?? null,
-    message: error.message,
-  }),
+const p = createPuppy<Context>({
   secret,
-  storage: memoryStorage(),
+  storage: memoryStorage({ publicUrl: "/files" }),
 });
 
 const TicketInput = Schema.Struct({ ticketId: Schema.String });
@@ -37,45 +26,46 @@ const CaptionMeta = Schema.Struct({
 });
 
 const uploadRouter = p.router({
-  attachments: p
-    .route({
-      accept: {
-        "application/pdf": { maxSize: "32MB" },
-        "image/*": { maxSize: "8MB" },
-      },
-      fileMeta: Schema.toStandardSchemaV1(CaptionMeta),
-      input: Schema.toStandardSchemaV1(TicketInput),
-      maxFiles: 10,
-    })
-    .authorize(({ ctx, input }) => {
-      if (ctx.user === null) {
+  attachments: p.route({
+    accept: {
+      "application/pdf": { maxSize: "32MB" },
+      "image/*": { maxSize: "8MB" },
+    },
+    authorize: ({ context, input }) => {
+      if (context.user === null) {
         throw new PuppyError("forbidden");
       }
 
-      return { ticketId: input.ticketId, userId: ctx.user.id };
-    })
-    .onUploaded(({ claims, file }) => ({
+      return { ticketId: input.ticketId, userId: context.user.id };
+    },
+    input: Schema.toStandardSchemaV1(TicketInput),
+    maxFiles: 10,
+    meta: Schema.toStandardSchemaV1(CaptionMeta),
+    onUploaded: ({ claims, file }) => ({
       attachmentId: `${claims.ticketId}:${file.id}`,
       caption: file.meta.caption ?? null,
-    })),
-  avatar: p
-    .route({ accept: ["image/*"], maxFiles: 1, maxSize: "4MB" })
-    .authorize(({ ctx }) => {
-      if (ctx.user === null) {
+    }),
+  }),
+  avatar: p.route({
+    accept: ["image/*"],
+    authorize: ({ context }) => {
+      if (context.user === null) {
         throw new PuppyError("forbidden", "Sign in to change your avatar");
       }
 
-      return { userId: ctx.user.id };
-    })
-    .key(({ claims, file }) => `avatars/${claims.userId}/${file.id}${file.ext}`)
-    .onUploaded(({ file }) => ({ avatarKey: file.key })),
-  publicLogo: p
-    .route({
-      accept: ["image/png", "image/svg+xml"],
-      maxFiles: 1,
-      maxSize: "1MB",
-    })
-    .authorize(publicAccess),
+      return { userId: context.user.id };
+    },
+    key: ({ claims, file }) => `avatars/${claims.userId}/${file.id}${file.ext}`,
+    maxFiles: 1,
+    maxSize: "4MB",
+    onUploaded: ({ file }) => ({ avatarKey: file.key }),
+  }),
+  publicLogo: p.route({
+    accept: ["image/png", "image/svg+xml"],
+    authorize: () => ({}),
+    maxFiles: 1,
+    maxSize: "1MB",
+  }),
 });
 
 type Routes = NonNullable<(typeof uploadRouter)["$types"]>["routes"];
@@ -124,114 +114,142 @@ describe("a router with three routes", () => {
       attachmentId: string;
       caption: string | null;
     }>();
-    expectTypeOf<Routes["publicLogo"]["claims"]>().toEqualTypeOf<
-      Readonly<Record<string, never>>
-    >();
+    expectTypeOf<Routes["publicLogo"]["claims"]>().not.toBeUnknown();
+    expectTypeOf<keyof Routes["publicLogo"]["claims"]>().toBeNever();
     expectTypeOf<Routes["publicLogo"]["result"]>().toEqualTypeOf<null>();
-  });
-
-  it("infers the formatError data, and defaults it to the message", () => {
-    expectTypeOf<
-      NonNullable<(typeof uploadRouter)["$types"]>["errorData"]
-    >().toEqualTypeOf<{ field: string | null; message: string }>();
-
-    const plain = createPuppy<Context>()({ secret, storage: memoryStorage() });
-    const plainRouter = plain.router({});
-
-    expectTypeOf<
-      NonNullable<(typeof plainRouter)["$types"]>["errorData"]
-    >().toEqualTypeOf<DefaultErrorData>();
   });
 });
 
-describe("staged route types", () => {
-  const beforeAuthorize = p.route({ accept: ["image/png"] });
-
-  it("rejects a route without authorize at the router", () => {
-    expect(() =>
-      // @ts-expect-error -- A route without authorize cannot enter the router.
-      p.router({ unsafe: beforeAuthorize })
-    ).toThrow(
-      'Route "unsafe" has no authorize stage. Add .authorize(...) to check the user, or .authorize(publicAccess) for a public route.'
-    );
+describe("formatError", () => {
+  it("defaults the error data to the message", () => {
+    expectTypeOf<ErrorData>().toEqualTypeOf<{ readonly message: string }>();
   });
 
-  it("carries claims into every later stage in any order", () => {
-    const authorized = beforeAuthorize.authorize(({ ctx }) => ({
-      userId: ctx.user?.id ?? "anonymous",
-    }));
+  it("must return the registered error data", () => {
+    createPuppy<Context>({
+      formatError: ({ error }) => ({ message: error.message }),
+      secret,
+      storage: memoryStorage(),
+    });
 
-    const keyFirst = authorized
-      .key(({ claims }) => {
+    createPuppy<Context>({
+      // @ts-expect-error -- formatError must return ErrorData, which has a message.
+      formatError: ({ error }) => ({ field: error.field ?? null }),
+      secret,
+      storage: memoryStorage(),
+    });
+  });
+});
+
+describe("route types", () => {
+  it("rejects a route without authorize", () => {
+    expect(() =>
+      // @ts-expect-error -- A route needs authorize, such as authorize: () => ({}) for a public upload.
+      p.route({ accept: ["image/png"] })
+    ).toThrow("puppy route options are not valid:");
+  });
+
+  it("carries claims into key, read, onUploaded and onError", () => {
+    const route = p.route({
+      accept: ["image/png"],
+      authorize: ({ context }) => ({ userId: context.user?.id ?? "anonymous" }),
+      key: ({ claims }) => {
         expectTypeOf(claims).toEqualTypeOf<{ userId: string }>();
 
         return `${claims.userId}.png`;
-      })
-      .onError(({ claims }) => {
+      },
+      onError: ({ claims }) => {
         expectTypeOf(claims).toEqualTypeOf<{ userId: string }>();
-      })
-      .onUploaded(({ claims }) => ({ owner: claims.userId }));
-
-    const uploadedFirst = authorized
-      .onUploaded(({ claims }) => ({ owner: claims.userId }))
-      .onError(({ claims }) => {
+      },
+      onUploaded: ({ claims }) => ({ owner: claims.userId }),
+      read: ({ claims, context }) => {
         expectTypeOf(claims).toEqualTypeOf<{ userId: string }>();
-      })
-      .key(({ claims }) => `${claims.userId}.png`);
+        expectTypeOf(context).toEqualTypeOf<Context>();
 
-    expectTypeOf<InferRoute<typeof keyFirst>>().toEqualTypeOf<
-      InferRoute<typeof uploadedFirst>
-    >();
-    expectTypeOf<InferRoute<typeof keyFirst>["claims"]>().toEqualTypeOf<{
+        return context.user?.id === claims.userId;
+      },
+    });
+
+    expectTypeOf<InferRoute<typeof route>["claims"]>().toEqualTypeOf<{
       userId: string;
     }>();
-    expectTypeOf<InferRoute<typeof keyFirst>["result"]>().toEqualTypeOf<{
+    expectTypeOf<InferRoute<typeof route>["result"]>().toEqualTypeOf<{
       owner: string;
     }>();
   });
 
+  it("infers the claims an async authorize resolves to", () => {
+    const route = p.route({
+      accept: ["image/png"],
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this authorize resolves its claims the way an async one would
+      authorize: () => Promise.resolve({ userId: "u1" }),
+      key: ({ claims }) => {
+        expectTypeOf(claims).toEqualTypeOf<{ userId: string }>();
+
+        return `${claims.userId}.png`;
+      },
+    });
+
+    expectTypeOf<InferRoute<typeof route>["claims"]>().toEqualTypeOf<{
+      userId: string;
+    }>();
+  });
+
   it("rejects a Date in claims and results", () => {
-    // @ts-expect-error -- Date claims cannot be signed as JSON.
-    beforeAuthorize.authorize(() => ({ at }));
+    p.route({
+      accept: ["image/png"],
+      // @ts-expect-error -- Date claims cannot be signed as JSON.
+      authorize: () => ({ at }),
+    });
 
-    const route = beforeAuthorize.authorize(() => ({ userId: "u1" }));
+    p.route({
+      accept: ["image/png"],
+      authorize: () => ({ userId: "u1" }),
+      // @ts-expect-error -- Date results cannot cross the wire as JSON.
+      onUploaded: () => ({ at }),
+    });
 
-    // @ts-expect-error -- Date results cannot cross the wire as JSON.
-    route.onUploaded(() => ({ at }));
-
-    // @ts-expect-error -- A key whose value may be undefined is not JSON; make the key optional instead.
-    route.onUploaded(() => ({ caption: maybeCaption }));
+    p.route({
+      accept: ["image/png"],
+      authorize: () => ({ userId: "u1" }),
+      // @ts-expect-error -- A key whose value may be undefined is not JSON; make the key optional instead.
+      onUploaded: () => ({ caption: maybeCaption }),
+    });
 
     p.route({
       accept: ["application/pdf"],
+      authorize: () => ({}),
       // @ts-expect-error -- Schema output must be JSON-safe before it enters a token.
       input: Schema.toStandardSchemaV1(Schema.Date),
     });
   });
 
   it("turns a void result into null", () => {
-    const route = beforeAuthorize.authorize(publicAccess).onUploaded(() => {});
+    const route = p.route({
+      accept: ["image/png"],
+      authorize: () => ({}),
+      onUploaded: () => {},
+    });
 
     expectTypeOf<InferRoute<typeof route>["result"]>().toEqualTypeOf<null>();
   });
 
   it("keeps the session context out of hooks after authorize", () => {
-    const route = beforeAuthorize.authorize(({ ctx }) => ({
-      signedIn: ctx.user !== null,
-    }));
-
-    expectTypeOf<
-      Parameters<Parameters<typeof route.onUploaded>[0]>[0]
-    >().not.toHaveProperty("ctx");
+    p.route({
+      accept: ["image/png"],
+      authorize: ({ context }) => ({ signedIn: context.user !== null }),
+      onUploaded: (args) => {
+        expectTypeOf(args).not.toHaveProperty("context");
+      },
+    });
   });
 
   it("types hooks with the schema output and the client with its input", () => {
-    const route = p
-      .route({
-        accept: ["application/pdf"],
-        input: Schema.toStandardSchemaV1(Schema.fromJsonString(TicketInput)),
-      })
-      .authorize(({ input }) => ({ ticketId: input.ticketId }));
+    const route = p.route({
+      accept: ["application/pdf"],
+      authorize: ({ input }) => ({ ticketId: input.ticketId }),
+      input: Schema.toStandardSchemaV1(Schema.fromJsonString(TicketInput)),
+    });
 
     expectTypeOf<InferRoute<typeof route>["inputIn"]>().toEqualTypeOf<string>();
     expectTypeOf<InferRoute<typeof route>["inputOut"]>().toEqualTypeOf<{

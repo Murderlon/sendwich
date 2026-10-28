@@ -19,40 +19,42 @@ export const testServer = () => {
 
   const faults = { failPuts: 0, holdPuts: false };
 
-  const p = createPuppy()({
+  const p = createPuppy({
     secret: "the-react-binding-test-secret-of-at-least-32-bytes",
     storage: memoryStorage(),
   });
 
   const router = p.router({
-    attachments: p
-      .route({
-        accept: {
-          "application/pdf": { maxSize: "1MB" },
-          "image/*": { maxSize: "1MB" },
-        },
-        fileMeta: Schema.toStandardSchemaV1(
-          Schema.Struct({ caption: Schema.optional(Schema.String) })
-        ),
-        input: Schema.toStandardSchemaV1(
-          Schema.Struct({ ticketId: Schema.String })
-        ),
-        maxFiles: 10,
-      })
-      .authorize(({ input }) => {
+    attachments: p.route({
+      accept: {
+        "application/pdf": { maxSize: "1MB" },
+        "image/*": { maxSize: "1MB" },
+      },
+      authorize: ({ input }) => {
         log.inputs.push(input);
 
         return { ticketId: input.ticketId };
-      })
-      .onUploaded(({ file }) => {
+      },
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ ticketId: Schema.String })
+      ),
+      maxFiles: 10,
+      meta: Schema.toStandardSchemaV1(
+        Schema.Struct({ caption: Schema.optional(Schema.String) })
+      ),
+      onUploaded: ({ file }) => {
         log.captions.push(file.meta.caption ?? null);
 
         return { key: file.key };
-      }),
-    avatar: p
-      .route({ accept: ["image/png"], maxFiles: 1, maxSize: "1MB" })
-      .authorize(() => ({ userId: "test-user" }))
-      .onUploaded(({ file }) => ({ key: file.key })),
+      },
+    }),
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: () => ({ userId: "test-user" }),
+      maxFiles: 1,
+      maxSize: "1MB",
+      onUploaded: ({ file }) => ({ key: file.key }),
+    }),
   });
 
   return { faults, log, router };

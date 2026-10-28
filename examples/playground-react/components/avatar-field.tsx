@@ -2,7 +2,7 @@
 
 import { useDropzone, useUploader } from "@puppy/react";
 import { resizeImage } from "puppy/image";
-import type { RouteConfig } from "puppy/server";
+import type { RouterConfig } from "puppy/server";
 
 import { upload } from "../lib/upload";
 import type { UploadRouter } from "../server/uploads";
@@ -10,7 +10,7 @@ import type { UploadRouter } from "../server/uploads";
 export const AvatarField = ({
   config,
 }: {
-  readonly config: RouteConfig<UploadRouter>["avatar"];
+  readonly config: RouterConfig<UploadRouter>["avatar"];
 }) => {
   const avatar = useUploader(upload.avatar, {
     autoUpload: true,

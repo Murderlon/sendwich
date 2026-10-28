@@ -1,4 +1,4 @@
-// oxlint-disable max-classes-per-file -- the three public error classes share one plain module so the puppy/server declarations never import Effect
+// oxlint-disable max-classes-per-file -- the two public error classes share one plain module so the puppy/server declarations never import Effect
 import type { ServerErrorCode } from "#protocol";
 
 const defaultMessages: Readonly<Record<ServerErrorCode, string>> = {
@@ -26,17 +26,6 @@ export class PuppyError extends Error {
     this.name = "PuppyError";
     this.code = code;
     this.field = options?.field;
-  }
-}
-
-// oxlint-disable-next-line unicorn/custom-error-definition -- research/03-api/03-storage-and-files.md names this public class AlreadyExists
-export class AlreadyExists extends Error {
-  readonly key: string;
-
-  constructor(key: string, options?: ErrorOptions) {
-    super(`An object already exists at "${key}". Choose another key.`, options);
-    this.name = "AlreadyExists";
-    this.key = key;
   }
 }
 

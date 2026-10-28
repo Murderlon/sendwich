@@ -15,7 +15,7 @@ import {
 } from "./errors.js";
 import type { Json } from "./json.js";
 import { json } from "./json.js";
-import type { RestrictionConfig } from "./restrictions.js";
+import type { RouteConfig } from "./restrictions.js";
 import { restrictionConfig } from "./restrictions.js";
 
 export const routeParam = "route";
@@ -59,7 +59,7 @@ export interface CompletedResponse<Result = Json> {
   readonly result: Result;
 }
 
-export type RouteConfigJson = Readonly<Record<string, RestrictionConfig>>;
+export type RouteConfigJson = Readonly<Record<string, RouteConfig>>;
 
 interface WireErrorOf<Code> {
   readonly code: Code;

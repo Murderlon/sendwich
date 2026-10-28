@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { createPuppy, defineStorage } from "puppy/server";
-import type { PutOptions } from "puppy/server";
+import { createPuppy } from "puppy/server";
+import type { PutOptions, Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 const say = (line: string) => {
@@ -12,7 +12,7 @@ const inner = memoryStorage();
 
 const failures = { flaky: 0 };
 
-const storage = defineStorage({
+const storage = {
   ...inner,
   // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and put only hands Effect.runPromise's or the inner storage's Promise to the router
   put: (key: string, body: ReadableStream<Uint8Array>, options: PutOptions) => {
@@ -31,45 +31,47 @@ const storage = defineStorage({
 
     return inner.put(key, body, options);
   },
-});
+} satisfies Storage;
 
-const p = createPuppy()({
+const p = createPuppy({
   secret: "the-vue-playground-secret-of-at-least-32-bytes",
   storage,
 });
 
 export const uploadRouter = p.router({
-  attachments: p
-    .route({
-      accept: {
-        "application/pdf": { maxSize: "100MB" },
-        "image/*": { maxSize: "100MB" },
-      },
-      fileMeta: Schema.toStandardSchemaV1(
-        Schema.Struct({ caption: Schema.optional(Schema.String) })
-      ),
-      input: Schema.toStandardSchemaV1(
-        Schema.Struct({ ticketId: Schema.String })
-      ),
-      maxFiles: 10,
-    })
-    .authorize(({ input }) => ({ ticketId: input.ticketId }))
-    .key(({ file }) => `${file.id}-${file.name}`)
-    .onUploaded(({ claims, file }) => {
+  attachments: p.route({
+    accept: {
+      "application/pdf": { maxSize: "100MB" },
+      "image/*": { maxSize: "100MB" },
+    },
+    authorize: ({ input }) => ({ ticketId: input.ticketId }),
+    input: Schema.toStandardSchemaV1(
+      Schema.Struct({ ticketId: Schema.String })
+    ),
+    key: ({ file }) => `${file.id}-${file.name}`,
+    maxFiles: 10,
+    meta: Schema.toStandardSchemaV1(
+      Schema.Struct({ caption: Schema.optional(Schema.String) })
+    ),
+    onUploaded: ({ claims, file }) => {
       say(
         `uploaded attachments ${file.name} ticket=${claims.ticketId} caption=${file.meta.caption ?? "none"}`
       );
 
       return { ticketId: claims.ticketId };
-    }),
-  avatar: p
-    .route({ accept: ["image/*"], maxFiles: 1, maxSize: "4MB" })
-    .authorize(() => ({ userId: "playground-user" }))
-    .onUploaded(({ file }) => {
+    },
+  }),
+  avatar: p.route({
+    accept: ["image/*"],
+    authorize: () => ({ userId: "playground-user" }),
+    maxFiles: 1,
+    maxSize: "4MB",
+    onUploaded: ({ file }) => {
       say(`uploaded avatar ${file.name}`);
 
       return { avatarKey: file.key };
-    }),
+    },
+  }),
 });
 
 export type UploadRouter = typeof uploadRouter;

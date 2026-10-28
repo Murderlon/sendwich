@@ -4,7 +4,7 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { DefaultErrorData, Json } from "#protocol";
+import type { Json } from "#protocol";
 import { toJson } from "#protocol";
 
 import { toPromise } from "./edge.js";
@@ -17,68 +17,58 @@ import {
   defineRoute,
   registerRouter,
 } from "./route.js";
-import type { CoreServeOptions } from "./serve.js";
-import { compileServe, serveEffect } from "./serve.js";
 import { invokeUser, webCryptoLayer } from "./services.js";
-import { defineStorage } from "./storage.js";
+import { parseStorage } from "./storage.js";
 import type {
   FetchOptions,
   Puppy,
   PuppyOptions,
-  RouteConfig,
   RouteMap,
   Router,
+  RouterConfig,
 } from "./types.js";
 
 export type {
   Accept,
   AcceptRule,
-  DefaultErrorData,
-  RestrictionConfig,
+  RouteConfig,
   ServerErrorCode,
   Size,
   SizeUnit,
 } from "#protocol";
 
-export { AlreadyExists, PuppyError, RefError } from "./errors.js";
+export { PuppyError, RefError } from "./errors.js";
 
 export type { RefErrorCode } from "./errors.js";
-
-export type { StandardSchemaV1 } from "./standard-schema.js";
-
-export { defineStorage } from "./storage.js";
 
 export type {
   ByteRange,
   ObjectBody,
   ObjectHead,
   PutOptions,
+  PutOutcome,
   Storage,
 } from "./storage.js";
 
 export type {
-  AuthorizedRoute,
   DeclaredFile,
+  ErrorData,
   FetchOptions,
   FilesApi,
   FormValue,
   HookArgs,
   InferRoute,
-  JsonSafe,
   KeyFile,
-  MaybePromise,
-  PublicAccess,
   Puppy,
   PuppyOptions,
+  ReadRule,
+  Register,
   Route,
-  RouteBuilder,
-  RouteConfig,
   RouteContract,
+  RouteDefinition,
   RouteMap,
-  RouteOptions,
   Router,
-  ServeOptions,
-  ServeRule,
+  RouterConfig,
   StoredFile,
   UploadBody,
   UploadedFile,
@@ -134,7 +124,7 @@ const parseOrigins = (origins: readonly string[]): ReadonlySet<string> =>
   );
 
 const formatErrorWith =
-  <Data>(format: PuppyOptions<Data>["formatError"]) =>
+  (format: PuppyOptions["formatError"]) =>
   (error: PuppyError): Effect.Effect<Option.Option<Json>> =>
     format === undefined
       ? Effect.succeedSome({ message: error.message })
@@ -143,60 +133,43 @@ const formatErrorWith =
           Effect.orElseSucceed(Option.none<Json>)
         );
 
-export const createPuppy =
-  <Context>() =>
-  <Data = DefaultErrorData>(
-    options: PuppyOptions<Data>
-  ): Puppy<Context, Data> => {
-    const puppy = {
-      corsOrigins: parseOrigins(options.cors?.origins ?? []),
-      formatError: formatErrorWith(options.formatError),
-      secrets: parseSecrets(options.secret),
-      storage: defineStorage(options.storage),
-    };
-
-    const layer = webCryptoLayer(globalThis.crypto);
-
-    // SAFETY: the staged route types are a compile-time view of defineRoute's builder, and p.router rejects a route without authorize at runtime.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic hook types erase to the builder's runtime hook types here, the one seam between them
-    return {
-      route: defineRoute,
-      router: (routes) => {
-        const core = compileRouter(puppy, routes);
-
-        return registerRouter(core, {
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and fetch only hands the edge's Promise to the caller
-          fetch: (request: Request, fetchOptions: FetchOptions<unknown>) =>
-            toPromise(
-              fetchEffect(
-                core,
-                request,
-                invokeUser("context", fetchOptions.context)
-              ),
-              layer
-            ),
-          files: filesApi(core, layer),
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and serve only hands the edge's Promise to the caller
-          serve: (request: Request, serveOptions: CoreServeOptions) =>
-            toPromise(
-              serveEffect(
-                core,
-                compileServe(core, serveOptions.authorize),
-                request,
-                invokeUser("context", serveOptions.context)
-              ),
-              layer
-            ),
-        });
-      },
-    } as Puppy<Context, Data>;
+export const createPuppy = <Context>(options: PuppyOptions): Puppy<Context> => {
+  const puppy = {
+    corsOrigins: parseOrigins(options.cors?.origins ?? []),
+    formatError: formatErrorWith(options.formatError),
+    secrets: parseSecrets(options.secret),
+    storage: parseStorage(options.storage),
   };
 
-export { publicAccess } from "./types.js";
+  const layer = webCryptoLayer(globalThis.crypto);
 
-export const routeConfig = <C, R extends RouteMap, D>(
-  router: Router<C, R, D>
-): RouteConfig<Router<C, R, D>> =>
-  // SAFETY: compileRouter builds config with exactly one entry per route name in R.
+  // SAFETY: the route types are a compile-time view of the definition defineRoute parses at runtime.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic hook types erase to the runtime hook types defineRoute parses, the one seam between them
+  return {
+    route: defineRoute,
+    router: (routes) => {
+      const core = compileRouter(puppy, routes);
+
+      return registerRouter(core, {
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and fetch only hands the edge's Promise to the caller
+        fetch: (request: Request, fetchOptions: FetchOptions<unknown>) =>
+          toPromise(
+            fetchEffect(
+              core,
+              request,
+              invokeUser("context", fetchOptions.context)
+            ),
+            layer
+          ),
+        files: filesApi(core, layer),
+      });
+    },
+  } as Puppy<Context>;
+};
+
+export const routeConfig = <Context, Routes extends RouteMap>(
+  router: Router<Context, Routes>
+): RouterConfig<Router<Context, Routes>> =>
+  // SAFETY: compileRouter builds config with exactly one entry per route name in Routes.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the router's route names live in its type, and compileRouter keyed config by the same names
-  coreRouter(router).config as RouteConfig<Router<C, R, D>>;
+  coreRouter(router).config as RouterConfig<Router<Context, Routes>>;

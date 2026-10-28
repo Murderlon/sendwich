@@ -10,16 +10,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as fc from "fast-check";
-import {
-  AlreadyExists,
-  createPuppy,
-  publicAccess,
-  PuppyError,
-} from "puppy/server";
+import { createPuppy, PuppyError } from "puppy/server";
 import type { Storage } from "puppy/server";
 import { fsStorage } from "puppy/storage/fs";
 import { afterEach } from "vitest";
@@ -98,16 +92,17 @@ describe("fsStorage disk behavior", () => {
           logs.push(Logger.formatSimple.log(options));
         });
 
-        const p = createPuppy()({
+        const p = createPuppy({
           secret: "a-test-secret-of-at-least-32-bytes",
           storage,
         });
 
         const router = p.router({
-          avatar: p
-            .route({ accept: ["image/png"] })
-            .authorize(publicAccess)
-            .key(() => (fault === "defect" ? "../escape.png" : "file.png")),
+          avatar: p.route({
+            accept: ["image/png"],
+            authorize: () => ({}),
+            key: () => (fault === "defect" ? "../escape.png" : "file.png"),
+          }),
         });
 
         fs.chmodSync(directory, 0o500);
@@ -150,13 +145,13 @@ describe("fsStorage disk behavior", () => {
       Effect.gen(function* emptySegments() {
         const directory = temporaryDirectory();
 
-        const p = createPuppy()({
+        const p = createPuppy({
           secret: "a-test-secret-of-at-least-32-bytes",
           storage: fsStorage({ directory }),
         });
 
         const router = p.router({
-          avatar: p.route({ accept: ["image/png"] }).authorize(publicAccess),
+          avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
         });
 
         const error = yield* lift(router.files.avatar.put, key, png, {
@@ -346,21 +341,22 @@ describe("fsStorage disk behavior", () => {
       const storage = fsStorage({ directory });
       let uploaded = 0;
 
-      const p = createPuppy()({
+      const p = createPuppy({
         secret: "a-test-secret-of-at-least-32-bytes",
         storage,
       });
 
       const router = p.router({
-        avatar: p
-          .route({ accept: ["image/png"] })
-          .authorize(publicAccess)
-          .key(() => "foreign.png")
-          .onUploaded(() => {
+        avatar: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          key: () => "foreign.png",
+          onUploaded: () => {
             uploaded += 1;
 
             return { saved: true };
-          }),
+          },
+        }),
       });
 
       const authorization = yield* send(
@@ -531,18 +527,13 @@ describe("fsStorage disk behavior", () => {
             const storage = fsStorage({ directory });
 
             if (command.action === "put") {
-              const result = yield* put(storage, command.key, command.id).pipe(
-                Effect.result
+              const outcome = yield* put(storage, command.key, command.id);
+
+              expect(outcome).toBe(
+                model.has(command.key) ? "exists" : "written"
               );
 
-              if (model.has(command.key)) {
-                expect(result._tag).toBe("Failure");
-
-                if (Result.isFailure(result)) {
-                  expect(result.failure.cause).toBeInstanceOf(AlreadyExists);
-                }
-              } else {
-                expect(result._tag).toBe("Success");
+              if (outcome === "written") {
                 model.set(command.key, command.id);
               }
             } else if (command.action === "delete") {

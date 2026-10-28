@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { createPuppy, PuppyError, publicAccess } from "puppy/server";
+import { createPuppy, PuppyError } from "puppy/server";
 import type { Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
@@ -11,7 +11,7 @@ import { coreRouter } from "../../src/server/route.js";
 import { secret } from "./fixtures.js";
 
 const puppy = (storage: Storage = memoryStorage()) =>
-  createPuppy<{ readonly userId: string }>()({ secret, storage });
+  createPuppy<{ readonly userId: string }>({ secret, storage });
 
 const keyArgs: KeyArgs = {
   claims: { userId: "u1" },
@@ -31,10 +31,7 @@ const routeKey = (key: (args: KeyArgs) => string) => {
   const p = puppy();
 
   const router = p.router({
-    avatar: p
-      .route({ accept: ["image/png"] })
-      .authorize(publicAccess)
-      .key(key),
+    avatar: p.route({ accept: ["image/png"], authorize: () => ({}), key }),
   });
 
   const avatar = coreRouter(router).routes.get("avatar");
@@ -49,7 +46,7 @@ const routeKey = (key: (args: KeyArgs) => string) => {
 describe("createPuppy", () => {
   it("rejects a secret under 32 bytes and names the minimum", () => {
     expect(() =>
-      createPuppy()({ secret: "sixteen-byte-key", storage: memoryStorage() })
+      createPuppy({ secret: "sixteen-byte-key", storage: memoryStorage() })
     ).toThrow(
       new TypeError(
         "puppy needs a secret of at least 32 bytes, and this one has 16. Generate one with `openssl rand -base64 32`."
@@ -59,7 +56,7 @@ describe("createPuppy", () => {
 
   it("rejects a missing secret with the fix", () => {
     expect(() =>
-      createPuppy()({ secret: undefined, storage: memoryStorage() })
+      createPuppy({ secret: undefined, storage: memoryStorage() })
     ).toThrow(
       "puppy needs a secret, and none was passed. Set secret to a random string of at least 32 bytes, such as process.env.PUPPY_SECRET."
     );
@@ -67,13 +64,13 @@ describe("createPuppy", () => {
 
   it("checks every secret in a rotation list", () => {
     expect(() =>
-      createPuppy()({ secret: [secret, "short"], storage: memoryStorage() })
+      createPuppy({ secret: [secret, "short"], storage: memoryStorage() })
     ).toThrow("puppy needs a secret of at least 32 bytes, and this one has 5.");
   });
 
   it("rejects a storage that does not meet the contract", () => {
     expect(() =>
-      createPuppy()({
+      createPuppy({
         secret,
         storage: { ...memoryStorage(), id: "" },
       })
@@ -83,7 +80,12 @@ describe("createPuppy", () => {
 
 describe("p.route", () => {
   it("throws on an accepted type outside the registry and names the registry", () => {
-    expect(() => puppy().route({ accept: ["application/x-unknown"] })).toThrow(
+    expect(() =>
+      puppy().route({
+        accept: ["application/x-unknown"],
+        authorize: () => ({}),
+      })
+    ).toThrow(
       'puppy route options are not valid: accept[0]: puppy cannot verify or name files of type "application/x-unknown". Accept a listed type, or add "application/x-unknown" to the registry: image/jpeg, image/png, image/gif, image/webp, image/avif, video/mp4, audio/wav, audio/mpeg, application/pdf, image/svg+xml, text/plain.'
     );
   });
@@ -92,10 +94,25 @@ describe("p.route", () => {
     expect(() =>
       puppy().route({
         accept: ["image/png"],
+        authorize: () => ({}),
         // @ts-expect-error -- A plain object is not a Standard Schema.
         input: { ticketId: "string" },
       })
     ).toThrow("puppy route options are not valid");
+  });
+
+  it("throws when authorize is not a function and names the public form", () => {
+    expect(() =>
+      puppy().route({
+        accept: ["image/png"],
+        // @ts-expect-error -- authorize must be a function.
+        authorize: true,
+      })
+    ).toThrow(
+      new TypeError(
+        'puppy route options are not valid: Expected a function\n  at ["authorize"]. Pass authorize as a function, such as authorize: () => ({}) for a public upload, read as "public" or a function, and input and meta as Standard Schemas, such as Schema.toStandardSchemaV1(MySchema).'
+      )
+    );
   });
 });
 
@@ -107,7 +124,7 @@ describe("p.router", () => {
 
       expect(() =>
         p.router({
-          [name]: p.route({ accept: ["image/png"] }).authorize(publicAccess),
+          [name]: p.route({ accept: ["image/png"], authorize: () => ({}) }),
         })
       ).toThrow(
         `Route name "${name}" is reserved. Rename the route; names cannot be empty, "then", or start with "$".`
@@ -120,21 +137,30 @@ describe("p.router", () => {
 
     expect(() =>
       p.router({
-        avatars: p
-          .route({
-            accept: ["image/png"],
-            storage: memoryStorage({ id: "avatars", mount: "/files" }),
-          })
-          .authorize(publicAccess),
-        documents: p
-          .route({
-            accept: ["application/pdf"],
-            storage: memoryStorage({ id: "documents", mount: "/files" }),
-          })
-          .authorize(publicAccess),
+        avatars: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          storage: memoryStorage({ id: "avatars", publicUrl: "/files" }),
+        }),
+        documents: p.route({
+          accept: ["application/pdf"],
+          authorize: () => ({}),
+          storage: memoryStorage({ id: "documents", publicUrl: "/files" }),
+        }),
       })
     ).toThrow(
       'Routes "avatars" and "documents" use two different storages with the same id or mount ("documents"). Give each storage its own id and mount, or share one storage object.'
+    );
+  });
+
+  it("rejects a route value that p.route did not build", () => {
+    const p = puppy();
+    const avatar = p.route({ accept: ["image/png"], authorize: () => ({}) });
+
+    expect(() => p.router({ avatar: { ...avatar } })).toThrow(
+      new TypeError(
+        'Route "avatar" was not built by p.route(...). Pass the value p.route returned.'
+      )
     );
   });
 });
@@ -145,7 +171,7 @@ describe("the compiled key stage", () => {
       const p = puppy();
 
       const router = p.router({
-        avatar: p.route({ accept: ["image/png"] }).authorize(publicAccess),
+        avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
       });
 
       const avatar = coreRouter(router).routes.get("avatar");

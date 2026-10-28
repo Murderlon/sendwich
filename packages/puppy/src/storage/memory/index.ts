@@ -2,8 +2,13 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Stream from "effect/Stream";
-import { AlreadyExists, defineStorage } from "puppy/server";
-import type { ObjectBody, ObjectHead, PutOptions, Storage } from "puppy/server";
+import type {
+  ObjectBody,
+  ObjectHead,
+  PutOptions,
+  PutOutcome,
+  Storage,
+} from "puppy/server";
 
 interface StoredObject {
   readonly bytes: Uint8Array;
@@ -56,16 +61,16 @@ const whenAborted = (
 
 export const memoryStorage = (options?: {
   readonly id?: string;
-  readonly mount?: string;
+  readonly publicUrl?: string;
 }): Storage => {
   const objects = new Map<string, StoredObject>();
-  const mount = options?.mount;
+  const mount = options?.publicUrl;
 
   const put = (
     key: string,
     body: ReadableStream<Uint8Array>,
     { ifAbsent, signal, type, uploadId }: PutOptions
-  ): Effect.Effect<void, PutFailed | AlreadyExists> =>
+  ): Effect.Effect<PutOutcome, PutFailed> =>
     Stream.fromReadableStream({
       evaluate: () => body,
       onError: (cause) => new PutFailed({ cause, key }),
@@ -74,12 +79,12 @@ export const memoryStorage = (options?: {
       Effect.raceFirst(whenAborted(key, signal)),
       Effect.flatMap((chunks) => {
         if (ifAbsent && objects.has(key)) {
-          return Effect.fail(new AlreadyExists(key));
+          return Effect.succeed<PutOutcome>("exists");
         }
 
         objects.set(key, { bytes: concat(chunks), type, uploadId });
 
-        return Effect.void;
+        return Effect.succeed<PutOutcome>("written");
       })
     );
 
@@ -124,7 +129,7 @@ export const memoryStorage = (options?: {
         : `${mount}/${key.split("/").map(encodeURIComponent).join("/")}`
     );
 
-  return defineStorage({
+  return {
     delete: flow(remove, Effect.runPromise),
     get: flow(get, Effect.runPromise),
     head: flow(head, Effect.runPromise),
@@ -132,5 +137,5 @@ export const memoryStorage = (options?: {
     mount,
     put: flow(put, Effect.runPromise),
     url: flow(url, Effect.runPromise),
-  });
+  };
 };

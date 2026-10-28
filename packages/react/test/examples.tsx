@@ -1,12 +1,12 @@
 import { createClient } from "puppy/client";
-import type { RouteConfig } from "puppy/server";
+import type { RouterConfig } from "puppy/server";
 
 import { useDropzone, useUploader } from "../src/index.js";
 import type { UploadRouter } from "./router.js";
 
 const upload = createClient<UploadRouter>();
 
-type AvatarConfig = RouteConfig<UploadRouter>["avatar"];
+type AvatarConfig = RouterConfig<UploadRouter>["avatar"];
 
 export const AvatarField = ({ config }: { readonly config: AvatarConfig }) => {
   const avatar = useUploader(upload.avatar, { autoUpload: true, config });

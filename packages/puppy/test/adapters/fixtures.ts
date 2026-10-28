@@ -14,23 +14,28 @@ export const png = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d,
 ]);
 
-export const makeRouter = (mount: string | null = "/files") => {
-  const p = createPuppy<{ user: string | null }>()({
+export const mount = "/files";
+
+export const makeRouter = () => {
+  const p = createPuppy<{ user: string | null }>({
     secret: "adapter-tests-need-at-least-32-secret-bytes",
-    storage: memoryStorage(mount === null ? {} : { mount }),
+    storage: memoryStorage({ publicUrl: mount }),
   });
 
   return p.router({
-    avatar: p
-      .route({ accept: ["image/png"], maxSize: "1MB" })
-      .authorize(({ ctx }) => {
-        if (ctx.user === null) {
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: ({ context }) => {
+        if (context.user === null) {
           throw new PuppyError("forbidden", "Sign in to upload an avatar.");
         }
 
-        return { user: ctx.user };
-      })
-      .onUploaded(({ claims }) => ({ owner: claims.user })),
+        return { user: context.user };
+      },
+      maxSize: "1MB",
+      onUploaded: ({ claims }) => ({ owner: claims.user }),
+      read: ({ claims, context }) => context.user === claims.user,
+    }),
   });
 };
 

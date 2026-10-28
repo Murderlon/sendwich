@@ -25,6 +25,8 @@ export interface PutOptions {
   readonly uploadId: string;
 }
 
+export type PutOutcome = "written" | "exists";
+
 export interface Storage {
   readonly id: string;
   readonly mount?: string | undefined;
@@ -32,7 +34,7 @@ export interface Storage {
     key: string,
     body: ReadableStream<Uint8Array>,
     options: PutOptions
-  ) => Promise<void>;
+  ) => Promise<PutOutcome>;
   readonly get: (
     key: string,
     options?: { readonly range?: ByteRange }
@@ -69,11 +71,11 @@ const storageContract = Schema.Struct({
 
 const decodeStorage = Schema.decodeUnknownResult(storageContract);
 
-export const defineStorage = <const S extends Storage>(storage: S): S =>
+export const parseStorage = <const S extends Storage>(storage: S): S =>
   Result.match(decodeStorage(storage), {
     onFailure: (error) => {
       throw new TypeError(
-        `puppy storage is not valid: ${error.message}. Build it with defineStorage({ id, put, get, head, delete, url }).`
+        `puppy storage is not valid: ${error.message}. Pass an object with id, put, get, head, delete and url, typed with satisfies Storage.`
       );
     },
     onSuccess: () => storage,

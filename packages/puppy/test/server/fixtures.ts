@@ -3,8 +3,7 @@ import { flow } from "effect/Function";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { defineStorage } from "puppy/server";
-import type { PutOptions, Storage } from "puppy/server";
+import type { PutOptions, PutOutcome, Storage } from "puppy/server";
 
 export const secret = "a-test-secret-of-at-least-32-bytes";
 
@@ -113,7 +112,7 @@ export const probeStorage = (inner: Storage): Probe => {
     key: string,
     body: ReadableStream<Uint8Array>,
     options: PutOptions
-  ): Effect.Effect<void> =>
+  ): Effect.Effect<PutOutcome> =>
     Effect.gen(function* faultyPut() {
       puts.push(key);
 
@@ -174,10 +173,10 @@ export const probeStorage = (inner: Storage): Probe => {
       };
     },
     puts,
-    storage: defineStorage({
+    storage: {
       ...inner,
       put: flow(put, Effect.runPromise),
-    }),
+    } satisfies Storage,
     wrapErrors: () => {
       wrapping = true;
     },

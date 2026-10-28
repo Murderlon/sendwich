@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { useDropzone, useUploader } from "@puppy/vue";
+import type { VueDropzone } from "@puppy/vue";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import { afterEach } from "vitest";
+import { afterEach, expectTypeOf } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 import { createApp, createSSRApp, h, nextTick, reactive } from "vue";
 import type { App } from "vue";
@@ -260,6 +261,10 @@ describe("the documented attachments example", () => {
 });
 
 describe("useDropzone", () => {
+  it("returns the named VueDropzone", () => {
+    expectTypeOf(useDropzone).returns.toEqualTypeOf<VueDropzone>();
+  });
+
   it.live("opens the picker once from the inner button of a noClick root", () =>
     Effect.gen(function* noClickRoot() {
       mounted(() => h(Attachments, { config, ticketId: "T-1" }));
@@ -421,6 +426,38 @@ describe("useUploader", () => {
         "uploaded flaky.png ticket=T-3 caption=none"
       );
     })
+  );
+
+  it.live(
+    "exposes the picker's accept and clears every rejection on dismissRejection()",
+    () =>
+      Effect.gen(function* dismissAll() {
+        let uploader: ReturnType<typeof useUploader> | undefined;
+
+        mounted(() =>
+          h({
+            render: () => h("p"),
+            setup: () => {
+              uploader = useUploader(upload.attachments, {
+                config,
+                input: { ticketId: "T-10" },
+              });
+            },
+          })
+        );
+
+        uploader?.add([text("one.txt"), text("two.txt")]);
+        yield* until(() => uploader?.rejections.length === 2);
+        const accept = uploader?.accept;
+
+        uploader?.dismissRejection();
+        yield* Effect.promise(nextTick);
+
+        expect([accept, uploader?.rejections]).toStrictEqual([
+          ["application/pdf", "image/png"],
+          [],
+        ]);
+      })
   );
 
   it.live("rejects upload() when the input getter throws", () =>

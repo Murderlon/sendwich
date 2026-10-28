@@ -11,9 +11,8 @@ import type { FastifyRequest } from "fastify";
 import { Hono } from "hono";
 import { createClient } from "puppy/client";
 import { puppyFastify } from "puppy/fastify";
-import { toNextFileHandler, toNextHandler } from "puppy/next";
-import { toNodeFileHandler, toNodeHandler } from "puppy/node";
-import { publicAccess } from "puppy/server";
+import { toNextHandler } from "puppy/next";
+import { toNodeHandler } from "puppy/node";
 import { vi } from "vitest";
 
 import { expressServer } from "./express.js";
@@ -23,6 +22,7 @@ import {
   listen,
   holdUntilAbort,
   makeRouter,
+  mount,
   nodeListener,
   png,
   publicOrigin,
@@ -31,16 +31,6 @@ import {
   tlsProxy,
   withSession,
 } from "./fixtures.js";
-
-const authorize = {
-  avatar: ({
-    ctx,
-    claims,
-  }: {
-    ctx: { user: string | null };
-    claims: { user: string };
-  }) => ctx.user === claims.user,
-};
 
 const startExpress = (
   router: ReturnType<typeof makeRouter>,
@@ -55,14 +45,30 @@ const startExpress = (
           return session(request.headers.cookie);
         },
       }),
-      toNodeFileHandler(router, {
-        authorize,
+      toNodeHandler(router, {
         context: (request) => {
           contexts.push("serve");
 
           return session(request.headers.cookie);
         },
       })
+    )
+  );
+
+const startNode = (router: ReturnType<typeof makeRouter>, contexts: string[]) =>
+  listen(() =>
+    createServer(
+      nodeListener(
+        toNodeHandler(router, {
+          context: (request) => {
+            contexts.push(
+              request.url?.startsWith(`${mount}/`) === true ? "serve" : "upload"
+            );
+
+            return session(request.headers.cookie);
+          },
+        })
+      )
     )
   );
 
@@ -78,8 +84,7 @@ const startNext = (
     },
   });
 
-  const serve = toNextFileHandler(router, {
-    authorize,
+  const files = toNextHandler(router, {
     context: () => {
       contexts.push("serve");
 
@@ -95,8 +100,8 @@ const startNext = (
             ...router,
             // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
             fetch: (request) => {
-              if (new URL(request.url).pathname.startsWith("/files/")) {
-                return serve(request);
+              if (new URL(request.url).pathname.startsWith(`${mount}/`)) {
+                return files.GET(request);
               }
 
               switch (request.method) {
@@ -137,15 +142,15 @@ const startFastify = (
           },
           prefix: "/api/upload",
           router,
-          serve: {
-            authorize,
-            context: (request: FastifyRequest) => {
-              contexts.push("serve");
+        });
+        instance.register(puppyFastify, {
+          context: (request: FastifyRequest) => {
+            contexts.push("serve");
 
-              return session(request.headers.cookie);
-            },
-            prefix: "/files",
+            return session(request.headers.cookie);
           },
+          prefix: mount,
+          router,
         });
         instance.post("/ordinary", (_request, reply) =>
           reply.send({ ordinary: true })
@@ -179,9 +184,8 @@ const startHono = (
     })
   );
   // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-  app.all("/files/*", (c) =>
-    router.serve(c.req.raw, {
-      authorize,
+  app.all(`${mount}/*`, (c) =>
+    router.fetch(c.req.raw, {
       context: () => {
         contexts.push("serve");
 
@@ -208,35 +212,35 @@ const startHono = (
 
 const adapters = [
   {
-    mount: "/files",
-    name: "Express mounted at /api/upload and /files",
+    name: "Express with toNodeHandler mounted at /api/upload and /files",
     start: startExpress,
   },
   {
-    mount: "/files",
-    name: "Next App Router handlers with real Requests",
+    name: "Node http with one toNodeHandler for the endpoint and the files",
+    start: startNode,
+  },
+  {
+    name: "Next App Router toNextHandler at the endpoint and the file route",
     start: startNext,
   },
   {
-    mount: "/api/upload/files",
-    name: "Fastify with a raw parser below its bodyLimit",
+    name: "Fastify registered at /api/upload and /files with a raw parser below its bodyLimit",
     start: startFastify,
   },
   {
-    mount: "/files",
     name: "Hono calling router.fetch without an adapter",
     start: startHono,
   },
 ];
 
 describe("framework adapters", () => {
-  for (const { name, start, mount } of adapters) {
+  for (const { name, start } of adapters) {
     it.effect(
       `${name} uploads through the P07 client and serves the exact PNG with safe headers`,
       () =>
         Effect.gen(function* uploadAndServe() {
           const contexts: string[] = [];
-          const router = makeRouter(mount);
+          const router = makeRouter();
           const { url } = yield* start(router, contexts);
           expect(contexts).toStrictEqual([]);
 
@@ -321,10 +325,7 @@ describe("framework adapters", () => {
         const { url } = yield* listen(() =>
           expressServer(
             toNodeHandler(router, { context: () => ({ user: "alice" }) }),
-            toNodeFileHandler(router, {
-              authorize: { avatar: publicAccess },
-              context: () => ({ user: null }),
-            }),
+            toNodeHandler(router, { context: () => ({ user: null }) }),
             { parseBody: true }
           )
         );
@@ -352,10 +353,7 @@ describe("framework adapters", () => {
     () =>
       Effect.gen(function* requireSession() {
         for (const start of [startExpress, startFastify]) {
-          const router = makeRouter(
-            start === startFastify ? "/api/upload/files" : "/files"
-          );
-
+          const router = makeRouter();
           const { url } = yield* start(router, []);
 
           const upload = createClient<typeof router>({
@@ -403,50 +401,6 @@ describe("framework adapters", () => {
   );
 
   it.effect(
-    "validates file mounts at adapter construction without resolving context",
-    () =>
-      Effect.gen(function* validateMounts() {
-        const router = makeRouter(null);
-
-        const context = () => {
-          throw new Error(
-            `Context must not run at construction for ${Object.keys(router.files).join(", ")}.`
-          );
-        };
-
-        expect(() =>
-          toNodeFileHandler(router, {
-            authorize: { avatar: publicAccess },
-            context,
-          })
-        ).toThrow(/mount/u);
-        expect(() =>
-          toNextFileHandler(router, {
-            authorize: { avatar: publicAccess },
-            context,
-          })
-        ).toThrow(/mount/u);
-
-        const app = yield* Effect.acquireRelease(
-          Effect.sync(() => fastify()),
-          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-          (instance) => run(() => instance.close())
-        );
-
-        app.register(puppyFastify, {
-          context,
-          router,
-          serve: {
-            authorize: { avatar: publicAccess },
-            context,
-            prefix: "/files",
-          },
-        });
-        const exit = yield* Effect.exit(Effect.tryPromise(() => app.ready()));
-        expect(exit._tag).toBe("Failure");
-      })
-  );
-  it.effect(
     "passes Node and Fastify disconnects to the web Request signal",
     () =>
       Effect.gen(function* disconnectSignals() {
@@ -454,9 +408,7 @@ describe("framework adapters", () => {
           const ready = yield* Deferred.make<Request>();
           const aborted = yield* Deferred.make<boolean>();
 
-          const router = makeRouter(
-            start === startFastify ? "/api/upload/files" : "/files"
-          );
+          const router = makeRouter();
 
           const { url } = yield* start(
             { ...router, fetch: holdUntilAbort(ready, aborted) },
@@ -579,8 +531,7 @@ describe("framework adapters", () => {
             toNodeHandler(router, {
               context: (request) => session(request.headers.cookie),
             }),
-            toNodeFileHandler(router, {
-              authorize,
+            toNodeHandler(router, {
               context: (request) => session(request.headers.cookie),
             }),
             { trustProxy: true }

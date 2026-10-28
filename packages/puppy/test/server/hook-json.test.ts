@@ -34,19 +34,20 @@ const setup = (returned: {
   readonly claims: () => { readonly userId: string };
   readonly result: () => { readonly seen: string };
 }) => {
-  const p = createPuppy()({ secret, storage: memoryStorage() });
+  const p = createPuppy({ secret, storage: memoryStorage() });
   const seen: string[] = [];
 
   const router = p.router({
-    avatar: p
-      .route({ accept: ["image/png"] })
-      .authorize(() => returned.claims())
-      .key(({ claims, file }) => `avatars/${claims.userId}/${file.id}.png`)
-      .onUploaded(({ claims }) => {
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: () => returned.claims(),
+      key: ({ claims, file }) => `avatars/${claims.userId}/${file.id}.png`,
+      onUploaded: ({ claims }) => {
         seen.push(claims.userId);
 
         return returned.result();
-      }),
+      },
+    }),
   });
 
   const upload = Effect.gen(function* uploadPng() {

@@ -39,7 +39,7 @@ export type {
   AcceptRule,
   AcceptedFile,
   FileRejection,
-  RestrictionConfig,
+  RouteConfig,
   RouteRestrictions,
   Size,
   SizeUnit,

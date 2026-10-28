@@ -10,7 +10,7 @@ import {
   paste,
 } from "puppy/dom";
 import type { RouteContract } from "puppy/server";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 declare module "vitest/browser" {
@@ -32,7 +32,6 @@ interface GalleryRouter {
         readonly metaIn: undefined;
       };
     };
-    readonly errorData: unknown;
   };
 }
 
@@ -201,6 +200,7 @@ const directoryEntry = (
 
 afterEach(() => {
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
 
 describe("dropzone", () => {
@@ -792,6 +792,36 @@ describe("fileInput", () => {
 
     expect([submitted, input.required]).toStrictEqual([["submit"], false]);
   });
+
+  it.live(
+    "renders the input's accept from the snapshot, sourceAccept first, else the route config once it loads",
+    () =>
+      Effect.gen(function* inputAccept() {
+        mount(`<input id="loading" /><input id="source" />`);
+
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the fake fetch answers with a Promise like fetch
+        vi.stubGlobal("fetch", () =>
+          Promise.resolve(Response.json({ gallery: config }))
+        );
+
+        const loading = element("#loading", HTMLInputElement);
+        const source = element("#source", HTMLInputElement);
+
+        fileInput(loading, createClient<GalleryRouter>().gallery.uploader());
+        fileInput(source, uploaderOf(["image/png", "image/heic"]));
+        const before = loading.accept;
+
+        yield* Effect.repeat(Effect.sleep("10 millis"), {
+          until: () => loading.accept !== "",
+        }).pipe(Effect.timeout("3 seconds"), Effect.orDie);
+
+        expect([before, loading.accept, source.accept]).toStrictEqual([
+          "",
+          "image/png,application/pdf",
+          "image/png,image/heic",
+        ]);
+      })
+  );
 
   it("ignores a change while disabled and renders the input disabled", () => {
     mount(`<input id="input" />`);

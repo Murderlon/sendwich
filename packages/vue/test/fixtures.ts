@@ -14,7 +14,6 @@ interface AttachmentsRoute extends RouteContract {
 export interface TestRouter {
   readonly $types?: {
     readonly routes: { readonly attachments: AttachmentsRoute };
-    readonly errorData: unknown;
   };
 }
 

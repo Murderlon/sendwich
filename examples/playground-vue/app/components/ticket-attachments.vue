@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useDropzone, useUploader } from "@puppy/vue";
-import type { RouteConfig } from "puppy/server";
+import type { RouterConfig } from "puppy/server";
 
 import { upload } from "~/lib/upload";
 
@@ -8,7 +8,7 @@ import type { UploadRouter } from "../../server/upload";
 
 const props = defineProps<{
   ticketId: string;
-  config?: RouteConfig<UploadRouter>["attachments"];
+  config?: RouterConfig<UploadRouter>["attachments"];
 }>();
 
 const uploader = useUploader(upload.attachments, {

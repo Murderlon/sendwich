@@ -9,11 +9,12 @@ export interface DropzoneOptions {
   readonly noClick?: boolean;
   readonly disabled?: boolean;
   readonly required?: boolean;
+  readonly paste?: boolean;
 }
 
 export type DropzoneUploader = Pick<
-  Uploader<unknown, unknown, unknown>,
-  "add" | "getSnapshot" | "sourceAccept" | "subscribe"
+  Uploader<unknown, unknown>,
+  "add" | "getSnapshot" | "subscribe"
 >;
 
 const visuallyHidden = {
@@ -101,16 +102,9 @@ export interface PickerOptions {
 }
 
 const pickerOf = (uploader: DropzoneUploader) => {
-  const { config } = uploader.getSnapshot();
+  const { accept, config } = uploader.getSnapshot();
 
-  return {
-    accept: (
-      uploader.sourceAccept ??
-      config?.accept.map(({ pattern }) => pattern) ??
-      []
-    ).join(","),
-    multiple: config?.maxFiles !== 1,
-  };
+  return { accept: accept.join(","), multiple: config?.maxFiles !== 1 };
 };
 
 export const openPicker = (

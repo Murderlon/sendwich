@@ -1,5 +1,4 @@
-import type { SvelteUploader } from "@puppy/svelte";
-import type { Uploader } from "puppy/client";
+import type { BoundUploader, Uploader } from "puppy/client";
 import { createClient } from "puppy/client";
 
 import type { UploadRouter } from "./router.js";
@@ -14,6 +13,6 @@ export const upload = createClient<UploadRouter>({
 type Store = ReturnType<typeof upload.attachments.uploader>;
 
 export type AttachmentsUploader =
-  Store extends Uploader<infer Result, infer Meta, infer Data>
-    ? SvelteUploader<Result, Meta, Data>
+  Store extends Uploader<infer Result, infer Meta>
+    ? BoundUploader<Result, Meta>
     : never;

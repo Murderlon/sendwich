@@ -4,30 +4,20 @@ import { Readable } from "node:stream";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type {
-  MaybePromise,
-  RouteMap,
-  Router,
-  ServeOptions,
-} from "puppy/server";
+import type { RouteMap, Router } from "puppy/server";
 
 interface FastifyContext<Context> {
   readonly context: (
     request: FastifyRequest,
     reply: FastifyReply
-  ) => MaybePromise<Context>;
+  ) => Context | Promise<Context>;
 }
 
 interface FastifyOptions<
   Context,
   Routes extends RouteMap,
-  ErrorData,
 > extends FastifyContext<Context> {
-  readonly router: Router<Context, Routes, ErrorData>;
-  readonly serve?: FastifyContext<Context> &
-    Pick<ServeOptions<Context, Routes>, "authorize"> & {
-      readonly prefix: string;
-    };
+  readonly router: Router<Context, Routes>;
 }
 
 class FastifyAdapterError extends Data.TaggedError("FastifyAdapterError")<{
@@ -38,7 +28,7 @@ const handler =
   <Context>(
     handle: (
       request: Request,
-      context: () => MaybePromise<Context>
+      context: () => Context | Promise<Context>
     ) => Promise<Response>,
     options: FastifyContext<Context>
   ) =>
@@ -118,53 +108,29 @@ const handler =
     );
   };
 
-export const puppyFastify = <Context, Routes extends RouteMap, ErrorData>(
+export const puppyFastify = <Context, Routes extends RouteMap>(
   app: FastifyInstance,
-  options: FastifyOptions<Context, Routes, ErrorData>,
+  options: FastifyOptions<Context, Routes>,
   done: (error?: Error) => void
 ): void => {
   Effect.runSync(
     Effect.try({
       catch: (cause) => new FastifyAdapterError({ cause }),
       try: () => {
-        const { router, serve } = options;
+        const { router } = options;
 
-        if (serve !== undefined) {
-          void router.serve(new Request("http://localhost/"), {
-            authorize: serve.authorize,
-            context: () => {
-              throw new TypeError(
-                "File handler construction must not resolve request context."
-              );
-            },
-          });
-          app.route({
-            handler: handler(
-              // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-              (request, context) =>
-                router.serve(request, {
-                  authorize: serve.authorize,
-                  context,
-                }),
-              serve
-            ),
-            method: ["GET", "HEAD"],
-            url: `${serve.prefix}/*`,
-          });
-        }
+        const handle = handler(
+          // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
+          (request, context) => router.fetch(request, { context }),
+          options
+        );
 
         app.removeAllContentTypeParsers();
         app.addContentTypeParser("*", (_request, payload, parsed) => {
           parsed(null, payload);
         });
-        app.all(
-          "/",
-          handler(
-            // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-            (request, context) => router.fetch(request, { context }),
-            options
-          )
-        );
+        app.all("/", handle);
+        app.route({ handler: handle, method: ["GET", "HEAD"], url: "/*" });
       },
     }).pipe(
       Effect.match({
@@ -173,7 +139,7 @@ export const puppyFastify = <Context, Routes extends RouteMap, ErrorData>(
             error.cause instanceof Error
               ? error.cause
               : new Error(
-                  "puppyFastify registration failed. Check the route and serve configuration.",
+                  "puppyFastify registration failed. Check the router and context options.",
                   { cause: error.cause }
                 )
           );

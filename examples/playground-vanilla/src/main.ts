@@ -17,7 +17,6 @@ interface HarnessRouter {
       readonly gallery: HarnessRoute;
       readonly profile: HarnessRoute;
     };
-    readonly errorData: unknown;
   };
 }
 

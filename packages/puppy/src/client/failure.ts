@@ -1,12 +1,10 @@
 import * as Data from "effect/Data";
 import * as Predicate from "effect/Predicate";
 
-import type { Json } from "#protocol";
-
 import type { UploadError } from "./types.js";
 
 export class UploadFailure extends Data.TaggedError("UploadFailure")<{
-  readonly error: UploadError<Json>;
+  readonly error: UploadError;
 }> {}
 
 export const networkFailure = new UploadFailure({

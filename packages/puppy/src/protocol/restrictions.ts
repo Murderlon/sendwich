@@ -27,7 +27,7 @@ export interface AcceptRule {
   readonly maxSize: number;
 }
 
-export interface RestrictionConfig {
+export interface RouteConfig {
   readonly accept: readonly AcceptRule[];
   readonly maxFiles: number;
   readonly inputRequired: boolean;
@@ -172,7 +172,7 @@ export const restrictionConfig = Schema.Struct({
   accept: Schema.Array(acceptRule).check(Schema.isMinLength(1)),
   inputRequired: Schema.Boolean,
   maxFiles: fileCount,
-}) satisfies Schema.Codec<RestrictionConfig>;
+}) satisfies Schema.Codec<RouteConfig>;
 
 const routeOptions = Schema.Struct({
   accept: Schema.Union([acceptList, acceptRecord]),
@@ -216,7 +216,7 @@ const decodeRestrictions = decodeWith(restrictionsFromRoute);
 
 export const normalizeRestrictions = (
   route: RouteRestrictions
-): Result.Result<RestrictionConfig, DecodeError> =>
+): Result.Result<RouteConfig, DecodeError> =>
   Result.map(decodeRestrictions(route), (config) =>
     Object.freeze({
       ...config,
@@ -225,7 +225,7 @@ export const normalizeRestrictions = (
   );
 
 const ruleFor = (
-  config: RestrictionConfig,
+  config: RouteConfig,
   known: KnownType
 ): Option.Option<AcceptRule> =>
   Array.findFirst(config.accept, (rule) => rule.pattern === known.type).pipe(
@@ -237,7 +237,7 @@ const ruleFor = (
   );
 
 export const checkFile = (
-  config: RestrictionConfig,
+  config: RouteConfig,
   file: { readonly type: string; readonly size: number }
 ): Result.Result<AcceptedFile, FileRejection> =>
   Option.flatMap(lookupType(file.type), (known) =>

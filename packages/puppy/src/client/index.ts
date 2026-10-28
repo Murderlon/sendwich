@@ -17,14 +17,18 @@ import type {
   Client,
   ClientOptions,
   CompletedFile,
+  DroppedFile,
   PreviewOption,
   Progress,
   RouterTypes,
   Transform,
-  UploadFiles,
 } from "./types.js";
 
+export type { ErrorHint, RouteConfig } from "#protocol";
+
 export type {
+  BoundUploader,
+  CanceledFile,
   Client,
   ClientOptions,
   CompletedFile,
@@ -40,7 +44,6 @@ export type {
   Transform,
   UploadError,
   UploadFile,
-  UploadFiles,
   UploadOptions,
   UploadResult,
   Uploader,
@@ -114,7 +117,10 @@ export const createClient = <R extends RouterTypes>(
 
   const routeClient = (route: string) => ({
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromise's Promise to the caller
-    upload: (files: UploadFiles, batch: LooseOptions = {}): Promise<Outcome> =>
+    upload: (
+      files: Iterable<File | DroppedFile>,
+      batch: LooseOptions = {}
+    ): Promise<Outcome> =>
       Effect.runPromise(
         withSignal(
           Effect.scoped(

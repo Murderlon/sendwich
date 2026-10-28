@@ -63,10 +63,7 @@ const rendered = (
 export const dropzone = (
   element: HTMLElement,
   uploader: DropzoneUploader,
-  {
-    paste: pastes = false,
-    ...options
-  }: Omit<DropzoneOptions, "required"> & { readonly paste?: boolean } = {}
+  { paste: pastes = false, ...options }: Omit<DropzoneOptions, "required"> = {}
 ) => {
   const restore = restorer(element, ["role", "tabindex", "data-state"]);
   const listening = new AbortController();

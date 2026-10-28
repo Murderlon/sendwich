@@ -1,5 +1,5 @@
 import * as Predicate from "effect/Predicate";
-import type { Uploader, UploaderSnapshot } from "puppy/client";
+import type { BoundUploader, Uploader, UploaderSnapshot } from "puppy/client";
 import { createDropzone } from "puppy/dom";
 import type {
   DropHandlers,
@@ -18,15 +18,8 @@ import {
   useSyncExternalStore,
 } from "react";
 
-export type ReactUploader<Result, Meta, Data> = UploaderSnapshot<
-  Result,
-  Meta,
-  Data
-> &
-  Omit<Uploader<Result, Meta, Data>, "destroy">;
-
-interface RouteHandle<Result, Meta, Data, Options extends readonly unknown[]> {
-  readonly uploader: (...options: Options) => Uploader<Result, Meta, Data>;
+interface RouteHandle<Result, Meta, Options extends readonly unknown[]> {
+  readonly uploader: (...options: Options) => Uploader<Result, Meta>;
 }
 
 type InputValue =
@@ -41,7 +34,7 @@ type InputValue =
 type InputGetter = () => InputValue;
 
 interface LiveOptions {
-  readonly config?: UploaderSnapshot<unknown, unknown, unknown>["config"];
+  readonly config?: UploaderSnapshot<unknown, unknown>["config"];
   readonly input?: InputValue | InputGetter;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (
@@ -59,12 +52,18 @@ const liveOf = ([given]: readonly unknown[]) =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime check can name it
   given as LiveOptions | undefined;
 
-const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
-  route: RouteHandle<Result, Meta, Data, Options>,
+const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
+  route: RouteHandle<Result, Meta, Options>,
   latest: { readonly current: LiveOptions | undefined }
-): Omit<Uploader<Result, Meta, Data>, "destroy"> => {
-  const blank: UploaderSnapshot<Result, Meta, Data> = {
-    config: latest.current?.config ?? null,
+): Omit<Uploader<Result, Meta>, "destroy"> => {
+  const config = latest.current?.config ?? null;
+
+  const blank: UploaderSnapshot<Result, Meta> = {
+    accept:
+      latest.current?.sourceAccept ??
+      config?.accept.map(({ pattern }) => pattern) ??
+      [],
+    config,
     error: null,
     files: [],
     progress: { bytesPerSecond: 0, eta: null, loaded: 0, percent: 0, total: 0 },
@@ -73,7 +72,7 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
     status: "idle",
   };
 
-  let uploader: Uploader<Result, Meta, Data> | null = null;
+  let uploader: Uploader<Result, Meta> | null = null;
   let destroyed = false;
   let unmounted = false;
   let subscribers = 0;
@@ -126,9 +125,6 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
     cancel: (id) => {
       live().cancel(id);
     },
-    clearRejections: () => {
-      live().clearRejections();
-    },
     dismissRejection: (id) => {
       live().dismissRejection(id);
     },
@@ -145,7 +141,6 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
     setMeta: (id, meta) => {
       live().setMeta(id, meta);
     },
-    sourceAccept: latest.current?.sourceAccept ?? null,
     subscribe: (listener) => {
       unmounted = false;
 
@@ -170,15 +165,10 @@ const lazyUploader = <Result, Meta, Data, Options extends readonly unknown[]>(
   };
 };
 
-export const useUploader = <
-  Result,
-  Meta,
-  Data,
-  Options extends readonly unknown[],
->(
-  route: RouteHandle<Result, Meta, Data, Options>,
+export const useUploader = <Result, Meta, Options extends readonly unknown[]>(
+  route: RouteHandle<Result, Meta, Options>,
   ...options: Options
-): ReactUploader<Result, Meta, Data> => {
+): BoundUploader<Result, Meta> => {
   const latest = useRef(liveOf(options));
   const [uploader] = useState(() => lazyUploader(route, latest));
 
@@ -194,10 +184,6 @@ export const useUploader = <
 
   return useMemo(() => ({ ...snapshot, ...uploader }), [snapshot, uploader]);
 };
-
-export interface ReactDropzoneOptions extends DropzoneOptions {
-  readonly paste?: boolean;
-}
 
 export interface ReactDropzone {
   readonly rootProps: DropzoneSnapshot["root"] & {
@@ -218,9 +204,9 @@ export interface ReactDropzone {
 
 export const useDropzone = (
   uploader: DropzoneUploader,
-  options: ReactDropzoneOptions = {}
+  options: DropzoneOptions = {}
 ): ReactDropzone => {
-  const { add, getSnapshot, sourceAccept, subscribe } = uploader;
+  const { add, getSnapshot, subscribe } = uploader;
   const latest = useRef(options);
   const pasting = options.paste === true;
 
@@ -229,7 +215,7 @@ export const useDropzone = (
   const zone = useMemo(
     () =>
       createDropzone(
-        { add, getSnapshot, sourceAccept, subscribe },
+        { add, getSnapshot, subscribe },
         {
           get disabled() {
             return latest.current.disabled === true;
@@ -242,7 +228,7 @@ export const useDropzone = (
           },
         }
       ),
-    [add, getSnapshot, sourceAccept, subscribe]
+    [add, getSnapshot, subscribe]
   );
 
   const { input, root, state } = useSyncExternalStore(

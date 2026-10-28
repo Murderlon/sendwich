@@ -10,15 +10,14 @@ import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
-import {
-  AlreadyExists,
-  createPuppy,
-  defineStorage,
-  PuppyError,
-  publicAccess,
-  RefError,
+import { createPuppy, PuppyError, RefError } from "puppy/server";
+import type {
+  FilesApi,
+  ObjectHead,
+  PutOptions,
+  PutOutcome,
+  Storage,
 } from "puppy/server";
-import type { FilesApi, ObjectHead, PutOptions, Storage } from "puppy/server";
 import { fsStorage } from "puppy/storage/fs";
 import { memoryStorage } from "puppy/storage/memory";
 
@@ -84,20 +83,20 @@ const nullStorage = (): Storage => {
           return state;
         }
       ),
-      Effect.flatMap(({ kept, size }) => {
+      Effect.map(({ kept, size }): PutOutcome => {
         if (ifAbsent && heads.has(key)) {
-          return Effect.fail(new AlreadyExists(key));
+          return "exists";
         }
 
         heads.set(key, { size, type, uploadId });
         receipts.set(key, Buffer.concat(kept));
         say(`null storage counted ${size} bytes for ${key}`);
 
-        return Effect.void;
+        return "written";
       })
     );
 
-  return defineStorage({
+  return {
     delete: keyed((key) =>
       Effect.sync(() => {
         heads.delete(key);
@@ -121,9 +120,10 @@ const nullStorage = (): Storage => {
     ),
     head: keyed((key) => Effect.sync(() => heads.get(key) ?? null)),
     id: "null",
+    mount: "/files",
     put: flow(put, Effect.runPromise),
     url: keyed(() => Effect.succeed(null)),
-  });
+  };
 };
 
 const storageFor = (name: string): Storage => {
@@ -140,7 +140,7 @@ const storageFor = (name: string): Storage => {
     }
 
     default: {
-      return memoryStorage({ mount: "/files" });
+      return memoryStorage({ publicUrl: "/files" });
     }
   }
 };
@@ -154,7 +154,7 @@ const stalled = (key: string) =>
     say(`stalled after publishing ${key}; kill the harness now`);
   }).pipe(Effect.andThen(Effect.never));
 
-const storage = defineStorage({
+const storage: Storage = {
   ...inner,
   put: flow(
     (key: string, body: ReadableStream<Uint8Array>, options: PutOptions) =>
@@ -167,13 +167,13 @@ const storage = defineStorage({
             () => inner.put(key, body, options)
           )
         ),
-        Effect.andThen(
+        Effect.tap(
           stall && !key.startsWith(".puppy/") ? stalled(key) : Effect.void
         )
       ),
     Effect.runPromise
   ),
-});
+};
 
 const hook =
   (route: string) =>
@@ -191,89 +191,92 @@ interface Context {
   readonly session: string | null;
 }
 
-const p = createPuppy<Context>()({
+const p = createPuppy<Context>({
   cors: { origins: flag("allowed-origin") },
   secret: "the-live-harness-secret-of-at-least-32-bytes",
   storage,
 });
 
 const router = p.router({
-  attachments: p
-    .route({
-      accept: {
-        "application/pdf": { maxSize: "500MB" },
-        "image/*": { maxSize: "8MB" },
-      },
-      maxFiles: 10,
-    })
-    .authorize(({ ctx }) => {
-      say(`hook authorize route=attachments session=${ctx.session ?? "none"}`);
+  attachments: p.route({
+    accept: {
+      "application/pdf": { maxSize: "500MB" },
+      "image/*": { maxSize: "8MB" },
+    },
+    authorize: ({ context }) => {
+      say(
+        `hook authorize route=attachments session=${context.session ?? "none"}`
+      );
 
-      return { owner: ctx.session };
-    })
-    .onUploaded(hook("attachments")),
-  avatar: p
-    .route({ accept: ["image/png"], maxSize: "4MB" })
-    .authorize(() => {
+      return { owner: context.session };
+    },
+    maxFiles: 10,
+    onUploaded: hook("attachments"),
+    read: ({ claims, context }) => {
+      say(
+        `hook read route=attachments owner=${claims.owner ?? "none"} session=${context.session ?? "none"}`
+      );
+
+      return claims.owner !== null && claims.owner === context.session;
+    },
+  }),
+  avatar: p.route({
+    accept: ["image/png"],
+    authorize: () => {
       say("hook authorize route=avatar");
 
       return { userId: "live-user" };
-    })
-    .onUploaded(hook("avatar")),
-  collide: p
-    .route({ accept: ["image/png"] })
-    .authorize(publicAccess)
-    .key(() => "collide/fixed.png")
-    .onUploaded(hook("collide")),
-  gallery: p
-    .route({ accept: { "image/*": { maxSize: "25MB" } }, maxFiles: 50 })
-    .authorize(publicAccess)
-    .onUploaded(hook("gallery")),
-  private: p
-    .route({ accept: ["image/png"] })
-    .authorize(({ ctx }) => {
-      say(`hook authorize route=private session=${ctx.session ?? "none"}`);
+    },
+    maxSize: "4MB",
+    onUploaded: hook("avatar"),
+    read: "public",
+  }),
+  collide: p.route({
+    accept: ["image/png"],
+    authorize: () => ({}),
+    key: () => "collide/fixed.png",
+    onUploaded: hook("collide"),
+  }),
+  gallery: p.route({
+    accept: { "image/*": { maxSize: "25MB" } },
+    authorize: () => ({}),
+    maxFiles: 50,
+    onUploaded: hook("gallery"),
+    read: "public",
+  }),
+  private: p.route({
+    accept: ["image/png"],
+    authorize: ({ context }) => {
+      say(`hook authorize route=private session=${context.session ?? "none"}`);
 
-      if (ctx.session === null) {
+      if (context.session === null) {
         throw new PuppyError("forbidden", "Sign in to upload");
       }
 
-      return { session: ctx.session };
-    })
-    .onUploaded(hook("private")),
-  profile: p
-    .route({ accept: ["image/webp"], maxFiles: 1, maxSize: "4MB" })
-    .authorize(publicAccess)
-    .onUploaded(hook("profile")),
-  publicLogo: p
-    .route({ accept: ["image/svg+xml"], maxSize: "1MB" })
-    .authorize(publicAccess)
-    .onUploaded(hook("publicLogo")),
+      return { session: context.session };
+    },
+    onUploaded: hook("private"),
+  }),
+  profile: p.route({
+    accept: ["image/webp"],
+    authorize: () => ({}),
+    maxFiles: 1,
+    maxSize: "4MB",
+    onUploaded: hook("profile"),
+    read: "public",
+  }),
+  publicLogo: p.route({
+    accept: ["image/svg+xml"],
+    authorize: () => ({}),
+    maxSize: "1MB",
+    onUploaded: hook("publicLogo"),
+    read: "public",
+  }),
 });
 
 // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and serveFiles only hands the router's Promise to its caller
 const serveFiles = (request: Request, session: string | null) =>
-  router.serve(request, {
-    authorize: {
-      attachments: ({ claims, ctx }) => {
-        say(
-          `hook serve route=attachments owner=${claims.owner ?? "none"} session=${ctx.session ?? "none"}`
-        );
-
-        return claims.owner !== null && claims.owner === ctx.session;
-      },
-      avatar: publicAccess,
-      gallery: publicAccess,
-      profile: publicAccess,
-      publicLogo: publicAccess,
-    },
-    context: () => ({ session }),
-  });
-
-if (flag("check-serve").length > 0) {
-  void serveFiles(new Request("http://127.0.0.1/"), null);
-  say(`serve map ok for mount ${storage.mount ?? "(none)"}`);
-}
+  router.fetch(request, { context: () => ({ session }) });
 
 const isServed = (pathname: string) =>
   storage.mount !== undefined && pathname.startsWith(`${storage.mount}/`);
@@ -359,14 +362,8 @@ const formResponse = (request: Request, action: string, route: string) =>
       Effect.match({
         onFailure: ({ cause }) =>
           Response.json(
-            cause instanceof RefError ||
-              cause instanceof PuppyError ||
-              cause instanceof AlreadyExists
-              ? {
-                  code: cause instanceof AlreadyExists ? null : cause.code,
-                  error: cause.name,
-                  message: cause.message,
-                }
+            cause instanceof RefError || cause instanceof PuppyError
+              ? { code: cause.code, error: cause.name, message: cause.message }
               : { error: String(cause) },
             { status: 400 }
           ),

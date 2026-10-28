@@ -51,3 +51,9 @@ console.log(
     2
   )
 );
+
+if (result.error !== null && "data" in result.error) {
+  const { code, field, message } = result.error.data;
+
+  console.log(`error.data code=${code} field=${field ?? "none"} message=${message}`);
+}

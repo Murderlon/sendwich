@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import * as fc from "fast-check";
-import { createPuppy, publicAccess } from "puppy/server";
+import { createPuppy } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 import type { Json } from "#protocol";
@@ -104,19 +104,21 @@ const harness = () => {
   };
 
   const build = () => {
-    const p = createPuppy()({ secret, storage: probe.storage });
+    const p = createPuppy({ secret, storage: probe.storage });
 
     return coreRouter(
       p.router({
-        avatar: p
-          .route({ accept: ["image/png"] })
-          .authorize(publicAccess)
-          .onUploaded(counted),
-        fixed: p
-          .route({ accept: ["image/png"] })
-          .authorize(publicAccess)
-          .key(() => sharedKey)
-          .onUploaded(counted),
+        avatar: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          onUploaded: counted,
+        }),
+        fixed: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          key: () => sharedKey,
+          onUploaded: counted,
+        }),
       })
     );
   };

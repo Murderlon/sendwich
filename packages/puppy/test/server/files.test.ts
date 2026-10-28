@@ -11,13 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import {
-  AlreadyExists,
-  createPuppy,
-  PuppyError,
-  publicAccess,
-  RefError,
-} from "puppy/server";
+import { createPuppy, PuppyError, RefError } from "puppy/server";
 import type { FormValue } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
@@ -63,22 +57,27 @@ const skipAhead = (millis: number) => {
 };
 
 const setup = () => {
-  const storage = memoryStorage({ mount: "/files" });
-  const p = createPuppy<{ readonly user: string }>()({ secret, storage });
+  const storage = memoryStorage({ publicUrl: "/files" });
+  const p = createPuppy<{ readonly user: string }>({ secret, storage });
 
   const router = p.router({
-    attachments: p
-      .route({ accept: ["image/png", "application/pdf"], maxFiles: 10 })
-      .authorize(publicAccess),
-    avatar: p
-      .route({ accept: ["image/png"], maxSize: "1MB" })
-      .authorize(({ ctx }) => ({ userId: ctx.user }))
-      .key(
-        ({ claims, file }) => `avatars/${claims.userId}/${file.id}${file.ext}`
-      ),
-    private: p
-      .route({ accept: ["image/png"], storage: memoryStorage({ id: "vault" }) })
-      .authorize(publicAccess),
+    attachments: p.route({
+      accept: ["image/png", "application/pdf"],
+      authorize: () => ({}),
+      maxFiles: 10,
+    }),
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: ({ context }) => ({ userId: context.user }),
+      key: ({ claims, file }) =>
+        `avatars/${claims.userId}/${file.id}${file.ext}`,
+      maxSize: "1MB",
+    }),
+    private: p.route({
+      accept: ["image/png"],
+      authorize: () => ({}),
+      storage: memoryStorage({ id: "vault" }),
+    }),
   });
 
   const upload = (route: "avatar" | "attachments") =>
@@ -365,9 +364,45 @@ describe("files.<route>.put", () => {
           }
         );
 
-        expect(reservedKey).toStrictEqual(new AlreadyExists(done.key));
+        expect(reservedKey).toStrictEqual(
+          new PuppyError(
+            "bad_input",
+            `An object already exists at "${done.key}". Choose another key.`,
+            { field: "key" }
+          )
+        );
+        expect(reservedKey).toMatchObject({ field: "key" });
         expect(receiptKey).toMatchObject({ code: "bad_input", field: "key" });
       })
+  );
+
+  it.effect("rejects a put on a taken key and keeps the first object", () =>
+    Effect.gen(function* takenKey() {
+      const { router } = setup();
+
+      yield* promised(router.files.avatar.put, "imports/logo.png", png, {
+        type: "image/png",
+      });
+
+      const error = yield* refused(
+        router.files.avatar.put,
+        "imports/logo.png",
+        new Blob([png, png]),
+        { type: "image/png" }
+      );
+
+      expect(error).toStrictEqual(
+        new PuppyError(
+          "bad_input",
+          'An object already exists at "imports/logo.png". Choose another key.',
+          { field: "key" }
+        )
+      );
+      expect(error).toMatchObject({ code: "bad_input", field: "key" });
+      expect(
+        yield* promised(router.files.avatar.head, "imports/logo.png")
+      ).toStrictEqual({ size: png.byteLength, type: "image/png" });
+    })
   );
 });
 

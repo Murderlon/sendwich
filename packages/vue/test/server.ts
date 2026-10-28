@@ -5,8 +5,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { toNodeHandler } from "puppy/node";
-import { createPuppy, defineStorage } from "puppy/server";
-import type { PutOptions } from "puppy/server";
+import { createPuppy } from "puppy/server";
+import type { PutOptions, Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 class StoragePlanted extends Data.TaggedError("StoragePlanted")<{
@@ -45,35 +45,34 @@ const testRouter = (events: string[]) => {
     return inner.put(key, body, options);
   };
 
-  const p = createPuppy()({
+  const p = createPuppy({
     secret: "the-vue-binding-test-secret-of-at-least-32-bytes",
-    storage: defineStorage({ ...inner, put }),
+    storage: { ...inner, put } satisfies Storage,
   });
 
   return p.router({
-    attachments: p
-      .route({
-        accept: {
-          "application/pdf": { maxSize: "1MB" },
-          "image/png": { maxSize: "1MB" },
-        },
-        fileMeta: Schema.toStandardSchemaV1(
-          Schema.Struct({ caption: Schema.optional(Schema.String) })
-        ),
-        input: Schema.toStandardSchemaV1(
-          Schema.Struct({ ticketId: Schema.String })
-        ),
-        maxFiles: 10,
-      })
-      .authorize(({ input }) => ({ ticketId: input.ticketId }))
-      .key(({ file }) => `${file.id}-${file.name}`)
-      .onUploaded(({ claims, file }) => {
+    attachments: p.route({
+      accept: {
+        "application/pdf": { maxSize: "1MB" },
+        "image/png": { maxSize: "1MB" },
+      },
+      authorize: ({ input }) => ({ ticketId: input.ticketId }),
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ ticketId: Schema.String })
+      ),
+      key: ({ file }) => `${file.id}-${file.name}`,
+      maxFiles: 10,
+      meta: Schema.toStandardSchemaV1(
+        Schema.Struct({ caption: Schema.optional(Schema.String) })
+      ),
+      onUploaded: ({ claims, file }) => {
         events.push(
           `uploaded ${file.name} ticket=${claims.ticketId} caption=${file.meta.caption ?? "none"}`
         );
 
         return { ticketId: claims.ticketId };
-      }),
+      },
+    }),
   });
 };
 

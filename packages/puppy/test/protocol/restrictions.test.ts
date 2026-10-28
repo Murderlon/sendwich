@@ -5,7 +5,7 @@ import type {
   AcceptedFile,
   DecodeError,
   FileRejection,
-  RestrictionConfig,
+  RouteConfig,
   Size,
 } from "#protocol";
 import { checkFile, normalizeRestrictions, parseSize } from "#protocol";
@@ -25,7 +25,7 @@ const decodeError = (field: string | null, message: string) =>
 const verdict = (check: Result.Result<AcceptedFile, FileRejection>) =>
   check.pipe(Result.map(({ known, rule }) => ({ ext: known.ext, rule })));
 
-const config = (accept: RestrictionConfig["accept"]): RestrictionConfig => ({
+const config = (accept: RouteConfig["accept"]): RouteConfig => ({
   accept,
   inputRequired: false,
   maxFiles: 1,

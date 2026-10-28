@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
-import { createPuppy, PuppyError, publicAccess } from "puppy/server";
+import { createPuppy, PuppyError } from "puppy/server";
 import type { Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
@@ -40,37 +40,39 @@ const completed = Schema.decodeUnknownSync(
   Schema.Struct({ key: Schema.String, ref: Schema.String })
 );
 
-const setup = (storage: Storage = memoryStorage({ mount: "/files" })) => {
+const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
   const probe = probeStorage(storage);
   const counts = { authorize: 0, context: 0, uploaded: 0 };
 
   const build = () => {
-    const p = createPuppy<Context>()({ secret, storage: probe.storage });
+    const p = createPuppy<Context>({ secret, storage: probe.storage });
 
     return p.router({
-      avatar: p
-        .route({ accept: ["image/png"], maxSize: "1MB" })
-        .authorize(({ ctx }) => {
+      avatar: p.route({
+        accept: ["image/png"],
+        authorize: ({ context }) => {
           counts.authorize += 1;
 
-          if (ctx.user === null) {
+          if (context.user === null) {
             throw new PuppyError("forbidden", "Sign in to change your avatar");
           }
 
-          return { userId: ctx.user };
-        })
-        .key(
-          ({ claims, file }) => `avatars/${claims.userId}/${file.id}${file.ext}`
-        )
-        .onUploaded(() => {
+          return { userId: context.user };
+        },
+        key: ({ claims, file }) =>
+          `avatars/${claims.userId}/${file.id}${file.ext}`,
+        maxSize: "1MB",
+        onUploaded: () => {
           counts.uploaded += 1;
 
           return { call: counts.uploaded };
-        }),
-      fixed: p
-        .route({ accept: ["image/png"] })
-        .authorize(publicAccess)
-        .key(() => "shared/logo.png"),
+        },
+      }),
+      fixed: p.route({
+        accept: ["image/png"],
+        authorize: () => ({}),
+        key: () => "shared/logo.png",
+      }),
     });
   };
 
@@ -629,30 +631,19 @@ describe("route hooks", () => {
       Effect.gen(function* hookArguments() {
         const calls: unknown[] = [];
 
-        const p = createPuppy<Context>()({
+        const p = createPuppy<Context>({
           secret,
-          storage: memoryStorage({ mount: "/files" }),
+          storage: memoryStorage({ publicUrl: "/files" }),
         });
 
         const router = p.router({
-          tickets: p
-            .route({
-              accept: ["image/png"],
-              input: Schema.toStandardSchemaV1(
-                Schema.Struct({ ticket: Schema.String })
-              ),
-            })
-            .authorize(({ ctx }) => ({ userId: ctx.user }))
-            .onUploaded(({ claims, file, input, request }) => {
-              calls.push({
-                claims,
-                file,
-                hook: "onUploaded",
-                input,
-                method: request.method,
-              });
-            })
-            .onError(({ claims, error, file, input }) => {
+          tickets: p.route({
+            accept: ["image/png"],
+            authorize: ({ context }) => ({ userId: context.user }),
+            input: Schema.toStandardSchemaV1(
+              Schema.Struct({ ticket: Schema.String })
+            ),
+            onError: ({ claims, error, file, input }) => {
               calls.push({
                 claims,
                 code: error.code,
@@ -660,7 +651,17 @@ describe("route hooks", () => {
                 hook: "onError",
                 input,
               });
-            }),
+            },
+            onUploaded: ({ claims, file, input, request }) => {
+              calls.push({
+                claims,
+                file,
+                hook: "onUploaded",
+                input,
+                method: request.method,
+              });
+            },
+          }),
         });
 
         const grant = () =>

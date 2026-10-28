@@ -7,6 +7,7 @@ import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
+import type { ErrorData } from "puppy/server";
 
 import type { Json, RouteConfigJson, WireError } from "#protocol";
 import {
@@ -28,13 +29,17 @@ export interface CachedConfig {
   readonly config: RouteConfigJson;
 }
 
-const fromWire = (error: WireError): UploadError<Json> => {
+const fromWire = (error: WireError): UploadError => {
   switch (error.code) {
     case "bad_input":
     case "forbidden": {
+      const data: unknown = error.data;
+
       return {
         code: error.code,
-        data: error.data,
+        // SAFETY: data is what the server's formatError returned, and Register declares that shape for the whole app.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the app's Register declaration is the only description of formatError's JSON, so it cannot be parsed here
+        data: data as ErrorData,
         message: error.message,
         retryable: false,
       };
@@ -70,7 +75,7 @@ const fromWire = (error: WireError): UploadError<Json> => {
 
 export type Method = "GET" | "POST" | "PUT";
 
-const platformError = (reply: Reply, method: Method): UploadError<Json> => {
+const platformError = (reply: Reply, method: Method): UploadError => {
   if (reply.status === 413) {
     return {
       code: "too_large",

@@ -11,7 +11,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { createClient } from "puppy/client";
-import type { Uploader, UploaderSnapshot } from "puppy/client";
+import type { CanceledFile, Uploader, UploaderSnapshot } from "puppy/client";
 import { createPuppy, PuppyError, routeConfig } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 import { expectTypeOf, vi } from "vitest";
@@ -30,38 +30,39 @@ interface Context {
 }
 
 const build = (uploaded: string[]) => {
-  const p = createPuppy<Context>()({ secret, storage: memoryStorage() });
+  const p = createPuppy<Context>({ secret, storage: memoryStorage() });
 
   return p.router({
-    avatar: p
-      .route({ accept: ["image/png"], maxSize: "1KB" })
-      .authorize(() => ({}))
-      .onUploaded(({ file }) => {
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: () => ({}),
+      maxSize: "1KB",
+      onUploaded: ({ file }) => {
         uploaded.push(file.name);
 
         return { name: file.name };
-      }),
-    gallery: p
-      .route({
-        accept: ["image/png"],
-        fileMeta: Schema.toStandardSchemaV1(
-          Schema.Struct({ caption: Schema.optional(Schema.String) })
-        ),
-        maxFiles: 3,
-        maxSize: "1KB",
-      })
-      .authorize(({ ctx }) => {
-        if (ctx.user === null) {
+      },
+    }),
+    gallery: p.route({
+      accept: ["image/png"],
+      authorize: ({ context }) => {
+        if (context.user === null) {
           throw new PuppyError("forbidden", "Sign in to add photos");
         }
 
         return {};
-      })
-      .onUploaded(({ file }) => {
+      },
+      maxFiles: 3,
+      maxSize: "1KB",
+      meta: Schema.toStandardSchemaV1(
+        Schema.Struct({ caption: Schema.optional(Schema.String) })
+      ),
+      onUploaded: ({ file }) => {
         uploaded.push(file.name);
 
         return { caption: file.meta.caption ?? null };
-      }),
+      },
+    }),
   });
 };
 
@@ -112,14 +113,14 @@ const run = <A>(call: () => Promise<A>): Effect.Effect<A> =>
     () => call()
   );
 
-const until = <R, M, D>(
-  uploader: Uploader<R, M, D>,
-  ready: (snapshot: UploaderSnapshot<R, M, D>) => boolean
+const until = <R, M>(
+  uploader: Uploader<R, M>,
+  ready: (snapshot: UploaderSnapshot<R, M>) => boolean
 ) =>
   Effect.gen(function* waitForSnapshot() {
-    const reached = yield* Deferred.make<UploaderSnapshot<R, M, D>>();
+    const reached = yield* Deferred.make<UploaderSnapshot<R, M>>();
 
-    const check = (snapshot: UploaderSnapshot<R, M, D>) => {
+    const check = (snapshot: UploaderSnapshot<R, M>) => {
       if (ready(snapshot)) {
         Deferred.doneUnsafe(reached, Effect.succeed(snapshot));
       }
@@ -255,7 +256,7 @@ describe("upload.<route>.uploader", () => {
           "b.png": lifecycle,
           "c.png": lifecycle,
         });
-        expect(statuses).toStrictEqual(["idle", "busy", "done"]);
+        expect(statuses).toStrictEqual(["idle", "busy", "complete"]);
         expect(result.completed.map((file) => file.result)).toStrictEqual([
           { caption: null },
           { caption: null },
@@ -355,14 +356,39 @@ describe("upload.<route>.uploader", () => {
             reason: "count",
           },
         ]);
+      })
+  );
 
-        uploader.dismissRejection("file-5");
-        expect(uploader.getSnapshot().rejections).toStrictEqual([]);
+  it.effect(
+    "dismisses one rejection by id, and every rejection without one",
+    () =>
+      Effect.gen(function* dismissRejections() {
+        const { upload } = setup();
+        const uploader = upload.gallery.uploader();
 
-        uploader.add([big, pdf]);
-        yield* until(uploader, ({ rejections }) => rejections.length === 2);
-        uploader.clearRejections();
-        expect(uploader.getSnapshot().rejections).toStrictEqual([]);
+        const names = () =>
+          uploader.getSnapshot().rejections.map(({ file }) => file.name);
+
+        uploader.add([
+          pngFile("big.png", new Uint8Array(1001).fill(1)),
+          new File([png], "notes.pdf", { type: "application/pdf" }),
+          new File([png], "slides.pdf", { type: "application/pdf" }),
+        ]);
+        yield* until(uploader, ({ rejections }) => rejections.length === 3);
+
+        uploader.dismissRejection("file-1");
+        const afterOne = names();
+
+        uploader.dismissRejection("file-9");
+        const afterUnknown = names();
+
+        uploader.dismissRejection();
+
+        expect([afterOne, afterUnknown, names()]).toStrictEqual([
+          ["big.png", "slides.pdf"],
+          ["big.png", "slides.pdf"],
+          [],
+        ]);
       })
   );
 
@@ -375,14 +401,14 @@ describe("upload.<route>.uploader", () => {
 
         avatar.add([pngFile("first.png")]);
 
-        yield* until(avatar, ({ status }) => status === "done");
+        yield* until(avatar, ({ status }) => status === "complete");
 
         avatar.add([pngFile("second.png")]);
 
         const replaced = yield* until(
           avatar,
           ({ files, status }) =>
-            files[0]?.name === "second.png" && status === "done"
+            files[0]?.name === "second.png" && status === "complete"
         );
 
         expect(
@@ -485,7 +511,7 @@ describe("upload.<route>.uploader", () => {
         expect(uploader.getSnapshot().files[0]?.status).toBe("uploading");
 
         yield* Effect.repeat(TestClock.adjust("250 millis"), {
-          until: () => uploader.getSnapshot().status === "done",
+          until: () => uploader.getSnapshot().status === "complete",
         });
 
         const result = yield* Fiber.join(done);
@@ -543,6 +569,78 @@ describe("upload.<route>.uploader", () => {
       expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
       expect(uploaded).toStrictEqual(["next.png"]);
     })
+  );
+
+  it.effect(
+    "reports complete once every file finished, canceled and failed ones included, and idle again on the next add",
+    () =>
+      Effect.gen(function* settleMixed() {
+        const signals: AbortSignal[] = [];
+
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the intercept answers with fetch's Promise
+        const { upload } = setup("u1", (request, forward) => {
+          if (request.method === "PUT" && signals.length === 0) {
+            signals.push(request.signal);
+
+            return heldUntilAborted(request.signal);
+          }
+
+          return forward(request);
+        });
+
+        const uploader = upload.gallery.uploader({ concurrency: 1 });
+
+        uploader.add([
+          pngFile("held.png"),
+          pngFile("fake.png", jpeg),
+          pngFile("next.png"),
+        ]);
+        yield* until(uploader, ({ files }) => files.length === 3);
+
+        const done = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => signals.length === 1);
+        const busy = uploader.getSnapshot().status;
+
+        uploader.cancel(uploader.getSnapshot().files[0]?.id);
+        yield* Fiber.join(done);
+
+        const settled = uploader.getSnapshot();
+
+        const canceled = settled.files.flatMap((file) =>
+          file.status === "canceled" ? [file] : []
+        );
+
+        expectTypeOf(canceled).toEqualTypeOf<
+          CanceledFile<{ readonly caption?: string | undefined }>[]
+        >();
+
+        uploader.remove(canceled[0]?.id ?? "");
+        uploader.add([pngFile("late.png")]);
+
+        const again = yield* until(
+          uploader,
+          ({ files }) => files.at(-1)?.name === "late.png"
+        );
+
+        expect([
+          busy,
+          settled.status,
+          settled.files.map(({ name, status }) => [name, status]),
+          canceled.map(({ name }) => name),
+          again.status,
+        ]).toStrictEqual([
+          "busy",
+          "complete",
+          [
+            ["held.png", "canceled"],
+            ["fake.png", "failed"],
+            ["next.png", "complete"],
+          ],
+          ["held.png"],
+          "idle",
+        ]);
+      })
   );
 
   it.effect(
@@ -826,35 +924,60 @@ describe("upload.<route>.uploader", () => {
       })
   );
 
-  it.effect(
-    "keeps the relativePath of a folder drop and exposes sourceAccept",
-    () =>
-      Effect.sync(() => {
-        const { router, upload } = setup();
+  it.effect("keeps the relativePath of a folder drop", () =>
+    Effect.sync(() => {
+      const { router, upload } = setup();
 
-        const uploader = upload.gallery.uploader({
-          config: routeConfig(router).gallery,
+      const uploader = upload.gallery.uploader({
+        config: routeConfig(router).gallery,
+      });
+
+      uploader.add([
+        { file: pngFile("a.png"), relativePath: "trip/day-1/a.png" },
+        pngFile("b.png"),
+      ]);
+
+      expect(
+        uploader
+          .getSnapshot()
+          .files.map(({ name, relativePath }) => [name, relativePath])
+      ).toStrictEqual([
+        ["a.png", "trip/day-1/a.png"],
+        ["b.png", null],
+      ]);
+    })
+  );
+
+  it.effect(
+    "lists sourceAccept as the picker's accept, else the route config's patterns once they load",
+    () =>
+      Effect.gen(function* pickerAccept() {
+        const { upload } = setup();
+        const fromConfig = upload.gallery.uploader();
+
+        const fromSource = upload.gallery.uploader({
           sourceAccept: ["image/png", "image/heic"],
         });
 
-        uploader.add([
-          { file: pngFile("a.png"), relativePath: "trip/day-1/a.png" },
-          pngFile("b.png"),
-        ]);
+        const before = [
+          fromConfig.getSnapshot().accept,
+          fromSource.getSnapshot().accept,
+        ];
 
-        expect(
-          uploader
-            .getSnapshot()
-            .files.map(({ name, relativePath }) => [name, relativePath])
-        ).toStrictEqual([
-          ["a.png", "trip/day-1/a.png"],
-          ["b.png", null],
+        const loaded = yield* until(
+          fromConfig,
+          ({ config }) => config !== null
+        );
+
+        const loadedSource = yield* until(
+          fromSource,
+          ({ config }) => config !== null
+        );
+
+        expect([before, [loaded.accept, loadedSource.accept]]).toStrictEqual([
+          [[], ["image/png", "image/heic"]],
+          [["image/png"], ["image/png", "image/heic"]],
         ]);
-        expect(uploader.sourceAccept).toStrictEqual([
-          "image/png",
-          "image/heic",
-        ]);
-        expect(upload.avatar.uploader().sourceAccept).toBeNull();
       })
   );
 
@@ -902,6 +1025,7 @@ describe("upload.<route>.uploader", () => {
         yield* quiet;
 
         const clean = {
+          accept: [],
           config: null,
           error: null,
           files: [],
@@ -934,19 +1058,13 @@ describe("upload.<route>.uploader", () => {
     () =>
       Effect.gen(function* emptyBatch() {
         const commands = {
-          cancel: (
-            uploader: Uploader<unknown, unknown, unknown>,
-            id: string
-          ) => {
+          cancel: (uploader: Uploader<unknown, unknown>, id: string) => {
             uploader.cancel(id);
           },
-          remove: (
-            uploader: Uploader<unknown, unknown, unknown>,
-            id: string
-          ) => {
+          remove: (uploader: Uploader<unknown, unknown>, id: string) => {
             uploader.remove(id);
           },
-          reset: (uploader: Uploader<unknown, unknown, unknown>) => {
+          reset: (uploader: Uploader<unknown, unknown>) => {
             uploader.reset();
           },
         };
@@ -1170,11 +1288,11 @@ describe("upload.<route>.uploader", () => {
     () =>
       Effect.gen(function* stopPass() {
         const actions = {
-          destroy: (uploader: Uploader<unknown, unknown, unknown>) => {
+          destroy: (uploader: Uploader<unknown, unknown>) => {
             uploader.destroy();
           },
           unsubscribe: (
-            _uploader: Uploader<unknown, unknown, unknown>,
+            _uploader: Uploader<unknown, unknown>,
             stop: () => void
           ) => {
             stop();
@@ -1276,7 +1394,10 @@ describe("upload.<route>.uploader", () => {
         uploader.cancel(uploader.getSnapshot().files[1]?.id);
         first.open(pngFile("a.png"));
 
-        const done = yield* until(uploader, ({ status }) => status === "done");
+        const done = yield* until(
+          uploader,
+          ({ status }) => status === "complete"
+        );
 
         expect(
           done.files.map(({ name, status }) => ({ name, status }))
@@ -1322,7 +1443,7 @@ describe("upload.<route>.uploader", () => {
         let after = "none";
 
         uploader.subscribe(({ status }) => {
-          if (status === "done") {
+          if (status === "complete") {
             throw broke;
           }
         });
@@ -1341,7 +1462,7 @@ describe("upload.<route>.uploader", () => {
         expect(result.completed.map((file) => file.name)).toStrictEqual([
           "a.png",
         ]);
-        expect(after).toBe("done");
+        expect(after).toBe("complete");
         expect(thrown).toStrictEqual([broke]);
       })
   );

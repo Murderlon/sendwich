@@ -8,7 +8,7 @@ import type {
   CompletedResponse,
   FileRejection,
   Json,
-  RestrictionConfig,
+  RouteConfig,
 } from "#protocol";
 import { checkFile, lookupType } from "#protocol";
 
@@ -25,9 +25,9 @@ import type {
 
 export type Meta = Readonly<Record<string, Json>>;
 
-export type View = UploadFile<Json, Meta, Json>;
+export type View = UploadFile<Json, Meta>;
 
-export type Snapshot = UploaderSnapshot<Json, Meta, Json>;
+export type Snapshot = UploaderSnapshot<Json, Meta>;
 
 type Status = View["status"];
 
@@ -44,11 +44,11 @@ export interface Tracked {
 }
 
 export interface State {
-  readonly config: RestrictionConfig | null;
+  readonly config: RouteConfig | null;
   readonly admitting: readonly string[];
   readonly files: readonly Tracked[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError<Json> | null;
+  readonly error: UploadError | null;
 }
 
 export interface Added {
@@ -123,7 +123,7 @@ const baseOf = ({
 });
 
 const rejectionOf = (
-  config: RestrictionConfig,
+  config: RouteConfig,
   messages: Messages,
   { file, id }: Pick<Incoming, "file" | "id">,
   rejection: FileRejection
@@ -193,14 +193,14 @@ export const forget = (state: State, token: string): State =>
 export const failAdd = (
   state: State,
   token: string,
-  error: UploadError<Json>
+  error: UploadError
 ): State =>
   state.admitting.includes(token) ? { ...forget(state, token), error } : state;
 
 export const admit = (
   state: State,
   token: string,
-  config: RestrictionConfig,
+  config: RouteConfig,
   messages: Messages,
   incoming: readonly Incoming[],
   checkNow: boolean
@@ -263,7 +263,7 @@ export const admit = (
 
 export const prepared = (
   state: State,
-  config: RestrictionConfig,
+  config: RouteConfig,
   messages: Messages,
   id: string,
   file: File
@@ -326,7 +326,7 @@ export const unqueue = (state: State, ids: ReadonlySet<string>): State =>
 export const refuseBatch = (
   state: State,
   ids: ReadonlySet<string>,
-  error: UploadError<Json>
+  error: UploadError
 ): State => ({ ...unqueue(state, ids), error });
 
 export const granted = (
@@ -440,7 +440,7 @@ export const complete = (
 export const fail = (
   state: State,
   id: string,
-  error: UploadError<Json>,
+  error: UploadError,
   attempts: number
 ): State =>
   edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
@@ -489,23 +489,23 @@ export const setMeta = (state: State, id: string, meta: Partial<Meta>): State =>
     })
   );
 
-export const dismissRejection = (state: State, id: string): State =>
-  state.rejections.some((rejection) => rejection.id === id)
+export const dismissRejection = (state: State, id?: string): State =>
+  state.rejections.some((rejection) => id === undefined || rejection.id === id)
     ? {
         ...state,
-        rejections: state.rejections.filter((rejection) => rejection.id !== id),
+        rejections:
+          id === undefined
+            ? []
+            : state.rejections.filter((rejection) => rejection.id !== id),
       }
     : state;
 
-export const clearRejections = (state: State): State =>
-  state.rejections.length === 0 ? state : { ...state, rejections: [] };
-
-export const failBatch = (state: State, error: UploadError<Json>): State => ({
+export const failBatch = (state: State, error: UploadError): State => ({
   ...state,
   error,
 });
 
-export const configured = (state: State, config: RestrictionConfig): State => ({
+export const configured = (state: State, config: RouteConfig): State => ({
   ...state,
   config,
   error: null,
@@ -585,7 +585,7 @@ const statusOf = (views: readonly View[]): Snapshot["status"] => {
 
   return views.length === 0 || views.some((view) => view.status === "idle")
     ? "idle"
-    : "done";
+    : "complete";
 };
 
 export const sameView = (left: State, right: State) =>
@@ -594,14 +594,32 @@ export const sameView = (left: State, right: State) =>
   left.rejections === right.rejections &&
   left.error === right.error;
 
+const acceptOf = (
+  state: State,
+  sourceAccept: readonly string[] | null,
+  previous: Snapshot | null
+): readonly string[] => {
+  if (sourceAccept !== null) {
+    return sourceAccept;
+  }
+
+  if (previous !== null && previous.config === state.config) {
+    return previous.accept;
+  }
+
+  return state.config?.accept.map(({ pattern }) => pattern) ?? [];
+};
+
 export const snapshotOf = (
   state: State,
-  previous: Snapshot | null
+  previous: Snapshot | null,
+  sourceAccept: readonly string[] | null
 ): Snapshot => {
   const files = state.files.map(({ view }) => view);
   const progress = aggregate(files);
 
   return {
+    accept: acceptOf(state, sourceAccept, previous),
     config: state.config,
     error: state.error,
     files,

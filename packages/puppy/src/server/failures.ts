@@ -5,18 +5,18 @@ import * as Match from "effect/Match";
 import type { ServerErrorCode } from "#protocol";
 
 import type { RefErrorCode } from "./errors.js";
-import { AlreadyExists, PuppyError, RefError } from "./errors.js";
+import { PuppyError, RefError } from "./errors.js";
 
 export type HookStage =
   | "context"
   | "authorize"
   | "input"
-  | "fileMeta"
+  | "meta"
   | "key"
   | "onUploaded"
   | "onError"
   | "formatError"
-  | "serve";
+  | "read";
 
 class HookRejected extends Data.TaggedError("HookRejected")<{
   readonly stage: HookStage;
@@ -144,7 +144,7 @@ export type UploadFailure =
 
 export type CoreError = UploadFailure | RefRejected | RefCount | KeyTaken;
 
-export type PublicError = PuppyError | RefError | AlreadyExists;
+export type PublicError = PuppyError | RefError;
 
 const refMessages: Readonly<Record<RefRejected["code"], string>> = {
   expired: "The upload ref expired. Upload the file again.",
@@ -186,7 +186,12 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
       "too_large",
       `The server framework stopped the upload body at its size limit: ${error.reason} Raise the framework's body size limit, such as BODY_SIZE_LIMIT for SvelteKit's adapter-node, which defaults to 512K.`
     ),
-  KeyTaken: (error) => new AlreadyExists(error.key),
+  KeyTaken: (error) =>
+    new PuppyError(
+      "bad_input",
+      `An object already exists at "${error.key}". Choose another key.`,
+      { field: "key" }
+    ),
   OriginRejected: (error) =>
     new PuppyError(
       "forbidden",

@@ -12,38 +12,9 @@ import { logRedacted } from "./edge.js";
 import type { HookError } from "./failures.js";
 import { StorageFailure } from "./failures.js";
 import { isWitnessed, reservation, witnessedBytes } from "./receipts.js";
-import type { CoreRouter } from "./route.js";
+import type { CoreRouter, Mount } from "./route.js";
 import type { StoragePort } from "./services.js";
 import { invokeUser, storagePort } from "./services.js";
-import type { Storage } from "./storage.js";
-import type {
-  FetchOptions,
-  MaybePromise,
-  PublicAccess,
-  ServeRule,
-} from "./types.js";
-import { publicAccess } from "./types.js";
-
-type Rule = (args: {
-  readonly ctx: unknown;
-  readonly claims: unknown;
-}) => MaybePromise<boolean>;
-
-interface Mount {
-  readonly path: string;
-  readonly storage: Storage;
-}
-
-export interface CoreServeOptions extends FetchOptions<unknown> {
-  readonly authorize: Readonly<
-    Record<string, ServeRule<unknown, unknown> | undefined>
-  >;
-}
-
-interface ServeMap {
-  readonly mounts: readonly Mount[];
-  readonly rules: ReadonlyMap<string, Rule | "public">;
-}
 
 type Span =
   | { readonly kind: "whole" }
@@ -58,7 +29,7 @@ const safeHeaders = {
 const refusalHeaders = { ...safeHeaders, "cache-control": "no-store" };
 
 const status = (
-  code: 404 | 405 | 416,
+  code: 404 | 416,
   headers: Readonly<Record<string, string>> = {}
 ) =>
   new Response(null, {
@@ -70,48 +41,21 @@ const notFound = () => status(404);
 
 const isTrue = Schema.is(Schema.Literal(true));
 
-const isPublicAccess = (
-  rule: ServeRule<unknown, unknown>
-): rule is PublicAccess => rule === publicAccess;
-
-export const compileServe = (
+export const mountOf = (
   router: CoreRouter,
-  authorize: CoreServeOptions["authorize"]
-): ServeMap => {
-  const rules = new Map<string, Rule | "public">();
-  const mounts = new Map<string, Mount>();
-
-  for (const [name, rule] of Object.entries(authorize)) {
-    if (rule === undefined) {
-      continue;
-    }
-
-    const route = router.routes.get(name);
-
-    if (route === undefined) {
-      throw new TypeError(
-        `serve lists route "${name}", which this router does not have. List only the routes passed to p.router.`
-      );
-    }
-
-    const { mount } = route.storage;
-
-    if (mount === undefined) {
-      throw new TypeError(
-        `serve lists route "${name}", whose storage "${route.storage.id}" has no mount, so no URL path reaches its files. Set publicUrl on fsStorage, such as fsStorage({ directory, publicUrl: "/files" }), or set mount on defineStorage.`
-      );
-    }
-
-    rules.set(name, isPublicAccess(rule) ? "public" : rule);
-    mounts.set(mount, { path: mount, storage: route.storage });
+  request: Request
+): Option.Option<Mount> => {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return Option.none();
   }
 
-  return {
-    mounts: [...mounts.values()].toSorted(
-      (left, right) => right.path.length - left.path.length
-    ),
-    rules,
-  };
+  const { pathname } = new URL(request.url);
+
+  return Option.fromNullishOr(
+    router.mounts.find(
+      ({ path }) => pathname === path || pathname.startsWith(`${path}/`)
+    )
+  );
 };
 
 const decodeKey = Schema.decodeUnknownOption(storageKey);
@@ -266,38 +210,32 @@ const fileResponse = (
 
 const lookup = (
   router: CoreRouter,
-  serve: ServeMap,
+  mount: Mount,
   request: Request,
   context: Effect.Effect<unknown, HookError>
 ): Effect.Effect<Response, StorageFailure> =>
   Effect.gen(function* serveFile() {
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return status(405, { allow: "GET, HEAD" });
-    }
+    const key = keyIn(mount, new URL(request.url).pathname);
 
-    const { pathname } = new URL(request.url);
-
-    const mount = serve.mounts.find(({ path }) =>
-      pathname.startsWith(`${path}/`)
-    );
-
-    const key = mount === undefined ? Option.none() : keyIn(mount, pathname);
-
-    if (mount === undefined || Option.isNone(key)) {
+    if (Option.isNone(key)) {
       return notFound();
     }
 
     const store = storagePort(mount.storage);
     const grant = yield* reservation(store, key.value);
 
-    const rule = Option.flatMapNullishOr(grant, ({ route }) =>
-      serve.rules.get(route)
+    const route = Option.flatMapNullishOr(grant, ({ route: name }) =>
+      router.routes.get(name)
+    );
+
+    const rule = route.pipe(
+      Option.flatMap(({ definition }) => definition.read)
     );
 
     if (
       Option.isNone(grant) ||
       Option.isNone(rule) ||
-      router.routes.get(grant.value.route)?.storage !== mount.storage
+      Option.getOrUndefined(route)?.storage !== mount.storage
     ) {
       return notFound();
     }
@@ -314,8 +252,11 @@ const lookup = (
     const allowed =
       access === "public" ||
       (yield* context.pipe(
-        Effect.flatMap((ctx) =>
-          invokeUser("serve", access, { claims: grant.value.claims, ctx })
+        Effect.flatMap((resolved) =>
+          invokeUser("read", access, {
+            claims: grant.value.claims,
+            context: resolved,
+          })
         ),
         Effect.map(isTrue),
         Effect.catch((error) =>
@@ -337,11 +278,11 @@ const lookup = (
 
 export const serveEffect = (
   router: CoreRouter,
-  serve: ServeMap,
+  mount: Mount,
   request: Request,
   context: Effect.Effect<unknown, HookError>
 ): Effect.Effect<Response> =>
-  lookup(router, serve, request, context).pipe(
+  lookup(router, mount, request, context).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt

@@ -30,10 +30,13 @@ type Via = "direct" | "listener";
 
 type Command =
   | { readonly kind: "add"; readonly files: readonly Kind[] }
-  | { readonly kind: "upload" | "reset" | "cancelAll"; readonly via: Via }
+  | {
+      readonly kind: "upload" | "reset" | "cancelAll" | "dismissAll";
+      readonly via: Via;
+    }
   | { readonly kind: "configured" | "elapse" }
   | {
-      readonly kind: "cancel" | "retry" | "remove";
+      readonly kind: "cancel" | "retry" | "remove" | "dismiss";
       readonly pick: number;
       readonly via: Via;
     }
@@ -283,7 +286,7 @@ const statusOf = (files: readonly ModelFile[]) => {
 
   return files.length === 0 || files.some((file) => file.status === "idle")
     ? "idle"
-    : "done";
+    : "complete";
 };
 
 const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
@@ -578,6 +581,20 @@ const nextModel = (model: Model, step: Step, transform: boolean): Model => {
       return retried(model, target);
     }
 
+    case "dismiss": {
+      const dismissed =
+        step.command.pick % Math.max(1, model.rejections.length);
+
+      return {
+        ...model,
+        rejections: model.rejections.filter((_, index) => index !== dismissed),
+      };
+    }
+
+    case "dismissAll": {
+      return { ...model, rejections: [] };
+    }
+
     case "authorize": {
       return granted(model, step.post);
     }
@@ -609,7 +626,7 @@ const nextModel = (model: Model, step: Step, transform: boolean): Model => {
 };
 
 interface Harness {
-  readonly uploader: Uploader<Json, Meta, Json>;
+  readonly uploader: Uploader<Json, Meta>;
   readonly perform: (via: Via, action: () => void) => Effect.Effect<void>;
   readonly upload: () => void;
 }
@@ -740,6 +757,22 @@ const drive = (
     case "retry": {
       return perform(command.via, () => {
         uploader.retry(id);
+      });
+    }
+
+    case "dismiss": {
+      return perform(command.via, () => {
+        const { rejections } = uploader.getSnapshot();
+
+        uploader.dismissRejection(
+          rejections[command.pick % Math.max(1, rejections.length)]?.id ?? ""
+        );
+      });
+    }
+
+    case "dismissAll": {
+      return perform(command.via, () => {
+        uploader.dismissRejection();
       });
     }
 
@@ -943,7 +976,11 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   },
   {
     arbitrary: fc.record({
-      kind: fc.constantFrom("reset" as const, "cancelAll" as const),
+      kind: fc.constantFrom(
+        "reset" as const,
+        "cancelAll" as const,
+        "dismissAll" as const
+      ),
       via,
     }),
     weight: 2,
@@ -959,7 +996,8 @@ const command: fc.Arbitrary<Command> = fc.oneof(
       kind: fc.constantFrom(
         "cancel" as const,
         "retry" as const,
-        "remove" as const
+        "remove" as const,
+        "dismiss" as const
       ),
       pick,
       via,
@@ -998,6 +1036,20 @@ const uploading: readonly Command[] = [
 ];
 
 const examples: (readonly [Sequence])[] = [
+  [
+    {
+      commands: [
+        { files: ["ok", "type", "size"], kind: "add" },
+        { files: ["type", "size"], kind: "add" },
+        { kind: "dismiss", pick: 0, via: "direct" },
+        { files: ["size", "type", "size"], kind: "add" },
+        { kind: "dismiss", pick: 1, via: "listener" },
+        { kind: "dismissAll", via: "listener" },
+      ],
+      held: false,
+      transform: false,
+    },
+  ],
   [
     {
       commands: [

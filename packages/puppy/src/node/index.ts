@@ -9,18 +9,13 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import type {
-  MaybePromise,
-  RouteMap,
-  Router,
-  ServeOptions,
-} from "puppy/server";
+import type { RouteMap, Router } from "puppy/server";
 
 interface NodeOptions<Context, NodeRequest extends IncomingMessage> {
   readonly context: (
     request: NodeRequest,
     response: ServerResponse
-  ) => MaybePromise<Context>;
+  ) => Context | Promise<Context>;
 }
 
 class NodeAdapterError extends Data.TaggedError("NodeAdapterError")<{
@@ -169,10 +164,9 @@ const nodeHandler =
 export const toNodeHandler = <
   Context,
   Routes extends RouteMap,
-  ErrorData,
   NodeRequest extends IncomingMessage = IncomingMessage,
 >(
-  router: Router<Context, Routes, ErrorData>,
+  router: Router<Context, Routes>,
   options: NodeOptions<Context, NodeRequest>
 ) =>
   // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
@@ -182,32 +176,3 @@ export const toNodeHandler = <
       context: () => options.context(incoming, outgoing),
     })
   );
-
-export const toNodeFileHandler = <
-  Context,
-  Routes extends RouteMap,
-  ErrorData,
-  NodeRequest extends IncomingMessage = IncomingMessage,
->(
-  router: Router<Context, Routes, ErrorData>,
-  options: NodeOptions<Context, NodeRequest> &
-    Pick<ServeOptions<Context, Routes>, "authorize">
-) => {
-  void router.serve(new Request("http://localhost/"), {
-    authorize: options.authorize,
-    context: () => {
-      throw new TypeError(
-        "File handler construction must not resolve request context."
-      );
-    },
-  });
-
-  // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-  return nodeHandler<NodeRequest>((incoming, request, outgoing) =>
-    router.serve(request, {
-      authorize: options.authorize,
-      // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-      context: () => options.context(incoming, outgoing),
-    })
-  );
-};

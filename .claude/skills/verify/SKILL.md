@@ -24,7 +24,7 @@ puppy is a library. Its user is an app developer who installs the tarball, serve
 
    Flags: `--storage memory|null|disk`, `--dir <path>` for disk, `--allowed-origin <origin>` (repeatable), `--clock-offset-ms <n>`, `--stall-after-publish`, `--drop-puts <n>` (destroys the socket of the first `n` PUTs, logged as `fault dropped PUT`, so the client sees a network failure). Routes: `avatar` (PNG up to 4 MB), `attachments` (PDF up to 300 MB, `image/*` up to 8 MB, 10 files), `collide` (fixed key), `private` (needs a `session` cookie, else `forbidden`), `profile` (WebP up to 4 MB, one file), `gallery` (`image/*` up to 25 MB, 50 files).
 
-4. Build the consumer: `.claude/skills/verify/consumer.sh "$S"`. It packs the tarball, runs `npm install` of it into `$S/consumer`, and writes `router.mts`, `upload.mts` and `uploader.mts` there from the `consumer/*.mts.tmpl` templates (templates, so the repo lint never type-checks a file outside a package). Ready on `consumer ready in <dir>`.
+4. Build the consumer: `.claude/skills/verify/consumer.sh "$S"`. It packs the tarball, runs `npm install` of it into `$S/consumer`, writes `router.mts`, `upload.mts` and `uploader.mts` there from the `consumer/*.mts.tmpl` templates (templates, so the repo lint never type-checks a file outside a package), and type-checks the three files against the installed `.d.ts` with the repo's `tsc`. Ready on `consumer ready in <dir>`. A type error stops the script before that line.
 
 ## Doctor
 
@@ -45,7 +45,19 @@ node upload.mts --url "$URL/api/upload" --route attachments --abort-ms 50 big.pd
 ```
 
 - The MIME type comes from the extension (`.png`, `.jpg`, `.pdf`). To send a lying file, copy JPEG bytes to `bad.png`.
-- `router.mts` mirrors the harness routes so the result type matches the server. A typed lane writes its own `.mts` beside it and checks it with the repo's compiler:
+- `router.mts` mirrors the harness routes so the result type matches the server. It also declares a custom error shape through `declare module "puppy/server" { interface Register { errorData: ... } }` with a matching `formatError`, and `upload.mts` prints `error.data code=<code> field=<field> message=<message>` from that type. The harness has no `formatError`, so its `data` is only `{ message }`. To see the custom shape on the wire, serve the consumer's own router, which needs no harness:
+
+  ```sh
+  node router.mts --port 0 > "$S/router.log" 2>&1 &
+  echo $! > "$S/router.pid"
+  timeout 10 sh -c 'until grep -q "ready on" "$1/router.log"; do sleep 0.1; done' sh "$S"
+  CONSUMER=$(grep -o "http://[0-9.:]*" "$S/router.log")
+  node upload.mts --url "$CONSUMER/api/upload" --route private a.png   # error.data code=forbidden field=session message=Sign in to upload
+  ```
+
+  It reads the `session` cookie into the context, like the harness. Stop it with `kill "$(cat "$S/router.pid")"`.
+
+- A typed lane writes its own `.mts` beside it and checks it with the repo's compiler:
 
   ```sh
   R=$(git rev-parse --show-toplevel)
@@ -58,7 +70,7 @@ node upload.mts --url "$URL/api/upload" --route attachments --abort-ms 50 big.pd
 `uploader.mts` drives the stateful uploader: `upload.<route>.uploader({ concurrency })`, `add(files)`, `subscribe`, then `await upload()`. It prints one line per file status change and per `status` change, each with milliseconds since start, then the result JSON with the snapshot emission count.
 
 ```sh
-node uploader.mts --url "$URL/api/upload" --route attachments a.png b.png c.png   # each line ends in complete, status done
+node uploader.mts --url "$URL/api/upload" --route attachments a.png b.png c.png   # each line ends in complete, status complete
 node uploader.mts --url "$URL/api/upload" --route attachments --concurrency 3 *.png
 node uploader.mts --url "$URL/api/upload" --route attachments --cancel-ms 50 big.pdf  # cancels the first uploading file
 node uploader.mts --url "$URL/api/upload" --route attachments --destroy-ms 50 big.pdf # prints emissions after destroy

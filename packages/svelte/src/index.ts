@@ -5,21 +5,12 @@ import {
 } from "puppy/dom";
 import type { Attachment } from "svelte/attachments";
 
-export type { SvelteUploader } from "./uploader.svelte.js";
-
 export { createUploader } from "./uploader.svelte.js";
-
-export interface SvelteDropzoneOptions extends Omit<
-  DropzoneOptions,
-  "required"
-> {
-  readonly paste?: boolean;
-}
 
 export const dropzone =
   (
     uploader: DropzoneUploader,
-    options: SvelteDropzoneOptions = {}
+    options: Omit<DropzoneOptions, "required"> = {}
   ): Attachment<HTMLElement> =>
   (element) =>
     attachDropzone(element, uploader, options);

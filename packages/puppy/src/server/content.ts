@@ -18,8 +18,8 @@ import {
   StorageFailure,
   TypeMismatch,
 } from "./failures.js";
-import type { PutOutcome, StoragePort } from "./services.js";
-import type { ObjectHead } from "./storage.js";
+import type { StoragePort } from "./services.js";
+import type { ObjectHead, PutOutcome } from "./storage.js";
 import type { Grant } from "./tickets.js";
 
 export interface Bytes {

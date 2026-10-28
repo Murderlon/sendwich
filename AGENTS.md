@@ -29,7 +29,7 @@ puppy ships as one package, `puppy`, with subpath entries, plus one package per 
 | `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. What crosses the wire and the rules both ends must agree on: request and response shapes, route config JSON, error codes, accept matching | nothing |
 | `puppy/server` | `packages/puppy/src/server/` | `createPuppy`, routes, the router's `fetch` and `serve`, tokens, receipts, refs, the `Storage` interface, `routeConfig`, the files API | `#protocol` |
 | `puppy/storage/fs`, `puppy/storage/memory` | `packages/puppy/src/storage/<name>/` | Built-in storages | `puppy/server` |
-| `puppy/next`, `puppy/node`, `puppy/fastify` | `packages/puppy/src/<name>/` | Framework adapters over `router.fetch` and `router.serve` | `puppy/server`, their own framework |
+| `puppy/next`, `puppy/node`, `puppy/fastify` | `packages/puppy/src/<name>/` | Framework adapters over `router.fetch` | `puppy/server`, their own framework |
 | `puppy/client` | `packages/puppy/src/client/` | `createClient`, the uploader store, the per-file lifecycle, restrictions, retries, progress | `#protocol`; `puppy/server` with `import type` only |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
 | `puppy/image` | `packages/puppy/src/image/` | `resizeImage` and other transforms | `puppy/client` with `import type` only |
@@ -40,7 +40,7 @@ Rules the table implies:
 - **Browser code stays in browser entries.** Server-side entries never touch browser globals. `puppy/client` and the bindings are imported during SSR, so they read `window`, `document`, and friends only inside the function that needs them.
 - **Nothing imports `puppy/image`.** Users pass a transform in, so apps without images ship no canvas code.
 - **Adapters and bindings stay thin.** An adapter turns its framework's request into a `Request` for `router.fetch` and back. A binding subscribes to the uploader store and returns framework-native state and prop getters. Upload behavior (state transitions, restrictions, retries, messages) lives in `puppy/client`. When a binding needs new behavior, add it to the client so all four frameworks get it.
-- **Built-in storages use the public `Storage` interface.** `fsStorage` and `memoryStorage` are written with `defineStorage`, exactly like a user's R2 storage. When one needs more than the interface offers, the interface is missing it.
+- **Built-in storages use the public `Storage` interface.** `fsStorage` and `memoryStorage` are plain objects that satisfy `Storage`, exactly like a user's R2 storage. When one needs more than the interface offers, the interface is missing it.
 - **The server is the authority.** Every limit the client checks, the server checks again while streaming. Client restrictions come from the route config, never declared twice.
 - **Shared code has one home.** Code both ends need goes in `#protocol`. Everything else lives in the one entry that uses it. A file outside an entry directory fails `puppy-boundaries/known-zone`.
 - **Workspace code resolves to source.** Every `exports` and `imports` entry lists the `@puppy/source` condition first, pointing at `src/<entry>/index.ts`, and every package names it in its tsconfig `customConditions` and its Vitest `resolve.conditions` and `ssr.resolve.conditions`. Typecheck and tests then never read a stale `dist`. The tarball ships only `dist`, so consumers resolve `types` and `default`.

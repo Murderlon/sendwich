@@ -12,6 +12,7 @@ import { OriginRejected, TokenRejected, Unroutable } from "./failures.js";
 import { grantOf, hookArgs, respond, upload } from "./receipts.js";
 import type { CoreRoute, CoreRouter } from "./route.js";
 import { authorizeBatch } from "./route.js";
+import { mountOf, serveEffect } from "./serve.js";
 import type { CoreServices } from "./services.js";
 import { invokeUser } from "./services.js";
 import type { Grant } from "./tickets.js";
@@ -289,11 +290,15 @@ export const fetchEffect = (
   request: Request,
   context: Effect.Effect<unknown, HookError>
 ): Effect.Effect<Response, never, CoreServices> =>
-  dispatch(router, request, context).pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.interrupt
-        : errorResponse(router, cause)
-    ),
-    Effect.map((response) => withCors(router, request, response))
-  );
+  Option.match(mountOf(router, request), {
+    onNone: () =>
+      dispatch(router, request, context).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : errorResponse(router, cause)
+        ),
+        Effect.map((response) => withCors(router, request, response))
+      ),
+    onSome: (mount) => serveEffect(router, mount, request, context),
+  });

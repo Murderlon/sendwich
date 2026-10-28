@@ -17,36 +17,50 @@ interface Context {
 }
 
 const build = () => {
-  const p = createPuppy<Context>()({
-    formatError: ({ error }) => ({ message: error.message, signedIn: false }),
+  const p = createPuppy<Context>({
+    formatError: ({ error }) => ({
+      message: `${error.code}: ${error.message}`,
+    }),
     secret,
-    storage: memoryStorage({ mount: "/files" }),
+    storage: memoryStorage({ publicUrl: "/files" }),
   });
 
   return p.router({
-    avatar: p
-      .route({ accept: ["image/png"], maxSize: "1KB" })
-      .authorize(({ ctx }) => {
-        if (ctx.user === null) {
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: ({ context }) => {
+        if (context.user === null) {
           throw new PuppyError("forbidden", "Sign in to change your avatar");
         }
 
-        return { userId: ctx.user };
-      })
-      .onUploaded(({ claims, file }) => ({
+        return { userId: context.user };
+      },
+      maxSize: "1KB",
+      onUploaded: ({ claims, file }) => ({
         avatarKey: file.key,
         userId: claims.userId,
-      })),
-    ticket: p
-      .route({
-        accept: ["image/png"],
-        input: Schema.toStandardSchemaV1(
-          Schema.Struct({ ticketId: Schema.String })
-        ),
-        maxFiles: 10,
-      })
-      .authorize(({ input }) => ({ ticketId: input.ticketId }))
-      .onUploaded(({ claims }) => ({ ticketId: claims.ticketId })),
+      }),
+    }),
+    folder: p.route({
+      accept: ["image/png"],
+      authorize: ({ files }) => ({
+        paths: files.map(({ relativePath }) => relativePath),
+      }),
+      maxFiles: 10,
+      onUploaded: ({ claims, file }) => ({
+        name: file.name,
+        paths: claims.paths,
+      }),
+    }),
+    ticket: p.route({
+      accept: ["image/png"],
+      authorize: ({ input }) => ({ ticketId: input.ticketId }),
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ ticketId: Schema.String })
+      ),
+      maxFiles: 10,
+      onUploaded: ({ claims }) => ({ ticketId: claims.ticketId }),
+    }),
   });
 };
 
@@ -180,7 +194,7 @@ describe("upload.<route>.upload", () => {
           completed: [],
           error: {
             code: "forbidden",
-            data: { message: "Sign in to change your avatar", signedIn: false },
+            data: { message: "forbidden: Sign in to change your avatar" },
             message: "Sign in to change your avatar",
             retryable: false,
           },
@@ -216,6 +230,33 @@ describe("upload.<route>.upload", () => {
         },
       ]);
     })
+  );
+
+  it.effect(
+    "takes a DroppedFile next to a File and sends its relativePath to authorize",
+    () =>
+      Effect.gen(function* uploadDropped() {
+        const { upload } = setup();
+
+        const result = yield* run(upload.folder.upload, [
+          { file: pngFile("a.png"), relativePath: "trip/day-1/a.png" },
+          pngFile("b.png"),
+        ]);
+
+        expect(result.error).toBeNull();
+        expect(
+          result.completed.map(({ relativePath, result: uploaded }) => [
+            relativePath,
+            uploaded,
+          ])
+        ).toStrictEqual([
+          [
+            "trip/day-1/a.png",
+            { name: "a.png", paths: ["trip/day-1/a.png", null] },
+          ],
+          [null, { name: "b.png", paths: ["trip/day-1/a.png", null] }],
+        ]);
+      })
   );
 
   it.effect(
