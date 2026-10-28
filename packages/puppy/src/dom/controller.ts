@@ -348,7 +348,7 @@ export const createDropzone = (
     pick,
     root,
     subscribe: (listener) => {
-      if (listeners.size === 0 && pickers.signal.aborted) {
+      if (pickers.signal.aborted) {
         pickers = new AbortController();
       }
 
