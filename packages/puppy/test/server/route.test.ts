@@ -8,8 +8,7 @@ import { memoryStorage } from "puppy/storage/memory";
 import { InvalidHookResult, toPublic } from "../../src/server/failures.js";
 import type { KeyArgs } from "../../src/server/route.js";
 import { coreRouter } from "../../src/server/route.js";
-
-const secret = "a-test-secret-of-at-least-32-bytes";
+import { secret } from "./fixtures.js";
 
 const puppy = (storage: Storage = memoryStorage()) =>
   createPuppy<{ readonly userId: string }>()({ secret, storage });

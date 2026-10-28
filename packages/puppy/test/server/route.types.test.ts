@@ -11,6 +11,8 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { DefaultErrorData } from "#protocol";
 
+import { secret } from "./fixtures.js";
+
 interface Context {
   readonly user: { readonly id: string } | null;
 }
@@ -18,8 +20,6 @@ interface Context {
 declare const at: Date;
 
 declare const maybeCaption: string | undefined;
-
-const secret = "a-test-secret-of-at-least-32-bytes";
 
 const p = createPuppy<Context>()({
   formatError: ({ error }) => ({
