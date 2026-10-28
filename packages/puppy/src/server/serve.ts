@@ -11,11 +11,11 @@ import { storageKey } from "./domain.js";
 import { logRedacted } from "./edge.js";
 import type { HookError } from "./failures.js";
 import { StorageFailure } from "./failures.js";
-import { completed, reservation } from "./receipts.js";
+import { isWitnessed, reservation, witnessedBytes } from "./receipts.js";
 import type { CoreRouter } from "./route.js";
 import type { StoragePort } from "./services.js";
 import { invokeUser, storagePort } from "./services.js";
-import type { ObjectHead, Storage } from "./storage.js";
+import type { Storage } from "./storage.js";
 import type {
   FetchOptions,
   MaybePromise,
@@ -69,15 +69,6 @@ const status = (
 const notFound = () => status(404);
 
 const isTrue = Schema.is(Schema.Literal(true));
-
-const isWitnessed = (
-  object: ObjectHead | null,
-  uploadId: string,
-  facts: Bytes
-): boolean =>
-  object?.uploadId === uploadId &&
-  object.size === facts.size &&
-  object.type === facts.type;
 
 const isPublicAccess = (
   rule: ServeRule<unknown, unknown>
@@ -311,11 +302,9 @@ const lookup = (
       return notFound();
     }
 
-    const done = yield* completed(store, grant.value.id);
-    const head = yield* store.head(key.value);
-    const facts = Option.getOrNull(done)?.bytes;
+    const facts = yield* witnessedBytes(store, grant.value.id, key.value);
 
-    if (facts === undefined || !isWitnessed(head, grant.value.id, facts)) {
+    if (Option.isNone(facts)) {
       return notFound();
     }
 
@@ -339,7 +328,7 @@ const lookup = (
           request,
           store,
           key.value,
-          facts,
+          facts.value,
           grant.value.id,
           isPublic
         )

@@ -183,11 +183,29 @@ export const reservation = (
     Effect.map(Option.map((reserved) => reserved.grant))
   );
 
-export const completed = (
+export const isWitnessed = (
+  object: ObjectHead | null,
+  uploadId: string,
+  facts: Bytes
+): boolean =>
+  object?.uploadId === uploadId &&
+  object.size === facts.size &&
+  object.type === facts.type;
+
+export const witnessedBytes = (
   store: StoragePort,
-  id: string
-): Effect.Effect<Option.Option<Complete>, StorageFailure> =>
-  read(store, completeKey(id), complete);
+  id: string,
+  key: string
+): Effect.Effect<Option.Option<Bytes>, StorageFailure> =>
+  Effect.gen(function* readWitnessed() {
+    const done = yield* read(store, completeKey(id), complete);
+    const head = yield* store.head(key);
+
+    return done.pipe(
+      Option.map((found) => found.bytes),
+      Option.filter((facts) => isWitnessed(head, id, facts))
+    );
+  });
 
 export const claim = (
   route: CoreRoute,

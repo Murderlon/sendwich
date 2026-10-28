@@ -23,7 +23,7 @@ import {
   RefRejected,
   UploadRejected,
 } from "./failures.js";
-import { completed, isReserved } from "./receipts.js";
+import { isReserved, witnessedBytes } from "./receipts.js";
 import type { CoreRoute, CoreRouter } from "./route.js";
 import type { CoreServices, Hmac } from "./services.js";
 import { newUploadId, storagePort } from "./services.js";
@@ -117,17 +117,9 @@ export const verifyRef = (
     }
 
     const store = storagePort(route.storage);
-    const done = yield* completed(store, ref.id);
-    const head = yield* store.head(ref.key);
+    const facts = yield* witnessedBytes(store, ref.id, ref.key);
 
-    const facts = Option.getOrNull(done)?.bytes;
-
-    if (
-      facts === undefined ||
-      head?.uploadId !== ref.id ||
-      head.size !== facts.size ||
-      head.type !== facts.type
-    ) {
+    if (Option.isNone(facts)) {
       return yield* new RefRejected({ code: "invalid" });
     }
 
@@ -135,8 +127,8 @@ export const verifyRef = (
       claims: ref.claims,
       id: ref.id,
       key: ref.key,
-      size: facts.size,
-      type: facts.type,
+      size: facts.value.size,
+      type: facts.value.type,
       url: yield* store.url(ref.key),
     };
   });
