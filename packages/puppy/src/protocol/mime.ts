@@ -208,34 +208,19 @@ const textTypes = knownTypes
 
 const textControls = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x1b]);
 
-const hasBinaryByte = (window: Uint8Array): boolean => {
-  for (const byte of window) {
-    if (byte < 0x20 && !textControls.has(byte)) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-const wholeText = new TextDecoder("utf-8", { fatal: true });
-
-const decodeWhole = Option.liftThrowable((window: Uint8Array) =>
-  wholeText.decode(window)
-);
-
-const decodeCut = Option.liftThrowable((window: Uint8Array) =>
-  new TextDecoder("utf-8", { fatal: true }).decode(window, { stream: true })
+const decodeUtf8 = Option.liftThrowable(
+  (window: Uint8Array, cut: boolean): string =>
+    new TextDecoder("utf-8", { fatal: true }).decode(window, { stream: cut })
 );
 
 const textOf = (head: Uint8Array, size: number): Option.Option<string> => {
   const window = head.subarray(0, textSniffWindow);
 
-  if (hasBinaryByte(window)) {
+  if (window.some((byte) => byte < 0x20 && !textControls.has(byte))) {
     return Option.none();
   }
 
-  return window.length < size ? decodeCut(window) : decodeWhole(window);
+  return decodeUtf8(window, window.length < size);
 };
 
 const matches = (pattern: readonly Magic[], head: Uint8Array): boolean =>
