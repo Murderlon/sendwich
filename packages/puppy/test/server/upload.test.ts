@@ -620,6 +620,112 @@ describe("handler PUT", () => {
   );
 });
 
+const uploader = () => ({ user: "u1" });
+
+const hookFile = (id: string, url: string | null) => ({
+  ext: ".png",
+  id,
+  key: `${id}.png`,
+  meta: {},
+  name: "me.png",
+  size: 12,
+  type: "image/png",
+  url,
+});
+
+describe("route hooks", () => {
+  it.effect(
+    "hand onUploaded and onError the grant's claims, input and file",
+    () =>
+      Effect.gen(function* hookArguments() {
+        const calls: unknown[] = [];
+
+        const p = createPuppy<Context>()({
+          secret,
+          storage: memoryStorage({ mount: "/files" }),
+        });
+
+        const router = p.router({
+          tickets: p
+            .route({
+              accept: ["image/png"],
+              input: Schema.toStandardSchemaV1(
+                Schema.Struct({ ticket: Schema.String })
+              ),
+            })
+            .authorize(({ ctx }) => ({ userId: ctx.user }))
+            .onUploaded(({ claims, file, input, request }) => {
+              calls.push({
+                claims,
+                file,
+                hook: "onUploaded",
+                input,
+                method: request.method,
+              });
+            })
+            .onError(({ claims, error, file, input }) => {
+              calls.push({
+                claims,
+                code: error.code,
+                file,
+                hook: "onError",
+                input,
+              });
+            }),
+        });
+
+        const grant = () =>
+          send(
+            router,
+            authorizeRequest(
+              "tickets",
+              JSON.stringify({ files: [declared()], input: { ticket: "T1" } })
+            ),
+            uploader
+          ).pipe(
+            Effect.map(({ body }) => {
+              const [file] = authorized(body).files;
+
+              return file;
+            })
+          );
+
+        const stored = yield* grant();
+
+        yield* send(
+          router,
+          putRequest(stored.target.url, stored.token, png),
+          uploader
+        );
+
+        const refused = yield* grant();
+
+        yield* send(
+          router,
+          putRequest(refused.target.url, refused.token, jpeg),
+          uploader
+        );
+
+        expect(calls).toEqual([
+          {
+            claims: { userId: "u1" },
+            file: hookFile(stored.id, `/files/${stored.id}.png`),
+            hook: "onUploaded",
+            input: { ticket: "T1" },
+            method: "PUT",
+          },
+          {
+            claims: { userId: "u1" },
+            code: "invalid_type",
+            file: hookFile(refused.id, null),
+            hook: "onError",
+            input: { ticket: "T1" },
+          },
+        ]);
+      })
+  );
+});
+
 describe("edge", () => {
   it.effect("turns a defect into a server PuppyError with the cause kept", () =>
     Effect.gen(function* defect() {
