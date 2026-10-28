@@ -25,6 +25,7 @@ import { invokeUser, storagePort } from "./services.js";
 import type { ObjectHead } from "./storage.js";
 import type { Grant } from "./tickets.js";
 import { sealRef } from "./tickets.js";
+import type { HookArgs } from "./types.js";
 
 interface Complete {
   readonly bytes: Bytes;
@@ -282,6 +283,25 @@ const resume = (
       : ({ bytes: yield* adopt(store, owner, head), kind: "finish" } as const);
   });
 
+export const hookArgs = (
+  owner: Grant,
+  facts: Bytes,
+  url: string | null
+): HookArgs<Json | undefined, Json, Json> => ({
+  claims: owner.claims,
+  file: {
+    ext: owner.file.ext,
+    id: owner.id,
+    key: owner.key,
+    meta: owner.file.meta,
+    name: owner.file.name,
+    size: facts.size,
+    type: facts.type,
+    url,
+  },
+  input: owner.input,
+});
+
 const finish = (
   route: CoreRoute,
   owner: Grant,
@@ -302,18 +322,7 @@ const finish = (
       onNone: () => Effect.succeed(null),
       onSome: (hook) =>
         invokeUser("onUploaded", hook, {
-          claims: owner.claims,
-          file: {
-            ext: owner.file.ext,
-            id: owner.id,
-            key: owner.key,
-            meta: owner.file.meta,
-            name: owner.file.name,
-            size: stored.size,
-            type: stored.type,
-            url,
-          },
-          input: owner.input,
+          ...hookArgs(owner, stored, url),
           request,
         }),
     });

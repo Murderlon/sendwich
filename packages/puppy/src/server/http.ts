@@ -9,7 +9,7 @@ import { logRedacted, puppyError } from "./edge.js";
 import type { PuppyError } from "./errors.js";
 import type { HookError, UploadFailure } from "./failures.js";
 import { OriginRejected, TokenRejected, Unroutable } from "./failures.js";
-import { grantOf, respond, upload } from "./receipts.js";
+import { grantOf, hookArgs, respond, upload } from "./receipts.js";
 import type { CoreRoute, CoreRouter } from "./route.js";
 import { authorizeBatch } from "./route.js";
 import type { CoreServices } from "./services.js";
@@ -153,19 +153,8 @@ const reportError = (
         onNone: () => Effect.void,
         onSome: (hook) =>
           invokeUser("onError", hook, {
-            claims: owner.claims,
+            ...hookArgs(owner, owner.file, null),
             error: puppyError(cause),
-            file: {
-              ext: owner.file.ext,
-              id: owner.id,
-              key: owner.key,
-              meta: owner.file.meta,
-              name: owner.file.name,
-              size: owner.file.size,
-              type: owner.file.type,
-              url: null,
-            },
-            input: owner.input,
           }).pipe(Effect.ignore),
       });
 
