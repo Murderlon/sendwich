@@ -7,22 +7,12 @@ import { memoryStorage } from "puppy/storage/memory";
 import {
   authorizeRequest,
   declared,
+  granted,
   png,
   putRequest,
   secret,
   send,
 } from "./fixtures.js";
-
-const authorized = Schema.decodeUnknownSync(
-  Schema.Struct({
-    files: Schema.Tuple([
-      Schema.Struct({
-        target: Schema.Struct({ url: Schema.String }),
-        token: Schema.String,
-      }),
-    ]),
-  })
-);
 
 const completedKey = Schema.decodeUnknownSync(
   Schema.Struct({ key: Schema.String })
@@ -70,7 +60,7 @@ const setup = (returned: {
       return { authorize, put: null };
     }
 
-    const [file] = authorized(authorize.body).files;
+    const [file] = granted(authorize.body).files;
 
     const put = yield* send(
       router,

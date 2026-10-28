@@ -17,6 +17,7 @@ import { openRef } from "../../src/server/tickets.js";
 import {
   authorizeRequest,
   declared,
+  granted,
   endpoint,
   jpeg,
   objectKey,
@@ -34,18 +35,6 @@ interface Context {
 }
 
 const layer = webCryptoLayer(globalThis.crypto);
-
-const authorized = Schema.decodeUnknownSync(
-  Schema.Struct({
-    files: Schema.Tuple([
-      Schema.Struct({
-        id: Schema.String,
-        target: Schema.Struct({ url: Schema.String }),
-        token: Schema.String,
-      }),
-    ]),
-  })
-);
 
 const completed = Schema.decodeUnknownSync(
   Schema.Struct({ key: Schema.String, ref: Schema.String })
@@ -104,7 +93,7 @@ const setup = (storage: Storage = memoryStorage({ mount: "/files" })) => {
       authorizeRequest(route, JSON.stringify({ files: [declared(size)] }))
     ).pipe(
       Effect.map(({ body }) => {
-        const [file] = authorized(body).files;
+        const [file] = granted(body).files;
 
         return file;
       })
@@ -593,7 +582,7 @@ describe("handler PUT", () => {
         authorizeRequest("avatar", JSON.stringify({ files: [declared()] }))
       );
 
-      const [file] = authorized(grantBody.body).files;
+      const [file] = granted(grantBody.body).files;
 
       const first = yield* exchange(
         putRequest(file.target.url, file.token, png)
@@ -684,7 +673,7 @@ describe("route hooks", () => {
             uploader
           ).pipe(
             Effect.map(({ body }) => {
-              const [file] = authorized(body).files;
+              const [file] = granted(body).files;
 
               return file;
             })

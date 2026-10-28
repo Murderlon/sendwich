@@ -9,6 +9,7 @@ import { memoryStorage } from "puppy/storage/memory";
 import {
   authorizeRequest,
   declared,
+  granted,
   headOf,
   png,
   putRequest,
@@ -21,18 +22,6 @@ import {
 interface Context {
   readonly user: string | null;
 }
-
-const granted = Schema.decodeUnknownSync(
-  Schema.Struct({
-    files: Schema.Tuple([
-      Schema.Struct({
-        id: Schema.String,
-        target: Schema.Struct({ url: Schema.String }),
-        token: Schema.String,
-      }),
-    ]),
-  })
-);
 
 const completed = Schema.decodeUnknownSync(
   Schema.Struct({ key: Schema.String, url: Schema.String })

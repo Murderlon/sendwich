@@ -24,6 +24,7 @@ import { memoryStorage } from "puppy/storage/memory";
 import {
   authorizeRequest,
   declared,
+  granted,
   png,
   putRequest,
   removeObject,
@@ -31,17 +32,6 @@ import {
   send,
   storeObject,
 } from "./fixtures.js";
-
-const granted = Schema.decodeUnknownSync(
-  Schema.Struct({
-    files: Schema.Tuple([
-      Schema.Struct({
-        target: Schema.Struct({ url: Schema.String }),
-        token: Schema.String,
-      }),
-    ]),
-  })
-);
 
 const completed = Schema.decodeUnknownSync(
   Schema.Struct({ id: Schema.String, key: Schema.String, ref: Schema.String })
