@@ -414,29 +414,28 @@ export const openStore = Effect.fnUntraced(function* openStore(
     )
   );
 
-  const loadConfig = configLock.withPermits(1)(
-    Effect.suspend(() =>
-      Option.match(Option.fromNullishOr(current().state.config), {
-        onNone: () =>
-          (options.config === undefined
-            ? endpointOf(options.url).pipe(
-                Effect.flatMap((endpoint) =>
-                  fetchConfig(
-                    options.cache,
-                    endpoint,
-                    options.route,
-                    options.headers
-                  )
-                ),
-                Effect.retry(policy)
-              )
-            : givenConfig
-          ).pipe(
-            Effect.tap((config) => commit((state) => configured(state, config)))
+  const sourceConfig =
+    options.config === undefined
+      ? endpointOf(options.url).pipe(
+          Effect.flatMap((endpoint) =>
+            fetchConfig(options.cache, endpoint, options.route, options.headers)
           ),
-        onSome: Effect.succeed,
-      })
-    )
+          Effect.retry(policy)
+        )
+      : givenConfig;
+
+  const loadConfig = configLock.withPermits(1)(
+    Effect.suspend(() => {
+      const { config } = current().state;
+
+      return config === null
+        ? sourceConfig.pipe(
+            Effect.tap((sourced) =>
+              commit((state) => configured(state, sourced))
+            )
+          )
+        : Effect.succeed(config);
+    })
   );
 
   const transformed = (source: File) =>
