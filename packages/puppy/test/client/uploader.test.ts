@@ -656,10 +656,25 @@ describe("upload.<route>.uploader", () => {
       report(1100);
       expect(loaded).toStrictEqual([0, 1000]);
 
+      const halfway = {
+        bytesPerSecond: 10_000,
+        eta: 0.1,
+        loaded: 1000,
+        percent: 50,
+        total: 2000,
+      };
+
+      expect(uploader.getSnapshot()).toMatchObject({
+        files: [{ progress: halfway }],
+        progress: halfway,
+      });
+
       yield* TestClock.adjust("100 millis");
       yield* TestClock.adjust("100 millis");
       expect(loaded).toStrictEqual([0, 1000, 2000]);
-      expect(uploader.getSnapshot().progress).toMatchObject({
+      expect(uploader.getSnapshot().progress).toStrictEqual({
+        bytesPerSecond: 10_000,
+        eta: 0,
         loaded: 2000,
         percent: 100,
         total: 2000,
