@@ -112,18 +112,15 @@ const checkedBody = Effect.fnUntraced(function* checkBody(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the reader's Promise to tryPromise
     try: () => reader.read(),
   }).pipe(
-    Effect.map((chunk) =>
-      chunk.done ? Option.none<Uint8Array>() : Option.some(chunk.value)
-    ),
-    Effect.tap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (chunk) =>
-          Effect.sync(() => {
-            read += chunk.byteLength;
-          }),
-      })
-    )
+    Effect.map((chunk) => {
+      if (chunk.done) {
+        return Option.none<Uint8Array>();
+      }
+
+      read += chunk.value.byteLength;
+
+      return Option.some(chunk.value);
+    })
   );
 
   const window = windowFor(file);
