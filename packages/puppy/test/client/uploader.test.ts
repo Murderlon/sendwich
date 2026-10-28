@@ -23,21 +23,7 @@ import type { StoreOptions } from "../../src/client/store.js";
 import { openUploader } from "../../src/client/store.js";
 import type { Put, Reply } from "../../src/client/transport.js";
 import { Transport, transportFor } from "../../src/client/transport.js";
-
-const secret = "a-test-secret-of-at-least-32-bytes";
-
-const endpoint = "http://localhost/api/upload";
-
-const png = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-]);
-
-const jpeg = Uint8Array.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
-]);
-
-const pngFile = (name: string, bytes: Uint8Array = png) =>
-  new File([new Uint8Array(bytes)], name, { type: "image/png" });
+import { endpoint, jpeg, png, pngFile, secret } from "./fixtures.js";
 
 interface Context {
   readonly user: string | null;

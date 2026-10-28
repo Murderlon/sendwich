@@ -22,6 +22,7 @@ import { openUploader } from "../../src/client/store.js";
 import type { Reply, TransportPort } from "../../src/client/transport.js";
 import { Transport } from "../../src/client/transport.js";
 import type { Transform, Uploader } from "../../src/client/types.js";
+import { endpoint, png } from "./fixtures.js";
 
 type Kind = "ok" | "type" | "size";
 
@@ -88,8 +89,6 @@ const attempts = 3;
 
 const maxFiles = 4;
 
-const endpoint = "http://localhost/api/upload";
-
 const config = {
   gallery: {
     accept: [{ maxSize: 1000, pattern: "image/png" }],
@@ -97,10 +96,6 @@ const config = {
     maxFiles,
   },
 };
-
-const png = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-]);
 
 const fileOf = (kind: Kind, name: string): File => {
   switch (kind) {
