@@ -116,18 +116,22 @@ const states = () =>
     item instanceof HTMLElement ? item.dataset.state : null
   );
 
-const dropOn = (target: Element, files: readonly File[]) => {
+const transferOf = (files: readonly File[]) => {
   const transfer = new DataTransfer();
 
   for (const file of files) {
     transfer.items.add(file);
   }
 
+  return transfer;
+};
+
+const dropOn = (target: Element, files: readonly File[]) => {
   target.dispatchEvent(
     new DragEvent("drop", {
       bubbles: true,
       cancelable: true,
-      dataTransfer: transfer,
+      dataTransfer: transferOf(files),
     })
   );
 };
@@ -183,16 +187,10 @@ const Disabled = {
 };
 
 const pasted = (files: readonly File[]) => {
-  const transfer = new DataTransfer();
-
-  for (const file of files) {
-    transfer.items.add(file);
-  }
-
   const event = new ClipboardEvent("paste", {
     bubbles: true,
     cancelable: true,
-    clipboardData: transfer,
+    clipboardData: transferOf(files),
   });
 
   document.dispatchEvent(event);
@@ -350,14 +348,11 @@ describe("useDropzone", () => {
           zone.textContent?.trim(),
         ]).toStrictEqual(["button", "0", "drop or press Enter"]);
 
-        const transfer = new DataTransfer();
-
-        transfer.items.add(png("dragged.png"));
         zone.dispatchEvent(
           new DragEvent("dragenter", {
             bubbles: true,
             cancelable: true,
-            dataTransfer: transfer,
+            dataTransfer: transferOf([png("dragged.png")]),
           })
         );
         yield* Effect.promise(nextTick);
