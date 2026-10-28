@@ -75,14 +75,6 @@ export const initial: State = {
   rejections: [],
 };
 
-const zero: Progress = {
-  bytesPerSecond: 0,
-  eta: null,
-  loaded: 0,
-  percent: 0,
-  total: 0,
-};
-
 export const defaultMessages: Messages = {
   count: ({ file, maxFiles }) =>
     `${file.name} was left out. This upload takes at most ${maxFiles} ${maxFiles === 1 ? "file" : "files"}.`,
@@ -349,22 +341,24 @@ export const granted = (
     (tracked) => ({ ...tracked, grant: grants.get(tracked.view.id) ?? null })
   );
 
-const progressOf = (
+const progressAt = (
   loaded: number,
   total: number,
-  elapsed: number
-): Progress => {
-  const bytesPerSecond =
-    elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0;
+  bytesPerSecond: number
+): Progress => ({
+  bytesPerSecond,
+  eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
+  loaded,
+  percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
+  total,
+});
 
-  return {
-    bytesPerSecond,
-    eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
+const progressOf = (loaded: number, total: number, elapsed: number) =>
+  progressAt(
     loaded,
-    percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
     total,
-  };
-};
+    elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0
+  );
 
 export const pump = (
   state: State,
@@ -575,15 +569,7 @@ const aggregate = (views: readonly View[]): Progress => {
     rate += part.rate;
   }
 
-  return total === 0
-    ? zero
-    : {
-        bytesPerSecond: rate,
-        eta: rate > 0 ? (total - loaded) / rate : null,
-        loaded,
-        percent: Math.floor((loaded * 100) / total),
-        total,
-      };
+  return progressAt(loaded, total, rate);
 };
 
 const sameProgress = (left: Progress, right: Progress) =>
