@@ -463,19 +463,14 @@ describe("framework adapters", () => {
             []
           );
 
-          const controller = new AbortController();
-
           // oxlint-disable-next-line typescript/promise-function-async -- this boundary forwards a public Promise while Effect owns asynchronous control flow
-          const pending = yield* Effect.promise(() =>
-            fetchWeb(
-              new Request(`${url}/api/upload`, { signal: controller.signal })
-            )
-          ).pipe(Effect.exit, Effect.forkChild);
+          const pending = yield* Effect.promise((signal) =>
+            fetchWeb(new Request(`${url}/api/upload`, { signal }))
+          ).pipe(Effect.forkChild);
 
           yield* Deferred.await(ready);
-          controller.abort();
+          yield* Fiber.interrupt(pending);
           expect(yield* Deferred.await(aborted)).toBe(true);
-          yield* Fiber.join(pending);
         }
       })
   );
