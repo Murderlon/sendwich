@@ -215,19 +215,12 @@ export const claim = (
   const collision = () => new ReceiptCollision({ key: owner.key });
 
   return store.head(owner.key).pipe(
-    Effect.flatMap(
-      (
-        head
-      ): Effect.Effect<
-        typeof manifest.Type,
-        StorageFailure | ReceiptCollision
-      > =>
-        head === null
-          ? createOnce(store, owner, manifestKey(owner.key), manifest, {
-              grant: owner,
-              version: 1,
-            })
-          : Effect.fail(collision())
+    Effect.filterOrFail((head) => head === null, collision),
+    Effect.andThen(() =>
+      createOnce(store, owner, manifestKey(owner.key), manifest, {
+        grant: owner,
+        version: 1,
+      })
     ),
     Effect.filterOrFail(
       (reserved) => Equal.equals(reserved.grant, owner),
