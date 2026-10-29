@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the client-driven tests reach the fake bucket over real Node HTTP, so the Content-Length is the one fetch sends
+import { createServer } from "node:http";
+
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -7,6 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { createClient } from "puppy/client";
+import { toNodeHandler } from "puppy/node";
 import { createPuppy } from "puppy/server";
 import type { PresignedUpload, Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
@@ -16,6 +20,7 @@ import { InvalidStorageResult } from "../../src/server/failures.js";
 import { fetchEffect } from "../../src/server/http.js";
 import { coreRouter } from "../../src/server/route.js";
 import { storagePort, webCryptoLayer } from "../../src/server/services.js";
+import { fetchWeb, listen, nodeListener } from "../adapters/fixtures.js";
 import { presigningStorage, uploadIdHeader } from "./bucket.js";
 import {
   authorizeRequest,
@@ -98,7 +103,8 @@ const presigned = (overrides: Partial<Malformed>): Storage => {
 const verdictKey = (id: string) => `.puppy/receipt-states/${id}/verdict.json`;
 
 const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
-  const bucket = presigningStorage(storage, { origin: () => bucketOrigin });
+  const place = { origin: bucketOrigin };
+  const bucket = presigningStorage(storage, { origin: () => place.origin });
   const probe = probeStorage(bucket.storage);
   const counts = { uploaded: 0 };
 
@@ -120,11 +126,29 @@ const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
 
   // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only hands the bucket's or the router's Promise to the client
   const fetch = (request: Request) =>
-    request.url.startsWith(`${bucketOrigin}/`)
-      ? bucket.handle(request)
+    request.url.startsWith(`${place.origin}/`)
+      ? fetchWeb(request)
       : router.fetch(request, { context: asUser });
 
   vi.stubGlobal("fetch", fetch);
+
+  const serveBucket = listen(() =>
+    createServer(
+      nodeListener(
+        toNodeHandler(
+          // oxlint-disable-next-line typescript/promise-function-async -- the node adapter only calls fetch, so the bucket's Promise stands in for the router's
+          { ...router, fetch: (request: Request) => bucket.handle(request) },
+          { context: asUser }
+        )
+      )
+    )
+  ).pipe(
+    Effect.tap(({ url }) =>
+      Effect.sync(() => {
+        place.origin = url;
+      })
+    )
+  );
 
   const call = (request: Request) => send(router, request, asUser);
 
@@ -154,7 +178,10 @@ const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
         bucket.handle(
           new Request(file.target.url, {
             body: new Uint8Array(bytes),
-            headers: file.target.headers,
+            headers: {
+              ...file.target.headers,
+              "content-length": String(bytes.byteLength),
+            },
             method: "PUT",
           })
         )
@@ -178,6 +205,7 @@ const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
     grant,
     probe,
     router,
+    serveBucket,
     storage,
     upload: createClient<typeof router>({ url: endpoint }),
   };
@@ -188,7 +216,9 @@ describe("direct uploads end to end", () => {
     "authorizes a direct target, PUTs to the bucket, completes and runs onUploaded with the complete POST",
     () =>
       Effect.gen(function* directUpload() {
-        const { bucket, counts, probe, storage, upload } = setup();
+        const { bucket, counts, probe, serveBucket, storage, upload } = setup();
+
+        yield* serveBucket;
 
         const result = yield* Effect.promise(
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the one-shot upload's Promise to Effect
@@ -226,7 +256,10 @@ describe("direct uploads end to end", () => {
 
   it.effect("drives the uploader through the bucket", () =>
     Effect.gen(function* viaUploader() {
-      const { bucket, upload } = setup();
+      const { bucket, serveBucket, upload } = setup();
+
+      yield* serveBucket;
+
       const uploader = upload.avatar.uploader();
 
       uploader.add([

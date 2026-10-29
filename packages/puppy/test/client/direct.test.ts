@@ -28,7 +28,7 @@ interface Call {
   readonly headers: Readonly<Record<string, string>>;
   readonly credentials: Credentials | null;
   readonly stream: boolean | null;
-  readonly body: File | FormData | null;
+  readonly body: File | FormData | string | null;
 }
 
 type Answer = Effect.Effect<Reply, UploadFailure>;
@@ -64,7 +64,7 @@ const config = {
   },
 };
 
-const grant = {
+const grantTo = (url: string) => ({
   files: [
     {
       id: "server-1",
@@ -72,12 +72,12 @@ const grant = {
         headers: presigned,
         kind: "direct",
         method: "PUT",
-        url: bucketUrl,
+        url,
       },
       token: "token-1",
     },
   ],
-};
+});
 
 const kindOf = (request: Request): Exclude<Call["kind"], "put"> => {
   if (request.method === "GET") {
@@ -92,6 +92,7 @@ const kindOf = (request: Request): Exclude<Call["kind"], "put"> => {
 const scripted = (script: {
   readonly puts: readonly Answer[];
   readonly completes: readonly Answer[];
+  readonly target?: string;
 }) => {
   const calls: Call[] = [];
   const puts = [...script.puts];
@@ -103,36 +104,42 @@ const scripted = (script: {
     );
 
   const transport: TransportPort = {
-    send: (request) => {
-      const kind = kindOf(request);
+    send: (request) =>
+      Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the request body's Promise to Effect
+        () => request.text()
+      ).pipe(
+        Effect.flatMap((body): Answer => {
+          const kind = kindOf(request);
 
-      calls.push({
-        body: null,
-        credentials: null,
-        headers: Object.fromEntries(request.headers),
-        kind,
-        stream: null,
-        url: request.url,
-      });
+          calls.push({
+            body,
+            credentials: null,
+            headers: Object.fromEntries(request.headers),
+            kind,
+            stream: null,
+            url: request.url,
+          });
 
-      switch (kind) {
-        case "get": {
-          return reply(200, config);
-        }
+          switch (kind) {
+            case "get": {
+              return reply(200, config);
+            }
 
-        case "authorize": {
-          return reply(200, grant);
-        }
+            case "authorize": {
+              return reply(200, grantTo(script.target ?? bucketUrl));
+            }
 
-        case "complete": {
-          return next(completes, kind);
-        }
+            case "complete": {
+              return next(completes, kind);
+            }
 
-        default: {
-          return absurd(kind);
-        }
-      }
-    },
+            default: {
+              return absurd(kind);
+            }
+          }
+        })
+      ),
     upload: ({ body, credentials, headers, stream, url }) => {
       calls.push({
         body,
@@ -230,6 +237,7 @@ describe("direct upload plan", () => {
           url: bucketUrl,
         });
         expect(calls[3]).toMatchObject({
+          body: "",
           headers: {
             origin: "http://localhost",
             "x-app": "1",
@@ -257,17 +265,62 @@ describe("direct upload plan", () => {
       })
   );
 
-  it.effect("treats a 412 from the bucket as stored and completes", () =>
-    Effect.gen(function* preconditionFailed() {
+  it.effect.each([201, 204, 412])(
+    "treats a %i from the bucket as stored and completes",
+    (status) =>
+      Effect.gen(function* bucketAccepted() {
+        const { calls, transport } = scripted({
+          completes: [completed],
+          puts: [reply(status)],
+        });
+
+        const result = yield* uploadOne(transport, pngFile("a.png"), 0);
+
+        expect(kinds(calls)).toEqual(["get", "authorize", "put", "complete"]);
+        expect(result.completed.map((done) => done.status)).toEqual([
+          "complete",
+        ]);
+      })
+  );
+
+  it.effect(
+    "retries a PUT the bucket answers 409, then completes when the retry finds the object stored",
+    () =>
+      Effect.gen(function* conflictThenStored() {
+        const { calls, transport } = scripted({
+          completes: [completed],
+          puts: [reply(409), reply(412)],
+        });
+
+        const result = yield* uploadOne(transport, pngFile("a.png"), 1);
+
+        expect(kinds(calls)).toEqual([
+          "get",
+          "authorize",
+          "put",
+          "put",
+          "complete",
+        ]);
+        expect(result.completed.map((done) => done.status)).toEqual([
+          "complete",
+        ]);
+      })
+  );
+
+  it.effect("names an unreadable direct target without its signed query", () =>
+    Effect.gen(function* unreadableTarget() {
       const { calls, transport } = scripted({
-        completes: [completed],
-        puts: [reply(412)],
+        completes: [],
+        puts: [],
+        target: "https://[bucket/avatars/server-1.png?sig=abc#part",
       });
 
       const result = yield* uploadOne(transport, pngFile("a.png"), 0);
 
-      expect(kinds(calls)).toEqual(["get", "authorize", "put", "complete"]);
-      expect(result.completed.map((done) => done.status)).toEqual(["complete"]);
+      expect(kinds(calls).filter((kind) => kind === "put")).toEqual([]);
+      expect(result.error?.message).toBe(
+        'The upload endpoint authorized an upload target puppy cannot read: "https://[bucket/avatars/server-1.png". Check that the url points at the puppy router.'
+      );
     })
   );
 
@@ -316,7 +369,7 @@ describe("direct upload plan", () => {
       403,
       "server",
       1,
-      "The bucket at https://bucket.test/avatars/server-1.png refused the upload (status 403). The presigned URL may have expired, or the bucket's CORS rules may not allow a PUT from this origin with the presigned headers. Start the upload again, and check the bucket's CORS configuration.",
+      "The bucket at https://bucket.test/avatars/server-1.png refused the upload (status 403). The presigned URL expired, or the PUT's headers differ from the ones the storage's presign signed. Retry the file to get a fresh URL, and check that presign returns every header it signs.",
     ],
     [
       413,
@@ -324,11 +377,20 @@ describe("direct upload plan", () => {
       1,
       "The bucket at https://bucket.test/avatars/server-1.png refused the file as too large (status 413). Lower the route's maxSize to what the bucket accepts.",
     ],
+    ...[408, 409, 429, 503].map(
+      (status) =>
+        [
+          status,
+          "server",
+          3,
+          `The bucket at https://bucket.test/avatars/server-1.png answered ${status}. Try again later.`,
+        ] as const
+    ),
     [
-      503,
+      400,
       "server",
-      3,
-      "The bucket at https://bucket.test/avatars/server-1.png answered 503. Try again later.",
+      1,
+      "The bucket at https://bucket.test/avatars/server-1.png answered 400. Check that the storage's presign signs exactly the headers it returns.",
     ],
   ] as const)(
     "fails with %s as %s after %i attempts and never POSTs complete",

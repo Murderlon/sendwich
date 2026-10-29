@@ -295,12 +295,14 @@ const bucketUnreachable = (url: URL) =>
     },
   });
 
+const busyStatuses = new Set([408, 409, 429]);
+
 const bucketRefused = (reply: Reply, url: URL): UploadFailure => {
   const place = placeOf(url);
 
   if (reply.status === 403) {
     return serverFailure(
-      `The bucket at ${place} refused the upload (status 403). The presigned URL may have expired, or the bucket's CORS rules may not allow a PUT from this origin with the presigned headers. Start the upload again, and check the bucket's CORS configuration.`
+      `The bucket at ${place} refused the upload (status 403). The presigned URL expired, or the PUT's headers differ from the ones the storage's presign signed. Retry the file to get a fresh URL, and check that presign returns every header it signs.`
     );
   }
 
@@ -314,14 +316,15 @@ const bucketRefused = (reply: Reply, url: URL): UploadFailure => {
     });
   }
 
+  const transient = reply.status >= 500 || busyStatuses.has(reply.status);
+
   return new UploadFailure({
     error: {
       code: "server",
-      message:
-        reply.status >= 500
-          ? `The bucket at ${place} answered ${reply.status}. Try again later.`
-          : `The bucket at ${place} answered ${reply.status}. Check that the storage's presign signs exactly the headers it returns.`,
-      retryable: reply.status >= 500,
+      message: transient
+        ? `The bucket at ${place} answered ${reply.status}. Try again later.`
+        : `The bucket at ${place} answered ${reply.status}. Check that the storage's presign signs exactly the headers it returns.`,
+      retryable: transient,
     },
   });
 };
@@ -405,7 +408,7 @@ const planOf = (
     const url = yield* Effect.try({
       catch: () =>
         serverFailure(
-          `The upload endpoint authorized an upload target puppy cannot read: "${target.url}". Check that the url points at the puppy router.`
+          `The upload endpoint authorized an upload target puppy cannot read: "${target.url.replace(/[?#].*$/su, "")}". Check that the url points at the puppy router.`
         ),
       try: () => new URL(target.url, endpoint),
     });

@@ -195,7 +195,10 @@ const harness = () => {
         bucket.handle(
           new Request(grant.url, {
             body: new Uint8Array(bodies[bytes]),
-            headers: grant.headers,
+            headers: {
+              ...grant.headers,
+              "content-length": String(bodies[bytes].byteLength),
+            },
             method: "PUT",
           })
         )

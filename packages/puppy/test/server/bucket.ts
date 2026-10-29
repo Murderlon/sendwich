@@ -146,6 +146,13 @@ export const presigningStorage = (
         );
       }
 
+      if (request.headers.get("content-length") !== String(size)) {
+        return answer(
+          403,
+          `The Content-Length ${request.headers.get("content-length") ?? "(none)"} differs from the signed size ${size}`
+        );
+      }
+
       if (request.headers.get("if-none-match") !== "*") {
         return answer(403, "If-None-Match: * is required");
       }
