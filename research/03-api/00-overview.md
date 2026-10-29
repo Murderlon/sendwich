@@ -49,7 +49,7 @@ GET  /files/<key>                         → the same handler, mounted at the s
 
 The client picks the path from the target the POST returns. App code is identical for both.
 
-- The token binds route, storage id, file id, key, exact size, type, claims, input, the target kind and a TTL: 10 minutes for a handler token, 60 for a direct token, whose presigned URL is valid for the first 10. A token or ref whose storage id no longer matches the route's storage fails with `expired`. A token presented through the other transport fails with `forbidden` before any storage call.
+- The token binds route, storage id, file id, key, exact size, type, claims, input, the target kind and a TTL: 10 minutes for a handler token, 60 for a direct token, whose presigned URL is valid as long as the token. A token or ref whose storage id no longer matches the route's storage fails with `expired`. A token presented through the other transport fails with `forbidden` before any storage call.
 - `presign` must bind the exact size, the type, the `uploadId` metadata and a create-only precondition into the signature (for example signed `Content-Length`, `Content-Type`, `x-amz-meta-puppy-upload-id` and `If-None-Match: *`), so the bucket refuses anything else. `complete` checks again in case a storage can't enforce it.
 
 Receipts make retries safe. Core writes them through the route's storage under the reserved `.puppy/receipts/<key>.json` prefix, which `key()` may not use. A receipt holds `{ id, route, claims, status, result }`. The file server reads it to find a key's route and claims. Storage only has to store each object's `uploadId` atomically with its bytes.

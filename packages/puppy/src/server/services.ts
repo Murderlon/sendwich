@@ -214,7 +214,11 @@ const forbiddenHeaderNames = new Set([
   "trailer",
   "transfer-encoding",
   "upgrade",
+  "user-agent",
   "via",
+  "x-http-method",
+  "x-http-method-override",
+  "x-method-override",
 ]);
 
 const forbiddenHeaderPrefixes = ["proxy-", "sec-"];
@@ -252,11 +256,18 @@ const presignedHeaders = Schema.Record(Schema.String, Schema.String).check(
 );
 
 const presignedUrl = Schema.String.check(
-  Schema.makeFilter(
-    (url: string) =>
-      (URL.canParse(url) && /^https?:$/u.test(new URL(url).protocol)) ||
-      `presign returned the url "${url}", which is not an absolute http(s) URL. Return the full presigned URL, such as "https://bucket.example.com/key?X-Amz-Signature=...".`
-  )
+  Schema.makeFilter((url: string) => {
+    const parsed = URL.canParse(url) ? new URL(url) : null;
+
+    if (parsed === null || !/^https?:$/u.test(parsed.protocol)) {
+      return `presign returned the url "${url}", which is not an absolute http(s) URL. Return the full presigned URL, such as "https://bucket.example.com/key?X-Amz-Signature=...".`;
+    }
+
+    return (
+      (parsed.username === "" && parsed.password === "") ||
+      `presign returned a url for ${parsed.host} with a username or password in it, which fetch refuses to send. Sign the credentials into the query string instead.`
+    );
+  })
 );
 
 const decodePresigned = Schema.decodeUnknownResult(
@@ -328,7 +339,7 @@ export const storagePort = (storage: Storage): StoragePort => {
           "presign",
           key,
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
-          (signal) => presign(key, { ...options, signal }),
+          (signal) => presign.call(storage, key, { ...options, signal }),
           decodePresigned
         )
     ),

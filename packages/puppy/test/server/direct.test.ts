@@ -102,6 +102,42 @@ const presigned = (overrides: Partial<Malformed>): Storage => {
 
 const verdictKey = (id: string) => `.puppy/receipt-states/${id}/verdict.json`;
 
+class HostBucket implements Storage {
+  readonly id = "host-bucket";
+  readonly host: string;
+  readonly put: Storage["put"];
+  readonly get: Storage["get"];
+  readonly head: Storage["head"];
+  readonly delete: Storage["delete"];
+  readonly url: Storage["url"];
+
+  constructor(host: string, inner: Storage = memoryStorage()) {
+    this.host = host;
+    this.put = inner.put;
+    this.get = inner.get;
+    this.head = inner.head;
+    this.delete = inner.delete;
+    this.url = inner.url;
+  }
+
+  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and Storage.presign answers with a Promise
+  presign(key: string): Promise<PresignedUpload> {
+    return Promise.resolve({
+      headers: {},
+      method: "PUT",
+      url: `https://${this.host}/${key}`,
+    });
+  }
+}
+
+const grantedTarget = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    files: Schema.Tuple([
+      Schema.Struct({ target: Schema.Struct({ url: Schema.String }) }),
+    ]),
+  })
+);
+
 const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
   const place = { origin: bucketOrigin };
   const bucket = presigningStorage(storage, { origin: () => place.origin });
@@ -604,10 +640,24 @@ describe("presign results", () => {
       { headers: { "x-puppy-token": "t" } },
       'presign returned the header "x-puppy-token", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.\n  at ["headers"]',
     ],
+    ...[
+      "Content-Length",
+      "User-Agent",
+      "X-HTTP-Method",
+      "X-HTTP-Method-Override",
+      "X-Method-Override",
+    ].map(
+      (name) =>
+        [
+          `the browser-forbidden header ${name}`,
+          { headers: { [name]: "PUT" } },
+          `presign returned the header "${name}", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.\n  at ["headers"]`,
+        ] as const
+    ),
     [
-      "a browser-forbidden header",
-      { headers: { "Content-Length": "12" } },
-      'presign returned the header "Content-Length", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.\n  at ["headers"]',
+      "a URL with credentials",
+      { url: "https://user:secret@bucket.example/key?sig=1" },
+      'presign returned a url for bucket.example with a username or password in it, which fetch refuses to send. Sign the credentials into the query string instead.\n  at ["url"]',
     ],
   ] as const)(
     "rejects %s as an invalid storage result",
@@ -661,5 +711,127 @@ describe("presign results", () => {
         retryable: true,
       });
     })
+  );
+
+  it.effect(
+    "reserves nothing when presign rejects, so the same key authorizes again",
+    () =>
+      Effect.gen(function* presignRecovers() {
+        const bucket = presigningStorage(memoryStorage(), {
+          origin: () => bucketOrigin,
+        });
+
+        const calls = { presign: 0 };
+
+        const p = createPuppy<Context>({
+          secret,
+          storage: {
+            ...bucket.storage,
+            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this storage models an SDK whose first Promise rejects
+            presign: (key, options) => {
+              calls.presign += 1;
+
+              return calls.presign === 1
+                ? Promise.reject(new Error("the SDK is down"))
+                : (bucket.storage.presign?.(key, options) ??
+                    Promise.reject(new Error("the bucket cannot presign")));
+            },
+          },
+        });
+
+        const router = p.router({
+          avatar: p.route({
+            accept: ["image/png"],
+            authorize: () => ({}),
+            key: () => "avatars/me.png",
+          }),
+        });
+
+        const authorize = () =>
+          send(
+            router,
+            authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
+            () => ({ user: "u1" })
+          );
+
+        const first = yield* authorize();
+        const second = yield* authorize();
+        const { files } = yield* grantedTarget(second.body);
+
+        expect([first.status, second.status]).toEqual([500, 200]);
+        expect(new URL(files[0].target.url).pathname).toBe(
+          "/bucket/avatars/me.png"
+        );
+        expect(calls.presign).toBe(2);
+      })
+  );
+
+  it.effect("calls presign on a class-based storage with its receiver", () =>
+    Effect.gen(function* classStorage() {
+      const p = createPuppy<Context>({
+        secret,
+        storage: new HostBucket("signed.example"),
+      });
+
+      const router = p.router({
+        avatar: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          key: () => "avatars/me.png",
+        }),
+      });
+
+      const response = yield* send(
+        router,
+        authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
+        () => ({ user: "u1" })
+      );
+
+      const { files } = yield* grantedTarget(response.body);
+
+      expect(response.status).toBe(200);
+      expect(files[0].target.url).toBe("https://signed.example/avatars/me.png");
+    })
+  );
+
+  it.effect("presigns the bucket URL for the direct token's whole life", () =>
+    Effect.gen(function* presignLife() {
+      const lifetimes: number[] = [];
+
+      const bucket = presigningStorage(memoryStorage(), {
+        origin: () => bucketOrigin,
+      });
+
+      const p = createPuppy<Context>({
+        secret,
+        storage: {
+          ...bucket.storage,
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this storage records each presign before handing it to the bucket's Promise
+          presign: (key, options) => {
+            lifetimes.push(options.expiresIn);
+
+            return (
+              bucket.storage.presign?.(key, options) ??
+              Promise.reject(new Error("the bucket cannot presign"))
+            );
+          },
+        },
+      });
+
+      const router = p.router({
+        avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
+      });
+
+      const core = coreRouter(router);
+
+      const response = yield* fetchEffect(
+        core,
+        authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
+        Effect.succeed({ user: "u1" })
+      ).pipe(Effect.flatMap(readResponse));
+
+      expect(response.status).toBe(200);
+      expect(lifetimes).toEqual([3600]);
+    }).pipe(Effect.provide(layer))
   );
 });

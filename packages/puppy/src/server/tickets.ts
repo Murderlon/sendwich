@@ -22,8 +22,6 @@ const tokenTtlMillis: Readonly<Record<UploadTarget["kind"], number>> = {
   handler: 10 * minuteMillis,
 };
 
-export const presignWindowSeconds = 10 * 60;
-
 const refTtlMillis = 60 * minuteMillis;
 
 const tokenByteLimit = 6000;
