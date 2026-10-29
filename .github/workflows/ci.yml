@@ -29,4 +29,6 @@ jobs:
       - name: Check
         run: pnpm check
       - name: Test and build
+        env:
+          PUPPY_MINIO: "1"
         run: pnpm test && pnpm build

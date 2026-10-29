@@ -78,6 +78,7 @@ export default defineConfig({
         extends: true,
         test: {
           exclude: ["test/dom/**", "test/image/**"],
+          globalSetup: ["test/s3/setup.ts"],
           include: ["test/**/*.test.ts"],
           name: "node",
           unstubGlobals: true,
