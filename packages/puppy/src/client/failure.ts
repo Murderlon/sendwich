@@ -22,6 +22,9 @@ export const messageOf = (cause: unknown) =>
     ? cause.message
     : String(cause);
 
+export const failure = (error: UploadError): UploadFailure =>
+  new UploadFailure({ error });
+
 export const serverFailure = (message: string) =>
   new UploadFailure({
     error: { code: "server", message, retryable: false },
@@ -30,5 +33,5 @@ export const serverFailure = (message: string) =>
 export const retrying = (attempts: number) => ({
   schedule: Schedule.exponential("1 second"),
   times: attempts - 1,
-  while: (failure: UploadFailure) => failure.error.retryable,
+  while: ({ error }: UploadFailure) => error.retryable,
 });

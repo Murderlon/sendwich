@@ -1,14 +1,21 @@
-import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { messageOf, serverFailure, UploadFailure } from "./failure.js";
+import type { UploadFailure } from "./failure.js";
+import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
-import { acceptList, restrictionsOf, sizeBytes } from "./restrictions.js";
+import { restrictionsOf } from "./restrictions.js";
+import {
+  called,
+  hook,
+  perFile,
+  randomKey,
+  restrictionFields,
+} from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
 import { placeOf, resolveUrl, transportFor } from "./transport.js";
@@ -23,13 +30,9 @@ type Fields = Readonly<Record<string, string>>;
 
 type Context<Meta, Input> = Omit<HttpUploadContext<Meta, Input>, "signal">;
 
-const hook = Schema.declare(Predicate.isFunction, { expected: "a function" });
-
-const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
-    accept: Schema.optionalKey(acceptList),
+    ...restrictionFields,
     body: Schema.optionalKey(Schema.Literals(["multipart", "raw"])),
     credentials: Schema.optionalKey(
       Schema.Literals(["include", "omit", "same-origin"])
@@ -40,11 +43,8 @@ const decodeOptions = Schema.decodeUnknownResult(
     headers: Schema.optionalKey(
       Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
     ),
-    maxFiles: Schema.optionalKey(atLeastOne),
-    maxSize: Schema.optionalKey(sizeBytes),
     method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
     result: Schema.optionalKey(hook),
-    timeout: Schema.optionalKey(atLeastOne),
     url: Schema.NonEmptyString,
   }).check(
     Schema.makeFilter(
@@ -59,22 +59,9 @@ const decodeOptions = Schema.decodeUnknownResult(
   )
 );
 
-const failure = (error: UploadError): UploadFailure =>
-  new UploadFailure({ error });
-
 const textRecord = Schema.decodeUnknownEffect(
   Schema.Record(Schema.String, Schema.String)
 );
-
-const called = <A>(
-  run: (signal: AbortSignal) => A | Promise<A>,
-  problem: (detail: string) => UploadFailure
-) =>
-  Effect.tryPromise({
-    catch: (cause) => problem(messageOf(cause)),
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the option may answer with a value or a Promise
-    try: (signal) => Promise.resolve(run(signal)),
-  });
 
 const recordFrom = <Meta, Input>(
   run: (context: HttpUploadContext<Meta, Input>) => Fields | Promise<Fields>,
@@ -220,13 +207,6 @@ const refusalOf = (
   }
 };
 
-const randomness = Crypto.make({
-  digest: () =>
-    Effect.die(new Error("puppy/client uses its Crypto only for random keys")),
-  randomBytes: (size) =>
-    globalThis.crypto.getRandomValues(new Uint8Array(size)),
-});
-
 export const httpUpload = <
   Result = unknown,
   Meta = Readonly<Record<string, never>>,
@@ -245,7 +225,7 @@ export const httpUpload = <
 
   const raw = parsed.body === "raw";
   const transport = transportFor();
-  const keys = new WeakMap<File, Map<string, string>>();
+  const keyOf = perFile<string>();
 
   const { errorMessage, result } = options;
 
@@ -327,29 +307,13 @@ export const httpUpload = <
       )
     );
 
-  const keyOf = ({ file, id }: PreparedFile<Meta>) =>
-    Effect.suspend(() => {
-      const known = keys.get(file) ?? new Map<string, string>();
-
-      keys.set(file, known);
-
-      return Option.match(Option.fromUndefinedOr(known.get(id)), {
-        onNone: () =>
-          randomness.randomUUIDv4.pipe(
-            Effect.orDie,
-            Effect.tap((key) => Effect.sync(() => known.set(id, key)))
-          ),
-        onSome: Effect.succeed,
-      });
-    });
-
   const planOf = (prepared: PreparedFile<Meta>, input: Input, url: URL) =>
     Effect.gen(function* planFile() {
       const { file, meta } = prepared;
 
       const context: Context<Meta, Input> = {
         file,
-        idempotencyKey: yield* keyOf(prepared),
+        idempotencyKey: yield* keyOf(prepared, randomKey),
         input,
         meta,
       };
