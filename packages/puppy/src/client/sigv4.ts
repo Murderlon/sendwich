@@ -1,24 +1,21 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Schema from "effect/Schema";
 
-const credentialsSchema = Schema.Struct({
-  accessKeyId: Schema.NonEmptyString,
-  region: Schema.NonEmptyString,
-  secretAccessKey: Schema.NonEmptyString,
-  service: Schema.NonEmptyString,
-  sessionToken: Schema.optionalKey(Schema.String),
-});
+export interface SigningKey {
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+  readonly sessionToken?: string;
+  readonly region: string;
+  readonly service: string;
+}
 
-const requestSchema = Schema.Struct({
-  expiresIn: Schema.Int.check(
-    Schema.isBetween({ maximum: 604_800, minimum: 1 })
-  ),
-  method: Schema.NonEmptyString,
-  query: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  url: Schema.instanceOf(URL),
-});
+export interface Presignable {
+  readonly method: string;
+  readonly url: URL;
+  readonly query?: Readonly<Record<string, string>>;
+  readonly expiresIn: number;
+}
 
 const uriEscape = (value: string) =>
   encodeURIComponent(value)
@@ -63,14 +60,10 @@ const hmac = Effect.fnUntraced(function* hmacSha256(
 });
 
 export const presign = Effect.fnUntraced(function* presignRequest(
-  credentials: typeof credentialsSchema.Type,
-  request: typeof requestSchema.Type
+  signing: SigningKey,
+  request: Presignable
 ) {
-  const config = yield* Schema.decodeEffect(credentialsSchema)(credentials);
-
-  const parsed = yield* Schema.decodeEffect(requestSchema)(request);
-
-  const url = new URL(parsed.url);
+  const url = new URL(request.url);
 
   const datetime = DateTime.formatIso(yield* DateTime.now).replaceAll(
     /[:-]|\.\d{3}/gu,
@@ -78,21 +71,21 @@ export const presign = Effect.fnUntraced(function* presignRequest(
   );
 
   const date = datetime.slice(0, 8);
-  const scope = `${date}/${config.region}/${config.service}/aws4_request`;
+  const scope = `${date}/${signing.region}/${signing.service}/aws4_request`;
 
-  for (const [name, value] of Object.entries(parsed.query ?? {})) {
+  for (const [name, value] of Object.entries(request.query ?? {})) {
     url.searchParams.set(name, value);
   }
 
   url.searchParams.delete("X-Amz-Signature");
   url.searchParams.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256");
-  url.searchParams.set("X-Amz-Credential", `${config.accessKeyId}/${scope}`);
+  url.searchParams.set("X-Amz-Credential", `${signing.accessKeyId}/${scope}`);
   url.searchParams.set("X-Amz-Date", datetime);
-  url.searchParams.set("X-Amz-Expires", String(parsed.expiresIn));
+  url.searchParams.set("X-Amz-Expires", String(request.expiresIn));
   url.searchParams.set("X-Amz-SignedHeaders", "host");
 
-  if (config.sessionToken !== undefined) {
-    url.searchParams.set("X-Amz-Security-Token", config.sessionToken);
+  if (signing.sessionToken !== undefined) {
+    url.searchParams.set("X-Amz-Security-Token", signing.sessionToken);
   }
 
   const query = Array.from(url.searchParams, ([name, value]) => ({
@@ -108,7 +101,7 @@ export const presign = Effect.fnUntraced(function* presignRequest(
     .join("&");
 
   const canonical = [
-    parsed.method,
+    request.method,
     url.pathname,
     query,
     `host:${url.host}\n`,
@@ -127,13 +120,13 @@ export const presign = Effect.fnUntraced(function* presignRequest(
   const toSign = ["AWS4-HMAC-SHA256", datetime, scope, hex(hash)].join("\n");
 
   const dateKey = yield* hmac(
-    new TextEncoder().encode(`AWS4${config.secretAccessKey}`).buffer,
+    new TextEncoder().encode(`AWS4${signing.secretAccessKey}`).buffer,
     date
   );
 
-  const regionKey = yield* hmac(dateKey, config.region);
+  const regionKey = yield* hmac(dateKey, signing.region);
 
-  const serviceKey = yield* hmac(regionKey, config.service);
+  const serviceKey = yield* hmac(regionKey, signing.service);
 
   const signingKey = yield* hmac(serviceKey, "aws4_request");
 
