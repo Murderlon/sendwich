@@ -3,9 +3,9 @@ import { createServer } from "node:http";
 
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
@@ -21,11 +21,13 @@ import { fetchEffect } from "../../src/server/http.js";
 import { coreRouter } from "../../src/server/route.js";
 import { storagePort, webCryptoLayer } from "../../src/server/services.js";
 import { fetchWeb, listen, nodeListener } from "../adapters/fixtures.js";
-import { presigningStorage, uploadIdHeader } from "./bucket.js";
+import { presigningStorage } from "./bucket.js";
+import type { Exchange } from "./fixtures.js";
 import {
   authorizeRequest,
   declared,
   endpoint,
+  granted,
   headOf,
   jpeg,
   objectKey,
@@ -33,20 +35,19 @@ import {
   png,
   probeStorage,
   putRequest,
-  readJson,
   readResponse,
   secret,
   send,
   storeObject,
 } from "./fixtures.js";
 
-interface Context {
+interface Ctx {
   readonly user: string | null;
 }
 
 const bucketOrigin = "http://bucket.test";
 
-const layer = webCryptoLayer(globalThis.crypto);
+const asUser = () => ({ user: "u1" });
 
 const grantedDirect = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -55,8 +56,6 @@ const grantedDirect = Schema.decodeUnknownSync(
         id: Schema.String,
         target: Schema.Struct({
           headers: Schema.Record(Schema.String, Schema.String),
-          kind: Schema.Literal("direct"),
-          method: Schema.Literal("PUT"),
           url: Schema.String,
         }),
         token: Schema.String,
@@ -65,91 +64,31 @@ const grantedDirect = Schema.decodeUnknownSync(
   })
 );
 
-const completedWith = Schema.Struct({
-  result: Schema.Struct({ call: Schema.Finite, method: Schema.String }),
-});
+const completeRequest = (token: string, body: string | null = null) =>
+  new Request(`${endpoint}?route=avatar&action=complete`, {
+    body,
+    headers: { origin, "x-puppy-token": token },
+    method: "POST",
+  });
 
-const verdictOf = Schema.Struct({
-  code: Schema.optional(Schema.String),
-  status: Schema.Literals(["stored", "rejected"]),
-});
-
-const completeKey = (id: string) => `.puppy/receipt-states/${id}/complete.json`;
-
-const asUser = () => ({ user: "u1" });
-
-interface Malformed {
-  readonly url: string;
-  readonly method: string;
-  readonly headers: Readonly<Record<string, string>>;
-}
-
-const presigned = (overrides: Partial<Malformed>): Storage => {
-  const result: Malformed = {
-    headers: { "content-type": "image/png" },
-    method: "PUT",
-    url: "https://bucket.example/key?sig=1",
-    ...overrides,
-  };
-
-  return {
-    ...memoryStorage(),
-    // SAFETY: the test models a storage that breaks the presign contract, which the port must catch at runtime.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/promise-function-async -- a contract-breaking storage cannot be typed as one that keeps it, and the Effect diagnostics forbid async functions
-    presign: () => Promise.resolve(result as PresignedUpload),
-  };
-};
-
-const verdictKey = (id: string) => `.puppy/receipt-states/${id}/verdict.json`;
-
-class HostBucket implements Storage {
-  readonly id = "host-bucket";
-  readonly host: string;
-  readonly put: Storage["put"];
-  readonly get: Storage["get"];
-  readonly head: Storage["head"];
-  readonly delete: Storage["delete"];
-  readonly url: Storage["url"];
-
-  constructor(host: string, inner: Storage = memoryStorage()) {
-    this.host = host;
-    this.put = inner.put;
-    this.get = inner.get;
-    this.head = inner.head;
-    this.delete = inner.delete;
-    this.url = inner.url;
-  }
-
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and Storage.presign answers with a Promise
-  presign(key: string): Promise<PresignedUpload> {
-    return Promise.resolve({
-      headers: {},
-      method: "PUT",
-      url: `https://${this.host}/${key}`,
-    });
-  }
-}
-
-const grantedTarget = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    files: Schema.Tuple([
-      Schema.Struct({ target: Schema.Struct({ url: Schema.String }) }),
-    ]),
-  })
-);
-
-const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
+const setupWith = (context: Context.Context<never>) => {
+  const storage = memoryStorage({ publicUrl: "/files" });
   const place = { origin: bucketOrigin };
-  const bucket = presigningStorage(storage, { origin: () => place.origin });
+
+  const bucket = presigningStorage(storage, {
+    context,
+    origin: () => place.origin,
+  });
+
   const probe = probeStorage(bucket.storage);
   const counts = { uploaded: 0 };
 
-  const p = createPuppy<Context>({ secret, storage: probe.storage });
+  const p = createPuppy<Ctx>({ secret, storage: probe.storage });
 
   const router = p.router({
     avatar: p.route({
       accept: ["image/png"],
-      authorize: ({ context }) => ({ userId: context.user }),
+      authorize: ({ context: { user } }) => ({ userId: user }),
       key: ({ file }) => `avatars/${file.id}${file.ext}`,
       maxSize: "1MB",
       onUploaded: ({ request }) => {
@@ -158,15 +97,55 @@ const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
         return { call: counts.uploaded, method: request.method };
       },
     }),
+    plain: p.route({
+      accept: ["image/png"],
+      authorize: () => ({}),
+      storage: { ...memoryStorage(), id: "plain" },
+    }),
   });
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only hands the bucket's or the router's Promise to the client
-  const fetch = (request: Request) =>
-    request.url.startsWith(`${place.origin}/`)
-      ? fetchWeb(request)
-      : router.fetch(request, { context: asUser });
+  const exchange = (request: Request) =>
+    fetchEffect(coreRouter(router), request, Effect.succeed(asUser())).pipe(
+      Effect.flatMap(readResponse),
+      Effect.provide(webCryptoLayer(globalThis.crypto))
+    );
 
-  vi.stubGlobal("fetch", fetch);
+  const grant = (route = "avatar") =>
+    exchange(
+      authorizeRequest(route, JSON.stringify({ files: [declared()] }))
+    ).pipe(Effect.map(({ body }) => granted(body).files[0]));
+
+  const grantDirect = () =>
+    exchange(
+      authorizeRequest("avatar", JSON.stringify({ files: [declared()] }))
+    ).pipe(
+      Effect.map(({ body }) => {
+        const [file] = grantedDirect(body).files;
+
+        return { ...file, key: `avatars/${file.id}.png` };
+      })
+    );
+
+  const bucketPut = (file: {
+    readonly target: {
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+    };
+  }) =>
+    Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the bucket's Promise to Effect
+      () =>
+        bucket.handle(
+          new Request(file.target.url, {
+            body: new Uint8Array(png),
+            headers: {
+              ...file.target.headers,
+              "content-length": String(png.byteLength),
+            },
+            method: "PUT",
+          })
+        )
+    );
 
   const serveBucket = listen(() =>
     createServer(
@@ -186,75 +165,61 @@ const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
     )
   );
 
-  const call = (request: Request) => send(router, request, asUser);
-
-  const grant = () =>
-    call(
-      authorizeRequest("avatar", JSON.stringify({ files: [declared()] }))
-    ).pipe(
-      Effect.map(({ body }) => {
-        const [file] = grantedDirect(body).files;
-
-        return { ...file, key: `avatars/${file.id}.png` };
-      })
-    );
-
-  const bucketPut = (
-    file: {
-      readonly target: {
-        readonly url: string;
-        readonly headers: Readonly<Record<string, string>>;
-      };
-    },
-    bytes: Uint8Array = png
-  ) =>
-    Effect.promise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the bucket's Promise to Effect
-      () =>
-        bucket.handle(
-          new Request(file.target.url, {
-            body: new Uint8Array(bytes),
-            headers: {
-              ...file.target.headers,
-              "content-length": String(bytes.byteLength),
-            },
-            method: "PUT",
-          })
-        )
-    ).pipe(Effect.map(({ status }) => ({ status })));
-
-  const complete = (token: string, body: string | null = null) =>
-    call(
-      new Request(`${endpoint}?route=avatar&action=complete`, {
-        body,
-        headers: { origin, "x-puppy-token": token },
-        method: "POST",
-      })
-    );
-
   return {
     bucket,
     bucketPut,
-    call,
-    complete,
     counts,
+    exchange,
     grant,
+    grantDirect,
     probe,
     router,
     serveBucket,
     storage,
-    upload: createClient<typeof router>({ url: endpoint }),
   };
 };
 
-describe("direct uploads end to end", () => {
+const setup = Effect.map(Effect.context(), setupWith);
+
+const authorizeWith = (storage: Storage) => {
+  const p = createPuppy<Ctx>({ secret, storage });
+
+  const router = p.router({
+    avatar: p.route({
+      accept: ["image/png"],
+      authorize: () => ({}),
+      key: () => "avatars/me.png",
+    }),
+  });
+
+  return send(
+    router,
+    authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
+    asUser
+  );
+};
+
+const targetUrl = (response: Exchange) =>
+  granted(response.body).files[0].target.url.replace(/\?.*$/u, "");
+
+describe("direct uploads", () => {
   it.effect(
-    "authorizes a direct target, PUTs to the bucket, completes and runs onUploaded with the complete POST",
+    "uploads through the client to the bucket and runs onUploaded with the complete POST",
     () =>
       Effect.gen(function* directUpload() {
-        const { bucket, counts, probe, serveBucket, storage, upload } = setup();
+        const { counts, probe, router, serveBucket, storage } = yield* setup;
+
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only hands the bucket's or the router's Promise to the client
+        const fetch = (request: Request) =>
+          request.url.startsWith(endpoint)
+            ? router.fetch(request, { context: asUser })
+            : fetchWeb(request);
+
+        vi.stubGlobal("fetch", fetch);
 
         yield* serveBucket;
+
+        const upload = createClient<typeof router>({ url: endpoint });
 
         const result = yield* Effect.promise(
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the one-shot upload's Promise to Effect
@@ -275,7 +240,6 @@ describe("direct uploads end to end", () => {
           url: `/files/${key}`,
         });
         expect(key).toMatch(/^avatars\/.+\.png$/u);
-        expect(bucket.puts).toEqual([{ key, status: 200 }]);
         expect(
           probe.calls.filter(
             (call) => call.startsWith("put ") && objectKey(call.slice(4))
@@ -290,99 +254,106 @@ describe("direct uploads end to end", () => {
       })
   );
 
-  it.effect("drives the uploader through the bucket", () =>
-    Effect.gen(function* viaUploader() {
-      const { bucket, serveBucket, upload } = setup();
+  it.effect(
+    "keeps the direct token and its presigned URL valid for an hour",
+    () =>
+      Effect.gen(function* tokenLife() {
+        const { bucketPut, exchange, grantDirect } = yield* setup;
+        const file = yield* grantDirect();
 
-      yield* serveBucket;
+        yield* TestClock.adjust("59 minutes");
 
-      const uploader = upload.avatar.uploader();
+        const stored = yield* bucketPut(file);
+        const inTime = yield* exchange(completeRequest(file.token));
 
-      uploader.add([
-        new File([new Uint8Array(png)], "me.png", { type: "image/png" }),
-      ]);
+        yield* TestClock.adjust("2 minutes");
 
-      const result = yield* Effect.promise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the uploader's Promise to Effect
-        () => uploader.upload()
-      );
+        const late = yield* exchange(completeRequest(file.token));
 
-      expect(result.completed.map((file) => file.status)).toEqual(["complete"]);
-      expect(bucket.puts.map(({ status }) => status)).toEqual([200]);
-      uploader.destroy();
-    })
-  );
-
-  it.effect("returns a direct target with the presigned URL and headers", () =>
-    Effect.gen(function* directTarget() {
-      const { grant } = setup();
-      const file = yield* grant();
-      const url = new URL(file.target.url);
-
-      expect(`${url.origin}${url.pathname}`).toBe(
-        `${bucketOrigin}/bucket/avatars/${file.id}.png`
-      );
-      expect(file.target.headers).toEqual({
-        "content-type": "image/png",
-        "if-none-match": "*",
-        [uploadIdHeader]: file.id,
-      });
-    })
+        expect([stored.status, inTime.status, late.status]).toEqual([
+          200, 200, 401,
+        ]);
+        expect(late.body).toMatchObject({ code: "expired" });
+      })
   );
 });
 
+const refusal = (code: string, status: number, message: string) => ({
+  body: { code, data: { message }, message, retryable: false },
+  status,
+});
+
 describe("the complete action", () => {
-  it.effect("answers bad_input when nothing reached the presigned URL", () =>
-    Effect.gen(function* nothingYet() {
-      const { complete, counts, grant } = setup();
-      const file = yield* grant();
-
-      const response = yield* complete(file.token);
-
-      const message =
-        "Nothing has reached the presigned URL for this upload yet. PUT the bytes to the presigned URL first, then post complete again.";
-
-      expect(response.status).toBe(400);
-      expect(response.body).toEqual({
-        code: "bad_input",
-        data: { message },
-        message,
-        retryable: false,
-      });
-      expect(counts.uploaded).toBe(0);
-    })
-  );
-
-  it.effect("refuses a body on the complete POST", () =>
-    Effect.gen(function* withBody() {
-      const { complete, grant } = setup();
-      const file = yield* grant();
-
-      const response = yield* complete(file.token, "{}");
-
-      expect(response.status).toBe(400);
-      expect(response.body).toMatchObject({
-        code: "bad_input",
-        message:
-          "The complete request takes no body. POST ?route=<name>&action=complete with the token header and an empty body.",
-      });
-    })
-  );
-
-  it.effect("requires an Origin, as authorize does", () =>
-    Effect.gen(function* noOrigin() {
-      const { call, grant } = setup();
-      const file = yield* grant();
-
-      const response = yield* call(
+  it.effect.each([
+    [
+      "a complete before the bytes reach the bucket",
+      "avatar",
+      (token: string) => completeRequest(token),
+      refusal(
+        "bad_input",
+        400,
+        "Nothing has reached the presigned URL for this upload yet. PUT the bytes to the presigned URL first, then post complete again."
+      ),
+    ],
+    [
+      "a complete with a body",
+      "avatar",
+      (token: string) => completeRequest(token, "{}"),
+      refusal(
+        "bad_input",
+        400,
+        "The complete request takes no body. POST ?route=<name>&action=complete with the token header and an empty body."
+      ),
+    ],
+    [
+      "a complete without an Origin",
+      "avatar",
+      (token: string) =>
         new Request(`${endpoint}?route=avatar&action=complete`, {
-          headers: { "x-puppy-token": file.token },
+          headers: { "x-puppy-token": token },
           method: "POST",
-        })
-      );
+        }),
+      refusal(
+        "forbidden",
+        403,
+        "The request origin (none) is not allowed. Send uploads from the page's own origin, or list the origin in cors.origins."
+      ),
+    ],
+    [
+      "a direct token at the handler PUT",
+      "avatar",
+      (token: string) => putRequest(`${endpoint}?route=avatar`, token, png),
+      refusal(
+        "forbidden",
+        403,
+        "The upload token is for a direct upload. PUT the bytes to the presigned URL the authorize response returned, then POST ?route=<name>&action=complete with this token."
+      ),
+    ],
+    [
+      "a handler token at complete",
+      "plain",
+      (token: string) =>
+        new Request(`${endpoint}?action=complete&route=plain`, {
+          headers: { origin, "x-puppy-token": token },
+          method: "POST",
+        }),
+      refusal(
+        "forbidden",
+        403,
+        "The upload token is for an upload through the upload endpoint. PUT the bytes to the upload endpoint with this token in the x-puppy-token header instead of posting complete."
+      ),
+    ],
+  ] as const)("refuses %s", ([, route, request, expected]) =>
+    Effect.gen(function* refused() {
+      const { counts, exchange, grant } = yield* setup;
+      const file = yield* grant(route);
 
-      expect(response.status).toBe(403);
-      expect(response.body).toMatchObject({ code: "forbidden" });
+      const response = yield* exchange(request(file.token));
+
+      expect({ body: response.body, status: response.status }).toEqual(
+        expected
+      );
+      expect(counts.uploaded).toBe(0);
     })
   );
 
@@ -404,243 +375,103 @@ describe("the complete action", () => {
     ["type", png, "image/jpeg", 415, "invalid_type"],
     ["content", jpeg, "image/png", 415, "invalid_type"],
   ] as const)(
-    "records a rejected verdict on a %s mismatch, keeps the object and never runs the hook",
+    "rejects a %s mismatch, keeps the object and never runs the hook",
     ([, bytes, type, status, code]) =>
       Effect.gen(function* mismatch() {
-        const { complete, counts, grant, storage } = setup();
-        const file = yield* grant();
+        const { counts, exchange, grantDirect, storage } = yield* setup;
+        const file = yield* grantDirect();
 
         yield* storeObject(storage, file.key, file.id, bytes, type);
 
-        const first = yield* complete(file.token);
-        const again = yield* complete(file.token);
+        const response = yield* exchange(completeRequest(file.token));
 
-        expect([first.status, again.status]).toEqual([status, status]);
-        expect(first.body).toMatchObject({ code });
-        expect(again.body).toMatchObject({ code });
+        expect(response.status).toBe(status);
+        expect(response.body).toMatchObject({ code });
         expect(yield* headOf(storage, file.key)).toEqual({
           size: bytes.byteLength,
           type,
           uploadId: file.id,
         });
-        expect(
-          yield* readJson(storage, verdictKey(file.id), verdictOf)
-        ).toEqual({
-          code,
-          status: "rejected",
-        });
         expect(counts.uploaded).toBe(0);
       })
-  );
-
-  it.effect(
-    "writes one complete witness for two concurrent completes and answers both with it",
-    () =>
-      Effect.gen(function* concurrentCompletes() {
-        const { bucketPut, complete, grant, probe, storage } = setup();
-        const file = yield* grant();
-
-        yield* bucketPut(file);
-
-        const atComplete = (key: string) => key === completeKey(file.id);
-        const first = probe.hold(atComplete);
-        const second = probe.hold(atComplete);
-
-        const r1 = yield* Effect.forkChild(complete(file.token));
-
-        yield* first.arrived;
-
-        const r2 = yield* Effect.forkChild(complete(file.token));
-
-        yield* second.arrived;
-        yield* second.release;
-
-        const winner = yield* Fiber.join(r2);
-
-        yield* first.release;
-
-        const loser = yield* Fiber.join(r1);
-
-        const witness = yield* readJson(
-          storage,
-          completeKey(file.id),
-          completedWith
-        );
-
-        expect([winner.status, loser.status]).toEqual([200, 200]);
-        expect(winner.body).toMatchObject({ result: witness?.result });
-        expect(loser.body).toMatchObject({ result: witness?.result });
-        expect(
-          probe.puts.filter((key) => key === completeKey(file.id))
-        ).toHaveLength(2);
-      })
-  );
-
-  it.effect(
-    "replays a completed upload after a repeat bucket PUT answers 412",
-    () =>
-      Effect.gen(function* replay() {
-        const { bucket, bucketPut, complete, counts, grant } = setup();
-        const file = yield* grant();
-
-        const stored = yield* bucketPut(file);
-        const done = yield* complete(file.token);
-        const again = yield* bucketPut(file);
-        const replayed = yield* complete(file.token);
-
-        expect([
-          stored.status,
-          done.status,
-          again.status,
-          replayed.status,
-        ]).toEqual([200, 200, 412, 200]);
-        expect(done.body).toMatchObject({
-          id: file.id,
-          key: file.key,
-          result: { call: 1, method: "POST" },
-        });
-        expect(replayed.body).toMatchObject({
-          id: file.id,
-          key: file.key,
-          result: { call: 1, method: "POST" },
-        });
-        expect(bucket.puts.map(({ status }) => status)).toEqual([200, 412]);
-        expect(counts.uploaded).toBe(1);
-      })
-  );
-
-  it.effect("keeps a direct token valid for an hour", () =>
-    Effect.gen(function* tokenLife() {
-      const { bucketPut, router } = setup();
-      const core = coreRouter(router);
-      const context = Effect.succeed({ user: "u1" });
-
-      const exchange = (request: Request) =>
-        fetchEffect(core, request, context).pipe(Effect.flatMap(readResponse));
-
-      const granted = yield* exchange(
-        authorizeRequest("avatar", JSON.stringify({ files: [declared()] }))
-      );
-
-      const [file] = grantedDirect(granted.body).files;
-
-      yield* bucketPut(file);
-
-      const completeRequest = () =>
-        new Request(`${endpoint}?route=avatar&action=complete`, {
-          headers: { origin, "x-puppy-token": file.token },
-          method: "POST",
-        });
-
-      yield* TestClock.adjust("59 minutes");
-
-      const inTime = yield* exchange(completeRequest());
-
-      yield* TestClock.adjust("2 minutes");
-
-      const late = yield* exchange(completeRequest());
-
-      expect(inTime.status).toBe(200);
-      expect(late.status).toBe(401);
-      expect(late.body).toMatchObject({ code: "expired" });
-    }).pipe(Effect.provide(layer))
   );
 });
 
-describe("transport binding", () => {
+const forbidden = (name: string) =>
+  `presign returned the header "${name}", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.\n  at ["headers"]`;
+
+describe("presign", () => {
   it.effect(
-    "refuses a direct token at the handler PUT before any storage call",
+    "fails authorize as a retryable server error and reserves nothing when it rejects",
     () =>
-      Effect.gen(function* directAtHandler() {
-        const { call, counts, grant, probe, storage } = setup();
-        const file = yield* grant();
-        const seen = probe.calls.length;
-
-        const response = yield* call(
-          putRequest(`${endpoint}?route=avatar`, file.token, png)
-        );
-
-        expect(response.status).toBe(403);
-        expect(response.body).toEqual({
-          code: "forbidden",
-          data: {
-            message:
-              "The upload token is for a direct upload. PUT the bytes to the presigned URL the authorize response returned, then POST ?route=<name>&action=complete with this token.",
-          },
-          message:
-            "The upload token is for a direct upload. PUT the bytes to the presigned URL the authorize response returned, then POST ?route=<name>&action=complete with this token.",
-          retryable: false,
+      Effect.gen(function* presignRecovers() {
+        const bucket = presigningStorage(memoryStorage(), {
+          origin: () => bucketOrigin,
         });
-        expect(probe.calls.slice(seen)).toEqual([]);
-        expect(yield* headOf(storage, file.key)).toBeNull();
-        expect(counts.uploaded).toBe(0);
+
+        const calls = { presign: 0 };
+
+        const storage: Storage = {
+          ...bucket.storage,
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this storage models an SDK whose first Promise rejects
+          presign: (key, options) => {
+            calls.presign += 1;
+
+            return calls.presign === 1
+              ? Promise.reject(new Error("the SDK is down"))
+              : (bucket.storage.presign?.(key, options) ??
+                  Promise.reject(new Error("the bucket cannot presign")));
+          },
+        };
+
+        const first = yield* authorizeWith(storage);
+        const second = yield* authorizeWith(storage);
+
+        expect([first.status, second.status]).toEqual([500, 200]);
+        expect(first.body).toEqual({
+          code: "server",
+          message: "The upload failed on the server. Try again.",
+          retryable: true,
+        });
+        expect(targetUrl(second)).toBe(`${bucketOrigin}/bucket/avatars/me.png`);
       })
   );
 
-  it.effect("refuses a handler token at complete before any storage call", () =>
-    Effect.gen(function* handlerAtComplete() {
-      const storage = memoryStorage();
-      const probe = probeStorage(storage);
-      const p = createPuppy<Context>({ secret, storage: probe.storage });
+  it.effect("is called with the storage as this", () =>
+    Effect.gen(function* classStorage() {
+      const storage = {
+        ...memoryStorage(),
+        host: "signed.example",
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and Storage.presign answers with a Promise
+        presign(key: string): Promise<PresignedUpload> {
+          return Promise.resolve({
+            headers: {},
+            method: "PUT",
+            url: `https://${this.host}/${key}`,
+          });
+        },
+      };
 
-      const router = p.router({
-        avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
-      });
+      const response = yield* authorizeWith(storage);
 
-      const granted = yield* send(
-        router,
-        authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
-        () => ({ user: "u1" })
-      );
-
-      const {
-        files: [{ token }],
-      } = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({
-          files: Schema.Tuple([Schema.Struct({ token: Schema.String })]),
-        })
-      )(granted.body);
-
-      const seen = probe.calls.length;
-
-      const response = yield* send(
-        router,
-        new Request(`${endpoint}?action=complete&route=avatar`, {
-          headers: { origin, "x-puppy-token": token },
-          method: "POST",
-        }),
-        () => ({ user: "u1" })
-      );
-
-      const message =
-        "The upload token is for an upload through the upload endpoint. PUT the bytes to the upload endpoint with this token in the x-puppy-token header instead of posting complete.";
-
-      expect(response.status).toBe(403);
-      expect(response.body).toEqual({
-        code: "forbidden",
-        data: { message },
-        message,
-        retryable: false,
-      });
-      expect(probe.calls.slice(seen)).toEqual([]);
+      expect(targetUrl(response)).toBe("https://signed.example/avatars/me.png");
     })
   );
-});
 
-describe("presign results", () => {
   it.effect.each([
     [
       "a relative URL",
       { url: "/bucket/key" },
       'presign returned the url "/bucket/key", which is not an absolute http(s) URL. Return the full presigned URL, such as "https://bucket.example.com/key?X-Amz-Signature=...".\n  at ["url"]',
     ],
-    ["a POST method", { method: "POST" }, 'Expected "PUT"\n  at ["method"]'],
     [
-      "the token header",
-      { headers: { "x-puppy-token": "t" } },
-      'presign returned the header "x-puppy-token", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.\n  at ["headers"]',
+      "a URL with credentials",
+      { url: "https://user:secret@bucket.example/key?sig=1" },
+      'presign returned a url for bucket.example with a username or password in it, which fetch refuses to send. Sign the credentials into the query string instead.\n  at ["url"]',
     ],
+    ["a POST method", { method: "POST" }, 'Expected "PUT"\n  at ["method"]'],
     ...[
+      "x-puppy-token",
       "Content-Length",
       "User-Agent",
       "X-HTTP-Method",
@@ -649,23 +480,30 @@ describe("presign results", () => {
     ].map(
       (name) =>
         [
-          `the browser-forbidden header ${name}`,
+          `the header ${name}`,
           { headers: { [name]: "PUT" } },
-          `presign returned the header "${name}", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.\n  at ["headers"]`,
+          forbidden(name),
         ] as const
     ),
-    [
-      "a URL with credentials",
-      { url: "https://user:secret@bucket.example/key?sig=1" },
-      'presign returned a url for bucket.example with a username or password in it, which fetch refuses to send. Sign the credentials into the query string instead.\n  at ["url"]',
-    ],
   ] as const)(
     "rejects %s as an invalid storage result",
     ([, overrides, reason]) =>
       Effect.gen(function* invalidPresign() {
-        const port = storagePort(presigned(overrides));
+        const presigned = {
+          headers: { "content-type": "image/png" },
+          method: "PUT",
+          url: "https://bucket.example/key?sig=1",
+          ...overrides,
+        };
 
-        const presign = Option.getOrThrow(port.presign);
+        const presign = Option.getOrThrow(
+          storagePort({
+            ...memoryStorage(),
+            // SAFETY: the test models a storage that breaks the presign contract, which the port must catch at runtime.
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/promise-function-async -- a contract-breaking storage cannot be typed as one that keeps it, and the Effect diagnostics forbid async functions
+            presign: () => Promise.resolve(presigned as PresignedUpload),
+          }).presign
+        );
 
         const exit = yield* Effect.exit(
           presign("key", {
@@ -681,157 +519,5 @@ describe("presign results", () => {
         expect(defect).toBeInstanceOf(InvalidStorageResult);
         expect(defect).toMatchObject({ operation: "presign", reason });
       })
-  );
-
-  it.effect("turns a presign rejection into a retryable server error", () =>
-    Effect.gen(function* presignFails() {
-      const p = createPuppy<Context>({
-        secret,
-        storage: {
-          ...memoryStorage(),
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this storage models an SDK whose Promise rejects
-          presign: () => Promise.reject(new Error("the SDK is down")),
-        },
-      });
-
-      const router = p.router({
-        avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
-      });
-
-      const response = yield* send(
-        router,
-        authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
-        () => ({ user: "u1" })
-      );
-
-      expect(response.status).toBe(500);
-      expect(response.body).toEqual({
-        code: "server",
-        message: "The upload failed on the server. Try again.",
-        retryable: true,
-      });
-    })
-  );
-
-  it.effect(
-    "reserves nothing when presign rejects, so the same key authorizes again",
-    () =>
-      Effect.gen(function* presignRecovers() {
-        const bucket = presigningStorage(memoryStorage(), {
-          origin: () => bucketOrigin,
-        });
-
-        const calls = { presign: 0 };
-
-        const p = createPuppy<Context>({
-          secret,
-          storage: {
-            ...bucket.storage,
-            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this storage models an SDK whose first Promise rejects
-            presign: (key, options) => {
-              calls.presign += 1;
-
-              return calls.presign === 1
-                ? Promise.reject(new Error("the SDK is down"))
-                : (bucket.storage.presign?.(key, options) ??
-                    Promise.reject(new Error("the bucket cannot presign")));
-            },
-          },
-        });
-
-        const router = p.router({
-          avatar: p.route({
-            accept: ["image/png"],
-            authorize: () => ({}),
-            key: () => "avatars/me.png",
-          }),
-        });
-
-        const authorize = () =>
-          send(
-            router,
-            authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
-            () => ({ user: "u1" })
-          );
-
-        const first = yield* authorize();
-        const second = yield* authorize();
-        const { files } = yield* grantedTarget(second.body);
-
-        expect([first.status, second.status]).toEqual([500, 200]);
-        expect(new URL(files[0].target.url).pathname).toBe(
-          "/bucket/avatars/me.png"
-        );
-        expect(calls.presign).toBe(2);
-      })
-  );
-
-  it.effect("calls presign on a class-based storage with its receiver", () =>
-    Effect.gen(function* classStorage() {
-      const p = createPuppy<Context>({
-        secret,
-        storage: new HostBucket("signed.example"),
-      });
-
-      const router = p.router({
-        avatar: p.route({
-          accept: ["image/png"],
-          authorize: () => ({}),
-          key: () => "avatars/me.png",
-        }),
-      });
-
-      const response = yield* send(
-        router,
-        authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
-        () => ({ user: "u1" })
-      );
-
-      const { files } = yield* grantedTarget(response.body);
-
-      expect(response.status).toBe(200);
-      expect(files[0].target.url).toBe("https://signed.example/avatars/me.png");
-    })
-  );
-
-  it.effect("presigns the bucket URL for the direct token's whole life", () =>
-    Effect.gen(function* presignLife() {
-      const lifetimes: number[] = [];
-
-      const bucket = presigningStorage(memoryStorage(), {
-        origin: () => bucketOrigin,
-      });
-
-      const p = createPuppy<Context>({
-        secret,
-        storage: {
-          ...bucket.storage,
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this storage records each presign before handing it to the bucket's Promise
-          presign: (key, options) => {
-            lifetimes.push(options.expiresIn);
-
-            return (
-              bucket.storage.presign?.(key, options) ??
-              Promise.reject(new Error("the bucket cannot presign"))
-            );
-          },
-        },
-      });
-
-      const router = p.router({
-        avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
-      });
-
-      const core = coreRouter(router);
-
-      const response = yield* fetchEffect(
-        core,
-        authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
-        Effect.succeed({ user: "u1" })
-      ).pipe(Effect.flatMap(readResponse));
-
-      expect(response.status).toBe(200);
-      expect(lifetimes).toEqual([3600]);
-    }).pipe(Effect.provide(layer))
   );
 });

@@ -3,44 +3,34 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Hash from "effect/Hash";
-import * as Stream from "effect/Stream";
 import type { PresignOptions, PresignedUpload, Storage } from "puppy/server";
-
-export interface BucketPut {
-  readonly key: string;
-  readonly status: number;
-}
 
 export interface Bucket {
   readonly storage: Storage;
   readonly handle: (request: Request) => Promise<Response>;
-  readonly puts: readonly BucketPut[];
 }
 
 export interface BucketOptions {
   readonly origin: () => string;
-  readonly secret?: string;
   readonly context?: Context.Context<never>;
 }
 
-export const uploadIdHeader = "x-bucket-upload-id";
+const secret = "bucket-secret";
 
-const cors = {
-  "access-control-allow-origin": "*",
-  "access-control-expose-headers": "etag",
-};
+const uploadIdHeader = "x-bucket-upload-id";
 
-const signatureOf = (
-  secret: string,
-  key: string,
-  size: number,
-  type: string,
-  uploadId: string,
-  expires: number
-) =>
+const cors = { "access-control-allow-origin": "*" };
+
+const signatureOf = (url: URL, key: string) =>
   String(
     Hash.string(
-      [secret, key, String(size), type, uploadId, String(expires)].join("\n")
+      [
+        secret,
+        key,
+        ...["size", "type", "id", "expires"].map((name) =>
+          url.searchParams.get(name)
+        ),
+      ].join("\n")
     )
   );
 
@@ -63,22 +53,11 @@ const preflight = (request: Request) =>
     status: 204,
   });
 
-const bodyOf = (body: ReadableStream<Uint8Array> | null) =>
-  body === null
-    ? Effect.succeed(new Uint8Array())
-    : Stream.fromReadableStream({
-        evaluate: () => body,
-        onError: (cause) =>
-          new Error("the bucket could not read the body", { cause }),
-      }).pipe(Stream.mkUint8Array, Effect.orDie);
-
 export const presigningStorage = (
   inner: Storage,
-  { context = Context.empty(), origin, secret = "bucket-secret" }: BucketOptions
+  { context = Context.empty(), origin }: BucketOptions
 ): Bucket => {
   const run = Effect.runPromiseWith(context);
-
-  const puts: BucketPut[] = [];
 
   const presign = (
     key: string,
@@ -86,8 +65,6 @@ export const presigningStorage = (
   ): Effect.Effect<PresignedUpload> =>
     Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
-        const expires = now + expiresIn * 1000;
-
         const url = new URL(
           `${origin()}/bucket/${key.split("/").map(encodeURIComponent).join("/")}`
         );
@@ -95,11 +72,8 @@ export const presigningStorage = (
         url.searchParams.set("size", String(size));
         url.searchParams.set("type", type);
         url.searchParams.set("id", uploadId);
-        url.searchParams.set("expires", String(expires));
-        url.searchParams.set(
-          "sig",
-          signatureOf(secret, key, size, type, uploadId, expires)
-        );
+        url.searchParams.set("expires", String(now + expiresIn * 1000));
+        url.searchParams.set("sig", signatureOf(url, key));
 
         return {
           headers: {
@@ -117,63 +91,42 @@ export const presigningStorage = (
     Effect.gen(function* receivePut() {
       const url = new URL(request.url);
       const key = keyOf(url);
-
-      const answer = (status: number, message: string | null) => {
-        puts.push({ key, status });
-
-        return new Response(message, { headers: cors, status });
-      };
-
       const size = Number(url.searchParams.get("size"));
       const type = url.searchParams.get("type") ?? "";
       const uploadId = url.searchParams.get("id") ?? "";
-      const expires = Number(url.searchParams.get("expires"));
 
-      if (
-        url.searchParams.get("sig") !==
-        signatureOf(secret, key, size, type, uploadId, expires)
-      ) {
-        return answer(403, "SignatureDoesNotMatch");
+      const refuse = (message: string) =>
+        new Response(message, { headers: cors, status: 403 });
+
+      if (url.searchParams.get("sig") !== signatureOf(url, key)) {
+        return refuse("SignatureDoesNotMatch");
       }
 
-      if ((yield* Clock.currentTimeMillis) > expires) {
-        return answer(403, "Request has expired");
+      if (
+        (yield* Clock.currentTimeMillis) >
+        Number(url.searchParams.get("expires"))
+      ) {
+        return refuse("Request has expired");
       }
 
       if (
         request.headers.get("content-type") !== type ||
-        request.headers.get(uploadIdHeader) !== uploadId
+        request.headers.get(uploadIdHeader) !== uploadId ||
+        request.headers.get("if-none-match") !== "*"
       ) {
-        return answer(
-          403,
-          "The request headers differ from the signed headers"
-        );
+        return refuse("The request headers differ from the signed headers");
       }
 
       if (request.headers.get("content-length") !== String(size)) {
-        return answer(
-          403,
+        return refuse(
           `The Content-Length ${request.headers.get("content-length") ?? "(none)"} differs from the signed size ${size}`
-        );
-      }
-
-      if (request.headers.get("if-none-match") !== "*") {
-        return answer(403, "If-None-Match: * is required");
-      }
-
-      const body = yield* bodyOf(request.body);
-
-      if (body.byteLength !== size) {
-        return answer(
-          400,
-          `IncompleteBody: ${body.byteLength} of ${size} bytes arrived`
         );
       }
 
       const outcome = yield* Effect.promise(
         // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the inner storage's Promise to Effect
         () =>
-          inner.put(key, Stream.toReadableStream(Stream.make(body)), {
+          inner.put(key, request.body ?? new Blob([]).stream(), {
             ifAbsent: true,
             signal: new AbortController().signal,
             size,
@@ -182,16 +135,9 @@ export const presigningStorage = (
           })
       );
 
-      if (outcome === "exists") {
-        return answer(412, "PreconditionFailed");
-      }
-
-      puts.push({ key, status: 200 });
-
-      return new Response(null, {
-        headers: { ...cors, etag: `"${Hash.array(body)}"` },
-        status: 200,
-      });
+      return outcome === "exists"
+        ? new Response("PreconditionFailed", { headers: cors, status: 412 })
+        : new Response(null, { headers: cors, status: 200 });
     });
 
   const handle = (request: Request): Effect.Effect<Response> => {
@@ -214,7 +160,6 @@ export const presigningStorage = (
 
   return {
     handle: flow(handle, run),
-    puts,
     storage: { ...inner, presign: flow(presign, run) },
   };
 };

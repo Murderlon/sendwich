@@ -624,9 +624,10 @@ const finishing = (
   };
 };
 
-const expectPut = (
+const expectDelivery = (
   model: Model,
   grant: ModelGrant,
+  via: "put" | "complete",
   bytes: Bytes,
   crash: Point | null,
   count: number
@@ -637,7 +638,7 @@ const expectPut = (
     return fail(401);
   }
 
-  if (grant.route === "direct") {
+  if ((grant.route === "direct") !== (via === "complete")) {
     return fail(403);
   }
 
@@ -649,12 +650,16 @@ const expectPut = (
     return { hooks: 0, result: grant.result, status: 200 };
   }
 
-  if (grant.status === "pending") {
-    if (slot.object === "foreign") {
-      return fail(500);
-    }
+  if (grant.status === "rejected") {
+    return fail(refused.wrongType);
+  }
 
+  if (grant.status === "pending") {
     if (slot.object === "absent") {
+      if (via === "complete") {
+        return fail(400);
+      }
+
       if (bytes !== "valid") {
         return fail(refused[bytes]);
       }
@@ -664,6 +669,16 @@ const expectPut = (
       if (crash === "object") {
         return fail(500);
       }
+    }
+
+    if (slot.object === "foreign") {
+      return fail(500);
+    }
+
+    if (slot.object === "mismatched") {
+      grant.status = "rejected";
+
+      return fail(crash === "verdict" ? 500 : refused.wrongType);
     }
 
     grant.status = "stored";
@@ -694,64 +709,6 @@ const expectBucketPut = (
   slot.object = bytes === "valid" ? "ours" : "mismatched";
 
   return 200;
-};
-
-const expectComplete = (
-  model: Model,
-  grant: ModelGrant,
-  crash: Point | null
-): Expected => {
-  const slot = model.slots.get(grant.key);
-
-  if (expired(model, grant)) {
-    return fail(401);
-  }
-
-  if (slot?.manifest !== grant) {
-    return fail(500);
-  }
-
-  if (grant.status === "complete") {
-    return { hooks: 0, result: grant.result, status: 200 };
-  }
-
-  if (grant.status === "rejected") {
-    return fail(refused.wrongType);
-  }
-
-  if (grant.status === "pending") {
-    switch (slot.object) {
-      case "absent": {
-        return fail(400);
-      }
-
-      case "foreign": {
-        return fail(500);
-      }
-
-      case "mismatched": {
-        grant.status = "rejected";
-
-        return fail(crash === "verdict" ? 500 : refused.wrongType);
-      }
-
-      case "ours": {
-        grant.status = "stored";
-
-        if (crash === "verdict") {
-          return fail(500);
-        }
-
-        break;
-      }
-
-      default: {
-        return absurd(slot.object);
-      }
-    }
-  }
-
-  return finishing(model, grant, crash, 1);
 };
 
 class Violation extends Data.TaggedError("Violation")<{
@@ -879,7 +836,14 @@ const attempt = (
     case "put": {
       return {
         crash: command.crash,
-        expected: expectPut(model, grant, command.bytes, command.crash, 1),
+        expected: expectDelivery(
+          model,
+          grant,
+          "put",
+          command.bytes,
+          command.crash,
+          1
+        ),
         send: Effect.map(h.put(grant, command.bytes), (outcome) => [outcome]),
       };
     }
@@ -887,7 +851,14 @@ const attempt = (
     case "race": {
       return {
         crash: null,
-        expected: expectPut(model, grant, "valid", null, command.count),
+        expected: expectDelivery(
+          model,
+          grant,
+          "put",
+          "valid",
+          null,
+          command.count
+        ),
         send: race(h, grant, command.count),
       };
     }
@@ -895,7 +866,14 @@ const attempt = (
     case "complete": {
       return {
         crash: command.crash,
-        expected: expectComplete(model, grant, command.crash),
+        expected: expectDelivery(
+          model,
+          grant,
+          "complete",
+          "valid",
+          command.crash,
+          1
+        ),
         send: Effect.map(h.complete(grant), (outcome) => [outcome]),
       };
     }
