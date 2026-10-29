@@ -17,7 +17,7 @@ import { Hmac } from "./services.js";
 
 const minuteMillis = 60 * 1000;
 
-const tokenTtlMillis: Readonly<Record<UploadTarget["kind"], number>> = {
+export const tokenTtlMillis: Readonly<Record<UploadTarget["kind"], number>> = {
   direct: 60 * minuteMillis,
   handler: 10 * minuteMillis,
 };
@@ -114,22 +114,16 @@ const outlived = (
     )
   );
 
-export interface SealedToken {
-  readonly token: string;
-  readonly expiresAt: number;
-}
-
 export const sealToken = (
   router: CoreRouter,
   grant: Grant
-): Effect.Effect<SealedToken, BadRequest, Hmac> =>
+): Effect.Effect<string, BadRequest, Hmac> =>
   Effect.gen(function* sealGrant() {
     const issuedAt = yield* Clock.currentTimeMillis;
-    const expiresAt = issuedAt + tokenTtlMillis[grant.target];
 
     const token = yield* seal(router, {
       ...grant,
-      expiresAt,
+      expiresAt: issuedAt + tokenTtlMillis[grant.target],
       issuedAt,
       purpose: "upload",
       version: 1,
@@ -142,7 +136,7 @@ export const sealToken = (
       });
     }
 
-    return { expiresAt, token };
+    return token;
   });
 
 export const openToken = (

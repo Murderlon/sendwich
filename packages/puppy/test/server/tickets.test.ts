@@ -88,16 +88,13 @@ describe("upload tokens", () => {
     withCrypto(
       Effect.gen(function* rotation() {
         yield* TestClock.setTime(1000);
-        const { token } = yield* sealToken(router(previous), grant);
+        const token = yield* sealToken(router(previous), grant);
 
         expect(yield* openToken(router([current, previous]), token)).toEqual({
           ...sealed,
           expiresAt: 601_000,
           issuedAt: 1000,
         });
-        expect((yield* sealToken(router(previous), grant)).expiresAt).toBe(
-          601_000
-        );
         expect(
           yield* Effect.flip(openToken(router(current), token))
         ).toStrictEqual(new TokenRejected({ reason: "invalid" }));
@@ -108,7 +105,7 @@ describe("upload tokens", () => {
   it.effect("stay valid at the TTL and expire one millisecond after", () =>
     withCrypto(
       Effect.gen(function* expiry() {
-        const { token } = yield* sealToken(router(current), grant);
+        const token = yield* sealToken(router(current), grant);
 
         yield* TestClock.adjust("10 minutes");
         expect(yield* openToken(router(current), token)).toEqual({
@@ -137,7 +134,7 @@ describe("upload tokens", () => {
   ])("fail as invalid with one tampered byte in the %s", ([, tamper]) =>
     withCrypto(
       Effect.gen(function* tampered() {
-        const { token } = yield* sealToken(router(current), grant);
+        const token = yield* sealToken(router(current), grant);
 
         const error = yield* Effect.flip(
           openToken(router(current), tamper(token))
@@ -169,7 +166,7 @@ describe("upload tokens", () => {
   it.effect("expire when the route's storage id changed", () =>
     withCrypto(
       Effect.gen(function* storageMoved() {
-        const { token } = yield* sealToken(router(current), grant);
+        const token = yield* sealToken(router(current), grant);
 
         expect(
           yield* Effect.flip(openToken(router(current, "memory-eu"), token))
@@ -195,7 +192,7 @@ describe("upload tokens", () => {
           })
         );
 
-        expect(fits.token.length).toBe(1777);
+        expect(fits.length).toBe(1777);
         expect(error).toStrictEqual(
           new BadRequest({
             field: undefined,
@@ -240,7 +237,7 @@ describe("refs", () => {
   it.effect("reject a token presented as a ref as invalid", () =>
     withCrypto(
       Effect.gen(function* tokenAsRef() {
-        const { token } = yield* sealToken(router(current), grant);
+        const token = yield* sealToken(router(current), grant);
 
         expect(
           yield* Effect.flip(openRef(router(current), token))

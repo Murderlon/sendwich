@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import { absurd } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -45,7 +44,8 @@ export type UploadError =
   | UploadRejected
   | TypeMismatch
   | BodyFault
-  | HookError;
+  | HookError
+  | UploadNotPresent;
 
 const grantFields = ["version", "purpose", "issuedAt", "expiresAt"] as const;
 
@@ -365,6 +365,10 @@ export const upload = (
       return yield* finish(route, owner, step.bytes, request);
     }
 
+    if (owner.target === "direct") {
+      return yield* new UploadNotPresent({ key: owner.key });
+    }
+
     const published = yield* publishHandler(store, owner, request.body);
 
     const stored =
@@ -373,34 +377,6 @@ export const upload = (
         : yield* record(store, owner, published);
 
     return yield* finish(route, owner, stored, request);
-  });
-
-export const completeDirect = (
-  route: CoreRoute,
-  owner: Grant,
-  request: Request
-): Effect.Effect<Complete, UploadError | UploadNotPresent> =>
-  Effect.gen(function* completeUpload() {
-    const store = storagePort(route.storage);
-    const step = yield* resume(store, owner);
-
-    switch (step.kind) {
-      case "replay": {
-        return step.complete;
-      }
-
-      case "finish": {
-        return yield* finish(route, owner, step.bytes, request);
-      }
-
-      case "publish": {
-        return yield* new UploadNotPresent({ key: owner.key });
-      }
-
-      default: {
-        return absurd(step);
-      }
-    }
   });
 
 export const respond = (

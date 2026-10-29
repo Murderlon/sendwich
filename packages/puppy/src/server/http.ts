@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 
-import type { TokenPayload, UploadTarget } from "#protocol";
+import type { UploadTarget } from "#protocol";
 import {
   actionParam,
   completeAction,
@@ -23,17 +23,11 @@ import {
   Unroutable,
   WrongTransport,
 } from "./failures.js";
-import {
-  completeDirect,
-  grantOf,
-  hookArgs,
-  respond,
-  upload,
-} from "./receipts.js";
+import { grantOf, hookArgs, respond, upload } from "./receipts.js";
 import type { CoreRoute, CoreRouter } from "./route.js";
 import { authorizeBatch } from "./route.js";
 import { mountOf, serveEffect } from "./serve.js";
-import type { CoreServices, Hmac } from "./services.js";
+import type { CoreServices } from "./services.js";
 import { invokeUser } from "./services.js";
 import type { Grant } from "./tickets.js";
 import { openToken } from "./tickets.js";
@@ -42,8 +36,11 @@ type Action =
   | { readonly kind: "config"; readonly head: boolean }
   | { readonly kind: "preflight" }
   | { readonly kind: "authorize"; readonly route: CoreRoute }
-  | { readonly kind: "upload"; readonly route: CoreRoute }
-  | { readonly kind: "complete"; readonly route: CoreRoute }
+  | {
+      readonly kind: "upload";
+      readonly route: CoreRoute;
+      readonly target: UploadTarget["kind"];
+    }
   | {
       readonly kind: "reject";
       readonly status: 404 | 405;
@@ -84,11 +81,7 @@ const classify = (router: CoreRouter, request: Request): Action => {
         query.length === 2 &&
         params.get(actionParam) === completeAction;
 
-      if (
-        route === undefined ||
-        params.size !== query.length ||
-        (query.length !== 1 && !completing)
-      ) {
+      if (route === undefined || (query.length !== 1 && !completing)) {
         return {
           kind: "reject",
           reason:
@@ -100,12 +93,12 @@ const classify = (router: CoreRouter, request: Request): Action => {
       }
 
       if (completing) {
-        return { kind: "complete", route };
+        return { kind: "upload", route, target: "direct" };
       }
 
       return request.method === "POST"
         ? { kind: "authorize", route }
-        : { kind: "upload", route };
+        : { kind: "upload", route, target: "handler" };
     }
 
     default: {
@@ -192,12 +185,27 @@ const reportError = (
           }).pipe(Effect.ignore),
       });
 
-const tokenOf = (
+const emptyBody = (request: Request): Effect.Effect<void, BadRequest> =>
+  readCapped(request.body, 0, {
+    tooLarge: new BadRequest({
+      field: undefined,
+      reason: `The complete request takes no body. POST ?${routeParam}=<name>&${actionParam}=${completeAction} with the token header and an empty body.`,
+    }),
+    unreadable: new BadRequest({
+      field: undefined,
+      reason: "The complete request body could not be read. Send it again.",
+    }),
+  }).pipe(Effect.asVoid);
+
+const uploadAction = (
   router: CoreRouter,
   route: CoreRoute,
-  request: Request
-): Effect.Effect<TokenPayload, TokenRejected, Hmac> =>
-  Effect.gen(function* openRequestToken() {
+  request: Request,
+  target: UploadTarget["kind"]
+): Effect.Effect<Response, UploadFailure, CoreServices> =>
+  Effect.gen(function* uploadRequest() {
+    yield* checkOrigin(router, request, target === "direct");
+
     const token = request.headers.get(tokenHeader);
     const invalid = new TokenRejected({ reason: "invalid" });
 
@@ -211,62 +219,17 @@ const tokenOf = (
       return yield* invalid;
     }
 
-    return payload;
-  });
+    if (payload.target !== target) {
+      return yield* new WrongTransport({ target: payload.target });
+    }
 
-const ownerFor = (
-  payload: TokenPayload,
-  kind: UploadTarget["kind"]
-): Effect.Effect<Grant, WrongTransport> =>
-  payload.target === kind
-    ? Effect.succeed(grantOf(payload))
-    : Effect.fail(new WrongTransport({ target: payload.target }));
+    if (target === "direct") {
+      yield* emptyBody(request);
+    }
 
-const uploadAction = (
-  router: CoreRouter,
-  route: CoreRoute,
-  request: Request
-): Effect.Effect<Response, UploadFailure, CoreServices> =>
-  Effect.gen(function* uploadRequest() {
-    yield* checkOrigin(router, request, false);
-
-    const payload = yield* tokenOf(router, route, request);
-    const owner = yield* ownerFor(payload, "handler");
+    const owner = grantOf(payload);
 
     const completed = yield* upload(route, owner, request).pipe(
-      Effect.flatMap((done) => respond(router, route, owner, done)),
-      Effect.tapCause((cause) => reportError(route, owner, cause))
-    );
-
-    return Response.json(completed, { headers: noStore, status: 200 });
-  });
-
-const emptyBody = (request: Request): Effect.Effect<void, BadRequest> =>
-  readCapped(request.body, 0, {
-    tooLarge: new BadRequest({
-      field: undefined,
-      reason: `The complete request takes no body. POST ?${routeParam}=<name>&${actionParam}=${completeAction} with the token header and an empty body.`,
-    }),
-    unreadable: new BadRequest({
-      field: undefined,
-      reason: "The complete request body could not be read. Send it again.",
-    }),
-  }).pipe(Effect.asVoid);
-
-const completeUpload = (
-  router: CoreRouter,
-  route: CoreRoute,
-  request: Request
-): Effect.Effect<Response, UploadFailure, CoreServices> =>
-  Effect.gen(function* completeRequest() {
-    yield* checkOrigin(router, request, true);
-
-    const payload = yield* tokenOf(router, route, request);
-    const owner = yield* ownerFor(payload, "direct");
-
-    yield* emptyBody(request);
-
-    const completed = yield* completeDirect(route, owner, request).pipe(
       Effect.flatMap((done) => respond(router, route, owner, done)),
       Effect.tapCause((cause) => reportError(route, owner, cause))
     );
@@ -290,13 +253,13 @@ const dispatch = (
             Response.json(authorized, { headers: noStore, status: 200 })
           )
         ),
-      complete: ({ route }) => completeUpload(router, route, request),
       config: ({ head }) =>
         Effect.succeed(configResponse(router, request, head)),
       preflight: () => preflight(router, request),
       reject: ({ reason, status }) =>
         Effect.fail(new Unroutable({ reason, status })),
-      upload: ({ route }) => uploadAction(router, route, request),
+      upload: ({ route, target }) =>
+        uploadAction(router, route, request, target),
     })
   );
 };

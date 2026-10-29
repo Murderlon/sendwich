@@ -221,16 +221,9 @@ const forbiddenHeaderNames = new Set([
   "x-method-override",
 ]);
 
-const forbiddenHeaderPrefixes = ["proxy-", "sec-"];
-
-const browserForbids = (name: string) => {
-  const lower = name.toLowerCase();
-
-  return (
-    forbiddenHeaderNames.has(lower) ||
-    forbiddenHeaderPrefixes.some((prefix) => lower.startsWith(prefix))
-  );
-};
+const browserForbids = (name: string) =>
+  forbiddenHeaderNames.has(name.toLowerCase()) ||
+  /^(?:proxy|sec)-/iu.test(name);
 
 const headerName = /^[!#$%&'*+.^_`|~\w-]+$/u;
 
