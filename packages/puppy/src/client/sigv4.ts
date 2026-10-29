@@ -274,7 +274,7 @@ export const signWithCredentials = (
         return parsed;
       });
 
-      // oxlint-disable-next-line puppy-patterns/no-shared-pending-cache -- this signer owns one credential cache for its files; the callback has no per-file signal
+      // oxlint-disable-next-line puppy-patterns/no-shared-pending-cache -- the cache lives as long as this signer, and every sign call runs it in its own root fiber that no file cancel interrupts
       return yield* Effect.cachedWithTTL(fetchCredentials, (exit) =>
         Exit.isSuccess(exit)
           ? Math.max(
