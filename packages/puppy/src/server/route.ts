@@ -14,6 +14,7 @@ import type {
   RouteConfig,
   RouteConfigJson,
   Size,
+  UploadTarget,
   WireFile,
 } from "#protocol";
 import {
@@ -42,14 +43,15 @@ import {
 } from "./failures.js";
 import { claim, decodeGrant } from "./receipts.js";
 import type { CoreServices } from "./services.js";
-import { invokeUser, newUploadId } from "./services.js";
+import { invokeUser, newUploadId, storagePort } from "./services.js";
 import type {
   StandardSchemaV1,
   StandardSchemaV1Issue,
 } from "./standard-schema.js";
 import type { Storage } from "./storage.js";
 import { parseStorage } from "./storage.js";
-import { sealToken } from "./tickets.js";
+import type { Grant } from "./tickets.js";
+import { presignWindowSeconds, sealToken } from "./tickets.js";
 import type {
   DeclaredFile,
   FetchOptions,
@@ -549,11 +551,34 @@ export const authorizeBatch = (
       onSome: Effect.succeed,
     });
 
-    const target = {
+    const store = storagePort(route.storage);
+
+    const handlerTarget: UploadTarget = {
       kind: "handler",
       method: "PUT",
       url: `${new URL(request.url).pathname}?${routeParam}=${encodeURIComponent(route.name)}`,
-    } as const;
+    };
+
+    const targetOf = (
+      grant: Grant
+    ): Effect.Effect<UploadTarget, StorageFailure> =>
+      Option.match(store.presign, {
+        onNone: () => Effect.succeed(handlerTarget),
+        onSome: (presign) =>
+          presign(grant.key, {
+            expiresIn: presignWindowSeconds,
+            size: grant.file.size,
+            type: grant.file.type,
+            uploadId: grant.id,
+          }).pipe(
+            Effect.map(({ headers, url }): UploadTarget => ({
+              headers,
+              kind: "direct",
+              method: "PUT",
+              url,
+            }))
+          ),
+      });
 
     const grantFile = (file: (typeof declared)[number]) =>
       Effect.gen(function* signFile() {
@@ -567,7 +592,7 @@ export const authorizeBatch = (
           key,
           route: route.name,
           storageId: route.storage.id,
-          target: target.kind,
+          target: Option.isSome(store.presign) ? "direct" : "handler",
         };
 
         const grant = yield* Result.match(
@@ -586,7 +611,8 @@ export const authorizeBatch = (
 
         yield* claim(route, grant);
 
-        const token = yield* sealToken(router, grant);
+        const target = yield* targetOf(grant);
+        const { token } = yield* sealToken(router, grant);
 
         return { id, target, token } satisfies AuthorizedFile;
       });

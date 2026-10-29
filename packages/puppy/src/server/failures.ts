@@ -2,7 +2,13 @@
 import * as Data from "effect/Data";
 import * as Match from "effect/Match";
 
-import type { ServerErrorCode } from "#protocol";
+import type { ServerErrorCode, UploadTarget } from "#protocol";
+import {
+  actionParam,
+  completeAction,
+  routeParam,
+  tokenHeader,
+} from "#protocol";
 
 import type { RefErrorCode } from "./errors.js";
 import { PuppyError, RefError } from "./errors.js";
@@ -40,7 +46,13 @@ export class CryptoFailure extends Data.TaggedError("CryptoFailure")<{
   readonly cause: unknown;
 }> {}
 
-export type StorageOperation = "put" | "get" | "head" | "url" | "delete";
+export type StorageOperation =
+  | "put"
+  | "get"
+  | "head"
+  | "url"
+  | "delete"
+  | "presign";
 
 export class InvalidStorageResult extends Data.TaggedError(
   "InvalidStorageResult"
@@ -111,6 +123,14 @@ export class TokenRejected extends Data.TaggedError("TokenRejected")<{
   readonly reason: "invalid" | "purpose" | "expired";
 }> {}
 
+export class WrongTransport extends Data.TaggedError("WrongTransport")<{
+  readonly target: UploadTarget["kind"];
+}> {}
+
+export class UploadNotPresent extends Data.TaggedError("UploadNotPresent")<{
+  readonly key: string;
+}> {}
+
 export class RefRejected extends Data.TaggedError("RefRejected")<{
   readonly code: Exclude<RefErrorCode, "count">;
 }> {}
@@ -131,6 +151,7 @@ export type UploadFailure =
   | HookError
   | BadRequest
   | TokenRejected
+  | WrongTransport
   | Unroutable
   | OriginRejected
   | BodyTooLarge
@@ -140,7 +161,8 @@ export type UploadFailure =
   | FileRefused
   | StorageFailure
   | ReceiptCollision
-  | UploadRejected;
+  | UploadRejected
+  | UploadNotPresent;
 
 export type CoreError = UploadFailure | RefRejected | RefCount | KeyTaken;
 
@@ -153,6 +175,13 @@ const refMessages: Readonly<Record<RefRejected["code"], string>> = {
     "No upload ref was posted. Upload the file, then post the ref the upload returned.",
   wrong_route:
     "The upload ref belongs to another route. Verify it with the files API of the route that uploaded it.",
+};
+
+const completeQuery = `?${routeParam}=<name>&${actionParam}=${completeAction}`;
+
+const transportMessages: Readonly<Record<UploadTarget["kind"], string>> = {
+  direct: `The upload token is for a direct upload. PUT the bytes to the presigned URL the authorize response returned, then POST ${completeQuery} with this token.`,
+  handler: `The upload token is for an upload through the upload endpoint. PUT the bytes to the upload endpoint with this token in the ${tokenHeader} header instead of posting complete.`,
 };
 
 const rejectionMessages: Readonly<Record<RejectionCode, string>> = {
@@ -230,8 +259,15 @@ export const toPublic: (error: CoreError) => PublicError = Match.typeTags<
       `The file content is not ${error.declared}. Upload a real ${error.declared} file.`
     ),
   Unroutable: (error) => new PuppyError("bad_input", error.reason),
+  UploadNotPresent: () =>
+    new PuppyError(
+      "bad_input",
+      "Nothing has reached the presigned URL for this upload yet. PUT the bytes to the presigned URL first, then post complete again."
+    ),
   UploadRejected: (error) =>
     new PuppyError(error.code, rejectionMessages[error.code]),
+  WrongTransport: (error) =>
+    new PuppyError("forbidden", transportMessages[error.target]),
 });
 
 export const fromHook =

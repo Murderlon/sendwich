@@ -107,7 +107,10 @@ const setup = (storage: Storage = memoryStorage({ publicUrl: "/files" })) => {
 describe("router.fetch routing", () => {
   it.effect.each([
     ["GET", "?route=avatar", 404],
-    ["POST", "?route=avatar&action=complete", 404],
+    ["POST", "?route=avatar&action=finish", 404],
+    ["POST", "?route=avatar&action=complete&route=avatar", 404],
+    ["POST", "?route=nope&action=complete", 404],
+    ["PUT", "?route=avatar&action=complete", 404],
     ["POST", "?route=nope", 404],
     ["PUT", "", 404],
     ["DELETE", "?route=avatar", 405],
@@ -143,7 +146,7 @@ describe("router.fetch routing", () => {
       );
 
       const routes =
-        "A POST to the upload endpoint takes exactly ?route=<name> with a route name. Routes: avatar, fixed.";
+        "A POST to the upload endpoint takes ?route=<name> with a route name to authorize files, or ?route=<name>&action=complete to complete a direct upload. Routes: avatar, fixed.";
 
       expect(missing.body).toEqual({
         code: "bad_input",

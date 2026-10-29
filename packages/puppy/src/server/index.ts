@@ -45,6 +45,8 @@ export type {
   ByteRange,
   ObjectBody,
   ObjectHead,
+  PresignOptions,
+  PresignedUpload,
   PutOptions,
   PutOutcome,
   Storage,

@@ -18,7 +18,7 @@ The owner moved direct-to-bucket uploads (`presign` and the `complete` action) a
 
 ## D1. No delete on direct-upload mismatch
 
-**Deferred with presign.** The argument below stands for the direct-upload design. Nothing in the MVP inspects bytes it did not stream itself.
+**Shipped with the direct path on 2026-10-29** (`transports.md`, deliveries 3 and 4). `receipts.completeDirect` records a terminal rejected verdict and deletes nothing. The argument below stands.
 
 **Needs owner sign-off.** `research/03-api/00-overview.md` says a failed `complete` inspection ends with "Mismatch → object deleted".
 
@@ -77,7 +77,7 @@ Without it, a retry on another worker can miss a complete witness, rerun the hoo
 
 ## D6. Direct uploads move after the MVP
 
-**Owner decision, 2026-10-26.** The MVP ships one uploader, the handler PUT, closest to Uppy's XHR uploader. The MVP scope listed `presign` and `complete`. Both move after it.
+**Owner decision, 2026-10-26.** The MVP ships one uploader, the handler PUT, closest to Uppy's XHR uploader. The MVP scope listed `presign` and `complete`. Both move after it. They shipped on 2026-10-29 through the seam described here (`transports.md`).
 
 The design keeps the seam so a direct, multipart or tus uploader adds code rather than reshaping it.
 

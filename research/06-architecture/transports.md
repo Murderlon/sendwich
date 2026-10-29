@@ -217,6 +217,16 @@ PR 2 deviations and additions:
 - `#protocol` exports the route size codec `sizeBytes` so `maxSize` parses the same way. No wire change.
 - `puppy/dom`'s `DropzoneUploader` takes either proof.
 
+PR 3 and PR 4 deviations:
+
+- A token presented through the other transport fails with its own tagged error, `WrongTransport { target }`, instead of a `TokenRejected` reason. `Data.TaggedError` takes one props shape, and the message has to name the request the token's own kind expects, so the kind travels in the error. The public result is the designed 403 `forbidden`.
+- `sealToken` returns `{ token, expiresAt }` with the TTL read from a per-kind table in `tickets.ts`, where `presignWindowSeconds` sits beside it. authorize reads only the token and passes the presign window as a constant; nothing yet consumes `expiresAt`.
+- `presign` receives `expiresIn` in seconds, the unit `url` already uses, and its `headers` are typed `Readonly<Record<string, string>>`. The port refuses `x-puppy-token`, `content-length` and the other browser-forbidden names, and header names or values a request cannot carry.
+- A bucket 413 is `too_large` without a hint. A bucket status other than 2xx, 412, 403, 413 or 5xx is a final `server` error that names the presign headers, since a bucket answers those for a signature mismatch.
+- The plan-identity half of the stale-start guard in `store.send` stays unreachable with direct plans: a file leaves `uploading` only through `complete`, `fail` (both from the plan's own fiber), `cancel`, `remove` or `reset`, and a new plan is assigned only to a `queued` file with a null plan, which requires `idle` or `failed` first. A `Started` can therefore never observe its file `uploading` under a different plan. The status half is what the guard exercises.
+- The unit tests and the live harness share one fake bucket, `test/server/bucket.ts`, which signs size, type, upload id and expiry into the URL, honors `If-None-Match: *` with 412, and lands bytes in the wrapped storage. The harness loads it through a runtime-built URL, because plain node resolves no `.js` specifier to a `.ts` file.
+- The receipt model test adds schedules 4 (direct half), 7 and 8 as named tests over a `direct` route; the generated command model still drives the handler routes only.
+
 ## Decisions
 
 1. Public shapes (PR 2): approved by the owner on 2026-10-29.

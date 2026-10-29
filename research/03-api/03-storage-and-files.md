@@ -34,9 +34,11 @@ export const myStorage = {
 
 ## Direct uploads: implement `presign` with your own SDK
 
-After the MVP. The MVP uploads through the handler only, and `Storage` ships without `presign` (06-architecture D6). This section is the design for the follow-up.
+A storage with `presign` makes every route on it upload straight to the bucket: authorize returns a `direct` target, the client PUTs the file to its URL with exactly the headers `presign` returned, and then posts `?route=<name>&action=complete` with the token. `presign(key, { size, type, uploadId, expiresIn, signal })` resolves `{ url, method: "PUT", headers }`. `expiresIn` is in seconds (puppy passes 600). The URL must be absolute http(s), and `headers` are the ones the browser sends with the PUT, so they cannot include `content-length`, `x-puppy-token` or any other browser-forbidden header; sign those into the URL instead. A rejected `presign` fails authorize with a retryable `server` error, and a result outside this contract is a storage defect.
 
-No AWS adapter ships in the MVP, but any presigned-URL backend is about 10 lines:
+The signature must bind the exact size, the `Content-Type`, the `uploadId` metadata and a create-only precondition (`If-None-Match: *`), so the bucket refuses other bytes and never overwrites. `complete` verifies size, type, `uploadId` and a sniff of the first bytes again; a mismatch records a terminal rejected verdict and leaves the object in place (06-architecture D1), so take direct uploads under a prefix that is not served publicly. A client that never posts complete leaves an object with no hook run, which needs a sweeper.
+
+No AWS adapter ships, but any presigned-URL backend is about 10 lines:
 
 ```ts
 import { S3Client, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3"   // works for S3, R2, MinIO
@@ -51,13 +53,13 @@ export const r2 = {
   presign: async (key, { size, type, uploadId, expiresIn }) => {
     const cmd = new PutObjectCommand({ Bucket, Key: key, ContentLength: size, ContentType: type,
                                        Metadata: { "puppy-upload-id": uploadId }, IfNoneMatch: "*" })
-    const url = await getSignedUrl(s3, cmd, { expiresIn, signableHeaders: new Set(["content-length", "content-type"]) })
+    const url = await getSignedUrl(s3, cmd, { expiresIn, signableHeaders: new Set(["content-length", "content-type", "if-none-match"]) })
     return { url, method: "PUT", headers: { "content-type": type, "x-amz-meta-puppy-upload-id": uploadId, "if-none-match": "*" } }
   },
   head: async (key) => { const o = await s3.send(new HeadObjectCommand({ Bucket, Key: key })).catch(() => null)
                          return o && { size: o.ContentLength!, type: o.ContentType!, uploadId: o.Metadata?.["puppy-upload-id"] ?? null } },
   put, get, delete: del, url,     // same SDK, used for receipts, files.put and serving
-} satisfies Storage                // presign joins the Storage interface in that follow-up
+} satisfies Storage
 ```
 
 Your own upload server works the same way. `presign` returns a URL on that server (for example a Node box running `toNodeHandler` with fs storage), signed with the shared `secret`. Your hooks keep running on serverless.
@@ -70,9 +72,9 @@ Your own upload server works the same way. `presign` returns a URL on that serve
 
 **Cons**
 - Custom storages must implement create-only writes and atomic publish. Most object stores have both (`If-None-Match: *`, and objects only appear when the upload completes). A naive disk implementation gets them wrong, which the adapter test kit has to catch.
-- Direct uploads need CORS on the bucket (allow `PUT` from your origin, expose `ETag`). That's a classic first-run failure, so puppy's `too_large`/`network` error should hint at it.
+- Direct uploads need CORS on the bucket (allow `PUT` from your origin with the presigned headers, expose `ETag`). That's a classic first-run failure, so the client's `network` error and the final `server` error on a bucket 403 both name the bucket's CORS rules and URL expiry.
 - If the client never calls `complete` (tab closed), the object sits in the bucket without a hook having run. That's the same orphan problem as unsubmitted refs, and it needs a sweeper later.
-- Whether the bucket enforces signed `Content-Length` and `If-None-Match` varies by provider. `complete` re-checks, but an oversized object can exist briefly before it's deleted.
+- Whether the bucket enforces signed `Content-Length` and `If-None-Match` varies by provider. `complete` re-checks, and a mismatched object stays, unreachable through puppy, until a sweeper removes it.
 - fs storage needs the router's handler mounted at its `publicUrl` for any URL at all. That's one more route file in Next, though safer than `public/` (which Next only serves for files present at build time).
 
 **Alternatives**

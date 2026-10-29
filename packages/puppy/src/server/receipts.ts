@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import { absurd } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -17,6 +18,7 @@ import {
   InvalidStorageResult,
   ReceiptCollision,
   StorageFailure,
+  UploadNotPresent,
   UploadRejected,
 } from "./failures.js";
 import type { CoreRoute, CoreRouter } from "./route.js";
@@ -371,6 +373,34 @@ export const upload = (
         : yield* record(store, owner, published);
 
     return yield* finish(route, owner, stored, request);
+  });
+
+export const completeDirect = (
+  route: CoreRoute,
+  owner: Grant,
+  request: Request
+): Effect.Effect<Complete, UploadError | UploadNotPresent> =>
+  Effect.gen(function* completeUpload() {
+    const store = storagePort(route.storage);
+    const step = yield* resume(store, owner);
+
+    switch (step.kind) {
+      case "replay": {
+        return step.complete;
+      }
+
+      case "finish": {
+        return yield* finish(route, owner, step.bytes, request);
+      }
+
+      case "publish": {
+        return yield* new UploadNotPresent({ key: owner.key });
+      }
+
+      default: {
+        return absurd(step);
+      }
+    }
   });
 
 export const respond = (

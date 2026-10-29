@@ -73,6 +73,7 @@ export interface Hold {
 export interface Probe {
   readonly storage: Storage;
   readonly puts: readonly string[];
+  readonly calls: readonly string[];
   readonly wrapErrors: () => void;
   readonly crashAfter: (match: (key: string) => boolean) => void;
   readonly crashBefore: (match: (key: string) => boolean) => void;
@@ -95,8 +96,21 @@ type Fault =
 
 export const probeStorage = (inner: Storage): Probe => {
   const puts: string[] = [];
+  const calls: string[] = [];
   const faults: Fault[] = [];
   let wrapping = false;
+
+  const counted =
+    <Args extends readonly unknown[], A>(
+      operation: string,
+      run: (key: string, ...rest: Args) => Promise<A>
+    ) =>
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the counted method only hands the inner storage's Promise on
+    (key: string, ...rest: Args) => {
+      calls.push(`${operation} ${key}`);
+
+      return run(key, ...rest);
+    };
 
   const write = (
     key: string,
@@ -115,6 +129,7 @@ export const probeStorage = (inner: Storage): Probe => {
   ): Effect.Effect<PutOutcome> =>
     Effect.gen(function* faultyPut() {
       puts.push(key);
+      calls.push(`put ${key}`);
 
       const index = faults.findIndex((fault) => fault.match(key));
       const [fault] = index === -1 ? [] : faults.splice(index, 1);
@@ -150,6 +165,7 @@ export const probeStorage = (inner: Storage): Probe => {
     });
 
   return {
+    calls,
     clearFaults: () => {
       faults.length = 0;
     },
@@ -175,7 +191,15 @@ export const probeStorage = (inner: Storage): Probe => {
     puts,
     storage: {
       ...inner,
+      delete: counted("delete", inner.delete),
+      get: counted("get", inner.get),
+      head: counted("head", inner.head),
+      presign:
+        inner.presign === undefined
+          ? undefined
+          : counted("presign", inner.presign),
       put: flow(put, Effect.runPromise),
+      url: counted("url", inner.url),
     } satisfies Storage,
     wrapErrors: () => {
       wrapping = true;
@@ -220,16 +244,18 @@ export const storeObject = (
   storage: Storage,
   key: string,
   uploadId: string,
-  bytes: Uint8Array = png
+  bytes: Uint8Array = png,
+  type = "image/png",
+  ifAbsent = true
 ): Effect.Effect<void> =>
   Effect.promise(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
     () =>
       storage.put(key, Stream.toReadableStream(Stream.make(bytes)), {
-        ifAbsent: true,
+        ifAbsent,
         signal: new AbortController().signal,
         size: bytes.byteLength,
-        type: "image/png",
+        type,
         uploadId,
       })
   );
@@ -244,6 +270,25 @@ export const removeObject = (storage: Storage, key: string) =>
   Effect.promise(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
     () => storage.delete(key)
+  );
+
+export const objectBytes = (
+  storage: Storage,
+  key: string
+): Effect.Effect<Uint8Array | null> =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to Effect
+    () => storage.get(key)
+  ).pipe(
+    Effect.flatMap((object) =>
+      object === null
+        ? Effect.succeed(null)
+        : Stream.fromReadableStream({
+            evaluate: () => object.body,
+            onError: (cause) =>
+              new Error("the object could not be read", { cause }),
+          }).pipe(Stream.mkUint8Array, Effect.orDie)
+    )
   );
 
 export const readJson = <A>(

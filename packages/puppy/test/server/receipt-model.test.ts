@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import * as fc from "fast-check";
 import { createPuppy } from "puppy/server";
+import type { Storage } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 
 import type { Json } from "#protocol";
@@ -20,11 +21,15 @@ import { verifyRef } from "../../src/server/files.js";
 import { fetchEffect } from "../../src/server/http.js";
 import { coreRouter } from "../../src/server/route.js";
 import { webCryptoLayer } from "../../src/server/services.js";
+import { presigningStorage } from "./bucket.js";
 import {
   authorizeRequest,
   declared,
+  endpoint,
   headOf,
   jpeg,
+  objectBytes,
+  origin,
   png,
   probeStorage,
   putRequest,
@@ -35,7 +40,7 @@ import {
   storeObject,
 } from "./fixtures.js";
 
-type Route = "avatar" | "fixed";
+type Route = "avatar" | "fixed" | "direct";
 
 type Bytes = "valid" | "wrongType" | "oversize" | "short";
 
@@ -61,7 +66,10 @@ const authorized = Schema.decodeUnknownEffect(
     files: Schema.Tuple([
       Schema.Struct({
         id: Schema.String,
-        target: Schema.Struct({ url: Schema.String }),
+        target: Schema.Struct({
+          headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+          url: Schema.String,
+        }),
         token: Schema.String,
       }),
     ]),
@@ -83,8 +91,10 @@ const verdictBody = Schema.Struct({
 interface Grant {
   readonly id: string;
   readonly key: string;
+  readonly route: Route;
   readonly token: string;
   readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
 }
 
 interface Outcome {
@@ -96,6 +106,16 @@ const harness = () => {
   const storage = memoryStorage();
   const probe = probeStorage(storage);
   const hooks = { calls: 0 };
+
+  const bucket = presigningStorage(storage, {
+    origin: () => "http://bucket.test",
+  });
+
+  const direct: Storage = {
+    ...probe.storage,
+    id: "direct",
+    presign: bucket.storage.presign,
+  };
 
   const counted = () => {
     hooks.calls += 1;
@@ -112,6 +132,12 @@ const harness = () => {
           accept: ["image/png"],
           authorize: () => ({}),
           onUploaded: counted,
+        }),
+        direct: p.route({
+          accept: ["image/png"],
+          authorize: () => ({}),
+          onUploaded: counted,
+          storage: direct,
         }),
         fixed: p.route({
           accept: ["image/png"],
@@ -142,8 +168,10 @@ const harness = () => {
           ? authorized(outcome.body).pipe(
               Effect.orDie,
               Effect.map(({ files: [file] }): Grant | number => ({
+                headers: file.target.headers ?? {},
                 id: file.id,
                 key: route === "fixed" ? sharedKey : `${file.id}.png`,
+                route,
                 token: file.token,
                 url: file.target.url,
               }))
@@ -154,6 +182,32 @@ const harness = () => {
 
   const put = (grant: Grant, bytes: Bytes = "valid") =>
     exchange(putRequest(grant.url, grant.token, bodies[bytes]));
+
+  const handlerPut = (grant: Grant, bytes: Bytes = "valid") =>
+    exchange(
+      putRequest(`${endpoint}?route=${grant.route}`, grant.token, bodies[bytes])
+    );
+
+  const bucketPut = (grant: Grant, bytes: Bytes = "valid") =>
+    Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the bucket's Promise to Effect
+      () =>
+        bucket.handle(
+          new Request(grant.url, {
+            body: new Uint8Array(bodies[bytes]),
+            headers: grant.headers,
+            method: "PUT",
+          })
+        )
+    ).pipe(Effect.map((response) => response.status));
+
+  const complete = (grant: Grant) =>
+    exchange(
+      new Request(`${endpoint}?route=${grant.route}&action=complete`, {
+        headers: { origin, "x-puppy-token": grant.token },
+        method: "POST",
+      })
+    );
 
   const status = (id: string): Effect.Effect<Status> =>
     Effect.gen(function* observeStatus() {
@@ -198,7 +252,10 @@ const harness = () => {
 
   return {
     authorize,
+    bucketPut,
+    complete,
     grant,
+    handlerPut,
     hooks,
     owner,
     probe,
@@ -333,6 +390,29 @@ describe("receipt schedules", () => {
     })
   );
 
+  it.effect(
+    "4. a foreign object at the key is never adopted by a direct complete",
+    () =>
+      Effect.gen(function* foreignObjectDirect() {
+        const h = harness();
+        const grant = yield* h.grant("direct");
+
+        yield* storeObject(h.storage, grant.key, "foreign", jpeg);
+
+        const response = yield* h.complete(grant);
+
+        expect(response.status).toBe(500);
+        expect(response.body).toMatchObject({ code: "server" });
+        expect(yield* headOf(h.storage, grant.key)).toEqual({
+          size: 12,
+          type: "image/png",
+          uploadId: "foreign",
+        });
+        expect(yield* h.status(grant.id)).toBe("pending");
+        expect(h.hooks.calls).toBe(0);
+      })
+  );
+
   it.effect("5. an expired token cannot finish a stored upload", () =>
     Effect.gen(function* expiredRetry() {
       const h = harness();
@@ -373,6 +453,74 @@ describe("receipt schedules", () => {
       expect(yield* h.owner(grant.key)).toBeNull();
       expect(h.hooks.calls).toBe(1);
     })
+  );
+
+  it.effect(
+    "7. a direct token presented to the handler PUT is refused before any storage call",
+    () =>
+      Effect.gen(function* directAtHandler() {
+        const h = harness();
+        const grant = yield* h.grant("direct");
+        const seen = h.probe.calls.length;
+
+        const response = yield* h.handlerPut(grant);
+
+        expect(response.status).toBe(403);
+        expect(response.body).toMatchObject({ code: "forbidden" });
+        expect(h.probe.calls.slice(seen)).toEqual([]);
+        expect(yield* h.status(grant.id)).toBe("pending");
+        expect(yield* h.owner(grant.key)).toBeNull();
+        expect(h.hooks.calls).toBe(0);
+      })
+  );
+
+  it.effect.each([
+    ["an overwriting bucket", true],
+    ["a create-only bucket", false],
+  ] as const)(
+    "8. the cleanup schedule through %s keeps the rejected verdict and deletes nothing",
+    ([, overwriting]) =>
+      Effect.gen(function* cleanupSchedule() {
+        const h = harness();
+        const grant = yield* h.grant("direct");
+
+        expect(yield* h.bucketPut(grant, "wrongType")).toBe(200);
+
+        const paused = h.probe.hold((key) => key === verdictOf(grant.id));
+        const r2 = yield* Effect.forkChild(h.complete(grant));
+
+        yield* paused.arrived;
+
+        const r1 = yield* h.complete(grant);
+
+        if (overwriting) {
+          yield* storeObject(
+            h.storage,
+            grant.key,
+            grant.id,
+            png,
+            "image/png",
+            false
+          );
+        } else {
+          expect(yield* h.bucketPut(grant, "valid")).toBe(412);
+        }
+
+        const r3 = yield* h.complete(grant);
+
+        yield* paused.release;
+
+        const second = yield* Fiber.join(r2);
+
+        expect([r1.status, r3.status, second.status]).toEqual([415, 415, 415]);
+        expect(r1.body).toMatchObject({ code: "invalid_type" });
+        expect(second.body).toMatchObject({ code: "invalid_type" });
+        expect(yield* h.status(grant.id)).toBe("rejected");
+        expect(yield* objectBytes(h.storage, grant.key)).toEqual(
+          overwriting ? png : jpeg
+        );
+        expect(h.hooks.calls).toBe(0);
+      })
   );
 });
 

@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { createPuppy, PuppyError, RefError } from "puppy/server";
 import type {
@@ -20,6 +21,8 @@ import type {
 } from "puppy/server";
 import { fsStorage } from "puppy/storage/fs";
 import { memoryStorage } from "puppy/storage/memory";
+
+import type { presigningStorage as PresigningStorage } from "../server/bucket.js";
 
 const args = process.argv.slice(2);
 
@@ -145,7 +148,32 @@ const storageFor = (name: string): Storage => {
   }
 };
 
-const inner = storageFor(option("storage", "memory"));
+const base = storageFor(option("storage", "memory"));
+
+const bucketModule = Schema.Struct({
+  presigningStorage: Schema.declare(
+    (value): value is typeof PresigningStorage => Predicate.isFunction(value),
+    { expected: "the presigningStorage function" }
+  ),
+});
+
+const loadBucket = Effect.promise(
+  // oxlint-disable-next-line typescript/promise-function-async, anti-slop/no-unknown-returns -- the Effect diagnostics forbid async functions, and plain node resolves no .js specifier to a .ts file, so the module arrives untyped and the Schema above parses it
+  (): Promise<unknown> =>
+    import(new URL("../server/bucket.ts", import.meta.url).href)
+).pipe(Effect.flatMap(Schema.decodeUnknownEffect(bucketModule)), Effect.orDie);
+
+let listening = "";
+
+const loaded =
+  flag("presign").length > 0 ? await Effect.runPromise(loadBucket) : null;
+
+const bucket =
+  loaded === null
+    ? null
+    : loaded.presigningStorage(base, { origin: () => listening });
+
+const inner = bucket?.storage ?? base;
 
 const stall = flag("stall-after-publish").length > 0;
 
@@ -481,6 +509,19 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
 
     const { pathname } = new URL(url);
 
+    if (bucket !== null && pathname.startsWith("/bucket/")) {
+      const answered = yield* Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the bucket's Promise to Effect
+        () => bucket.handle(request)
+      );
+
+      say(`bucket ${method} ${pathname} ${answered.status}`);
+
+      yield* streamOut(answered, outgoing);
+
+      return;
+    }
+
     if (isServed(pathname)) {
       const served = yield* Effect.promise(
         // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
@@ -549,6 +590,10 @@ server.listen(Number(option("port", "0")), "127.0.0.1", () => {
   const port =
     address === null || Predicate.isString(address) ? 0 : address.port;
 
-  say(`storage ${storage.id}${stall ? " (stall after publish)" : ""}`);
-  say(`puppy live harness ready on http://127.0.0.1:${port}`);
+  listening = `http://127.0.0.1:${port}`;
+
+  say(
+    `storage ${storage.id}${stall ? " (stall after publish)" : ""}${bucket === null ? "" : " (presigning to /bucket)"}`
+  );
+  say(`puppy live harness ready on ${listening}`);
 });

@@ -3,16 +3,28 @@ import * as Effect from "effect/Effect";
 import { Base64Url } from "effect/encoding";
 import * as Result from "effect/Result";
 
-import type { DecodeError, RefPayload, TokenPayload } from "#protocol";
+import type {
+  DecodeError,
+  RefPayload,
+  TokenPayload,
+  UploadTarget,
+} from "#protocol";
 import { decodeJson, refPayload, tokenHeader, tokenPayload } from "#protocol";
 
 import { BadRequest, RefRejected, TokenRejected } from "./failures.js";
 import type { CoreRouter } from "./route.js";
 import { Hmac } from "./services.js";
 
-const tokenTtlMillis = 10 * 60 * 1000;
+const minuteMillis = 60 * 1000;
 
-const refTtlMillis = 60 * 60 * 1000;
+const tokenTtlMillis: Readonly<Record<UploadTarget["kind"], number>> = {
+  direct: 60 * minuteMillis,
+  handler: 10 * minuteMillis,
+};
+
+export const presignWindowSeconds = 10 * 60;
+
+const refTtlMillis = 60 * minuteMillis;
 
 const tokenByteLimit = 6000;
 
@@ -104,16 +116,22 @@ const outlived = (
     )
   );
 
+export interface SealedToken {
+  readonly token: string;
+  readonly expiresAt: number;
+}
+
 export const sealToken = (
   router: CoreRouter,
   grant: Grant
-): Effect.Effect<string, BadRequest, Hmac> =>
+): Effect.Effect<SealedToken, BadRequest, Hmac> =>
   Effect.gen(function* sealGrant() {
     const issuedAt = yield* Clock.currentTimeMillis;
+    const expiresAt = issuedAt + tokenTtlMillis[grant.target];
 
     const token = yield* seal(router, {
       ...grant,
-      expiresAt: issuedAt + tokenTtlMillis,
+      expiresAt,
       issuedAt,
       purpose: "upload",
       version: 1,
@@ -126,7 +144,7 @@ export const sealToken = (
       });
     }
 
-    return token;
+    return { expiresAt, token };
   });
 
 export const openToken = (

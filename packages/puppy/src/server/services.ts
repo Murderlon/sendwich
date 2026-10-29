@@ -3,8 +3,11 @@ import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import { Base64Url } from "effect/encoding";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+
+import { tokenHeader } from "#protocol";
 
 import type { HookError, HookStage, StorageOperation } from "./failures.js";
 import {
@@ -17,6 +20,8 @@ import type {
   ByteRange,
   ObjectBody,
   ObjectHead,
+  PresignOptions,
+  PresignedUpload,
   PutOutcome,
   Storage,
 } from "./storage.js";
@@ -148,6 +153,12 @@ export interface StoragePort {
     expiresIn?: number
   ) => Effect.Effect<string | null, StorageFailure>;
   readonly delete: (key: string) => Effect.Effect<void, StorageFailure>;
+  readonly presign: Option.Option<
+    (
+      key: string,
+      options: Omit<PresignOptions, "signal">
+    ) => Effect.Effect<PresignedUpload, StorageFailure>
+  >;
 }
 
 const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -180,6 +191,81 @@ const decodePut = Schema.decodeUnknownResult(
 );
 
 const decodeUrl = Schema.decodeUnknownResult(Schema.NullOr(Schema.String));
+
+const forbiddenHeaderNames = new Set([
+  tokenHeader,
+  "accept-charset",
+  "accept-encoding",
+  "access-control-request-headers",
+  "access-control-request-method",
+  "connection",
+  "content-length",
+  "cookie",
+  "cookie2",
+  "date",
+  "dnt",
+  "expect",
+  "host",
+  "keep-alive",
+  "origin",
+  "referer",
+  "set-cookie",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "via",
+]);
+
+const forbiddenHeaderPrefixes = ["proxy-", "sec-"];
+
+const browserForbids = (name: string) => {
+  const lower = name.toLowerCase();
+
+  return (
+    forbiddenHeaderNames.has(lower) ||
+    forbiddenHeaderPrefixes.some((prefix) => lower.startsWith(prefix))
+  );
+};
+
+const headerName = /^[!#$%&'*+.^_`|~\w-]+$/u;
+
+const headerValue = /^[\t\u0020-\u007E\u0080-\u00FF]*$/u;
+
+const presignedHeaders = Schema.Record(Schema.String, Schema.String).check(
+  Schema.makeFilter((headers: Readonly<Record<string, string>>) => {
+    const forbidden = Object.keys(headers).find(browserForbids);
+
+    if (forbidden !== undefined) {
+      return `presign returned the header "${forbidden}", which a browser cannot send to the bucket. Sign it into the URL instead, and return only the headers the client must send with the PUT.`;
+    }
+
+    const malformed = Object.entries(headers).find(
+      ([name, value]) => !headerName.test(name) || !headerValue.test(value)
+    );
+
+    return (
+      malformed === undefined ||
+      `presign returned the header "${malformed[0]}" with a name or value a request cannot carry. Return token header names and values without control characters.`
+    );
+  })
+);
+
+const presignedUrl = Schema.String.check(
+  Schema.makeFilter(
+    (url: string) =>
+      (URL.canParse(url) && /^https?:$/u.test(new URL(url).protocol)) ||
+      `presign returned the url "${url}", which is not an absolute http(s) URL. Return the full presigned URL, such as "https://bucket.example.com/key?X-Amz-Signature=...".`
+  )
+);
+
+const decodePresigned = Schema.decodeUnknownResult(
+  Schema.Struct({
+    headers: presignedHeaders,
+    method: Schema.Literal("PUT"),
+    url: presignedUrl,
+  })
+);
 
 export const storagePort = (storage: Storage): StoragePort => {
   const call = <R, A>(
@@ -235,6 +321,17 @@ export const storagePort = (storage: Storage): StoragePort => {
         decodeHead
       ),
     id: storage.id,
+    presign: Option.map(
+      Option.fromNullishOr(storage.presign),
+      (presign) => (key, options) =>
+        call(
+          "presign",
+          key,
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the storage's Promise to tryPromise
+          (signal) => presign(key, { ...options, signal }),
+          decodePresigned
+        )
+    ),
     put: (key, body, options) =>
       call(
         "put",

@@ -32,11 +32,15 @@ Through the handler (fs, memory):
 PUT  /api/upload?route=avatar             → header x-puppy-token. First chunk sniffed (mismatch → invalid_type before put),
                                             exact size enforced, bytes published atomically, onUploaded → { id, key, url, ref, result }
 
-Direct (storage has presign; after the MVP, see decisions.tsv and 06-architecture D6):
-PUT  <presigned url>                      → bytes go straight to the bucket or upload server. The handler never sees them
-POST /api/upload?action=complete          → header x-puppy-token. head(key): size, type and uploadId must match the token,
-                                            range-get sniffs the first bytes. Mismatch → object deleted, invalid_type / too_large.
-                                            Then onUploaded → { id, key, url, ref, result }
+Direct (the route's storage has presign):
+PUT  <presigned url>                      → the file goes straight to the bucket with exactly the presigned headers, no cookies and
+                                            no puppy token. The handler never sees the bytes. 2xx and 412 (already there) both count
+POST /api/upload?route=avatar&action=complete
+                                          → header x-puppy-token, empty body, same Origin rule as authorize. head(key): size, type and
+                                            uploadId must match the token, range-get sniffs the first bytes. A mismatch records a
+                                            terminal rejected verdict and keeps the object (06-architecture D1): invalid_type,
+                                            too_large or bad_input on every later complete. No object yet → bad_input.
+                                            Then onUploaded (request is the complete POST) → { id, key, url, ref, result }
 
 Serving (the route sets read, its storage has a root-relative publicUrl such as "/files"):
 GET  /files/<key>                         → the same handler, mounted at the storage's mount. The receipt names the key's
@@ -45,8 +49,8 @@ GET  /files/<key>                         → the same handler, mounted at the s
 
 The client picks the path from the target the POST returns. App code is identical for both.
 
-- The token binds route, storage id, file id, key, exact size, type, claims, input and a TTL in minutes. A token or ref whose storage id no longer matches the route's storage fails with `expired`.
-- `presign` must bind the exact size, the type and the `uploadId` metadata into the signature (for example signed `Content-Length`, `Content-Type` and `x-amz-meta-puppy-upload-id`), so the bucket refuses anything else. `complete` checks again in case a storage can't enforce it.
+- The token binds route, storage id, file id, key, exact size, type, claims, input, the target kind and a TTL: 10 minutes for a handler token, 60 for a direct token, whose presigned URL is valid for the first 10. A token or ref whose storage id no longer matches the route's storage fails with `expired`. A token presented through the other transport fails with `forbidden` before any storage call.
+- `presign` must bind the exact size, the type, the `uploadId` metadata and a create-only precondition into the signature (for example signed `Content-Length`, `Content-Type`, `x-amz-meta-puppy-upload-id` and `If-None-Match: *`), so the bucket refuses anything else. `complete` checks again in case a storage can't enforce it.
 
 Receipts make retries safe. Core writes them through the route's storage under the reserved `.puppy/receipts/<key>.json` prefix, which `key()` may not use. A receipt holds `{ id, route, claims, status, result }`. The file server reads it to find a key's route and claims. Storage only has to store each object's `uploadId` atomically with its bytes.
 
@@ -57,7 +61,7 @@ retry with a receipt "complete"      → replay the recorded result, no write, n
 retry with "stored"                  → rerun onUploaded (at-least-once), then record "complete"
 retry with "pending", key exists     → head(key).uploadId must equal this upload's id before marking "stored".
                                        A different or null uploadId is a collision: fail with "server", no hook, no ref
-retry with "pending", key absent     → retry the create-only put
+retry with "pending", key absent     → a handler token retries the create-only put; a direct token fails bad_input until the bytes land
 key exists without this upload's receipt → collision: fail with "server", never overwrite
 ```
 

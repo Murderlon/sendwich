@@ -27,6 +27,20 @@ export interface PutOptions {
 
 export type PutOutcome = "written" | "exists";
 
+export interface PresignOptions {
+  readonly size: number;
+  readonly type: string;
+  readonly uploadId: string;
+  readonly expiresIn: number;
+  readonly signal: AbortSignal;
+}
+
+export interface PresignedUpload {
+  readonly url: string;
+  readonly method: "PUT";
+  readonly headers: Readonly<Record<string, string>>;
+}
+
 export interface Storage {
   readonly id: string;
   readonly mount?: string | undefined;
@@ -45,6 +59,9 @@ export interface Storage {
     key: string,
     options?: { readonly expiresIn?: number }
   ) => Promise<string | null>;
+  readonly presign?:
+    | ((key: string, options: PresignOptions) => Promise<PresignedUpload>)
+    | undefined;
 }
 
 const method = Schema.declare(Predicate.isFunction, {
@@ -65,6 +82,7 @@ const storageContract = Schema.Struct({
   head: method,
   id: Schema.NonEmptyString,
   mount: Schema.optional(mount),
+  presign: Schema.optional(method),
   put: method,
   url: method,
 });
@@ -75,7 +93,7 @@ export const parseStorage = <const S extends Storage>(storage: S): S =>
   Result.match(decodeStorage(storage), {
     onFailure: (error) => {
       throw new TypeError(
-        `puppy storage is not valid: ${error.message}. Pass an object with id, put, get, head, delete and url, typed with satisfies Storage.`
+        `puppy storage is not valid: ${error.message}. Pass an object with id, put, get, head, delete and url, and presign when the bucket takes direct uploads, typed with satisfies Storage.`
       );
     },
     onSuccess: () => storage,
