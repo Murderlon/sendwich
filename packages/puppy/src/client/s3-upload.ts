@@ -42,52 +42,66 @@ const decodeOptions = Schema.decodeUnknownResult(
   })
 );
 
-const decodeSigned = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    url: Schema.URLFromString,
-  })
-);
+const signedRequest = Schema.Struct({
+  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  url: Schema.URLFromString,
+});
 
-const decodeKey = Schema.decodeUnknownEffect(Schema.NonEmptyString);
+interface RequestLine {
+  readonly method: UploadMethod;
+  readonly query: Readonly<Record<string, string>>;
+}
 
-const decodeChoice = Schema.decodeUnknownEffect(Schema.Boolean);
+const methods = {
+  abortMultipartUpload: "DELETE",
+  completeMultipartUpload: "POST",
+  createMultipartUpload: "POST",
+  putObject: "PUT",
+  uploadPart: "PUT",
+} satisfies Record<S3Request["operation"], UploadMethod>;
 
-type Operation = S3Request["operation"];
+export const requestOf = (request: S3Request): RequestLine => ({
+  method: methods[request.operation],
+  query: {
+    ...(request.operation === "createMultipartUpload" && { uploads: "" }),
+    ...("partNumber" in request && {
+      partNumber: String(request.partNumber),
+    }),
+    ...("uploadId" in request && { uploadId: request.uploadId }),
+  },
+});
 
-const operations = {
-  abortMultipartUpload: {
-    method: "DELETE",
-    request: "a DELETE of the key with uploadId in the query",
-    stalls: false,
-  },
-  completeMultipartUpload: {
-    method: "POST",
-    request: "a POST of the key with uploadId in the query",
-    stalls: false,
-  },
-  createMultipartUpload: {
-    method: "POST",
-    request: "a POST of the key with uploads in the query",
-    stalls: false,
-  },
-  putObject: { method: "PUT", request: "a PUT of the key", stalls: true },
-  uploadPart: {
-    method: "PUT",
-    request: "a PUT of the key with partNumber and uploadId in the query",
-    stalls: true,
-  },
-} satisfies Record<
-  Operation,
-  {
-    readonly method: UploadMethod;
-    readonly request: string;
-    readonly stalls: boolean;
+const phraseOf = (request: S3Request) => {
+  const { method, query } = requestOf(request);
+  const names = Object.keys(query);
+
+  const inQuery =
+    names.length === 0 ? "" : ` with ${names.join(" and ")} in the query`;
+
+  return `a ${method} of the key${inQuery}`;
+};
+
+const signs = (request: S3Request) =>
+  `the sign option signs ${request.operation} (${phraseOf(request)})`;
+
+const headersOf = (
+  request: S3Request,
+  signed: Readonly<Record<string, string>> = {}
+) => {
+  const headers = new Headers();
+
+  if ("contentType" in request) {
+    headers.set("content-type", request.contentType);
+  } else if (request.operation === "completeMultipartUpload") {
+    headers.set("content-type", "application/xml");
   }
->;
 
-const signs = (operation: Operation) =>
-  `the sign option signs ${operation} (${operations[operation].request})`;
+  for (const [name, value] of Object.entries(signed)) {
+    headers.set(name, value);
+  }
+
+  return Object.fromEntries(headers);
+};
 
 const MiB = 1024 * 1024;
 
@@ -108,15 +122,42 @@ const completion = (etags: readonly string[]) =>
     )
     .join("")}</CompleteMultipartUpload>`;
 
-type Refusal =
-  | "busy"
-  | "forbidden"
-  | "gone"
-  | "refused"
-  | "timeout"
-  | "too_large";
+const refusals = {
+  busy: { code: "server", hint: () => "Try again later.", retryable: true },
+  forbidden: {
+    code: "forbidden",
+    hint: (request) =>
+      `Check that ${signs(request)} with the headers it returns, using current credentials that may write to the bucket.`,
+    retryable: false,
+  },
+  gone: {
+    code: "server",
+    hint: () =>
+      "The multipart upload is gone, so the next attempt starts it over.",
+    retryable: true,
+  },
+  refused: {
+    code: "server",
+    hint: (request) => `Check that ${signs(request)} in an existing bucket.`,
+    retryable: false,
+  },
+  timeout: { code: "timeout", hint: () => "Try again.", retryable: true },
+  too_large: {
+    code: "too_large",
+    hint: () =>
+      "Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.",
+    retryable: false,
+  },
+} as const satisfies Record<
+  string,
+  {
+    readonly code: UploadError["code"];
+    readonly hint: (request: S3Request) => string;
+    readonly retryable: boolean;
+  }
+>;
 
-const refusalByCode = new Map<string, Refusal>([
+const refusalBy = new Map<number | string, keyof typeof refusals>([
   ["AccessDenied", "forbidden"],
   ["EntityTooLarge", "too_large"],
   ["ExpiredToken", "forbidden"],
@@ -127,34 +168,12 @@ const refusalByCode = new Map<string, Refusal>([
   ["ServiceUnavailable", "busy"],
   ["SignatureDoesNotMatch", "forbidden"],
   ["SlowDown", "busy"],
+  [401, "forbidden"],
+  [403, "forbidden"],
+  [408, "timeout"],
+  [413, "too_large"],
+  [429, "busy"],
 ]);
-
-const refusalByStatus = (status: number): Refusal => {
-  switch (status) {
-    case 401:
-    case 403: {
-      return "forbidden";
-    }
-
-    case 408: {
-      return "timeout";
-    }
-
-    case 413: {
-      return "too_large";
-    }
-
-    default: {
-      return status === 429 || status >= 500 ? "busy" : "refused";
-    }
-  }
-};
-
-const codeTag = /<Code>(?<text>[^<]+)<\/Code>/u;
-
-const messageTag = /<Message>(?<text>[^<]+)<\/Message>/u;
-
-const uploadIdTag = /<UploadId>(?<text>[^<]+)<\/UploadId>/u;
 
 const xmlEntities = new Map([
   ["&amp;", "&"],
@@ -172,8 +191,10 @@ const unescapeXml = (entity: string) => {
     : (xmlEntities.get(entity) ?? entity);
 };
 
-const tagOf = (tag: RegExp, xml: string) =>
-  Option.fromNullishOr(tag.exec(xml)?.groups?.text).pipe(
+const tagOf = (name: string, xml: string) =>
+  Option.fromNullishOr(
+    new RegExp(`<${name}>(?<text>[^<]+)</${name}>`, "u").exec(xml)?.groups?.text
+  ).pipe(
     Option.map((text) =>
       text.replaceAll(
         /&(?:amp|apos|gt|lt|quot|#\d+|#x[\da-f]+);/giu,
@@ -186,121 +207,41 @@ const errorDocument = /^\s*(?:<\?xml[^>]*\?>\s*)?<Error[\s>]/u;
 
 const completeResult = /<CompleteMultipartUploadResult[\s>/]/u;
 
-const isRefused = ({ status, text }: Reply, operation: Operation) =>
+const isRefused = (
+  { status, text }: Reply,
+  operation: S3Request["operation"]
+) =>
   status < 200 ||
   status > 299 ||
   errorDocument.test(text) ||
   (operation === "completeMultipartUpload" && !completeResult.test(text));
 
-const isGone = (reply: Reply, operation: Operation) =>
-  isRefused(reply, operation) &&
-  Option.getOrUndefined(tagOf(codeTag, reply.text)) === "NoSuchUpload";
-
-type Said = (hint: string) => string;
-
-const errorOf = {
-  busy: (said: Said): UploadError => ({
-    code: "server",
-    message: said("Try again later."),
-    retryable: true,
-  }),
-  forbidden: (said: Said, text: string, operation: Operation): UploadError => ({
-    code: "forbidden",
-    data: text,
-    message: said(
-      `Check that ${signs(operation)} with the headers it returns, using current credentials that may write to the bucket.`
-    ),
-    retryable: false,
-  }),
-  gone: (said: Said): UploadError => ({
-    code: "server",
-    message: said(
-      "The multipart upload is gone, so the next attempt starts it over."
-    ),
-    retryable: true,
-  }),
-  refused: (said: Said, _text: string, operation: Operation): UploadError => ({
-    code: "server",
-    message: said(`Check that ${signs(operation)} in an existing bucket.`),
-    retryable: false,
-  }),
-  timeout: (said: Said): UploadError => ({
-    code: "timeout",
-    message: said("Try again."),
-    retryable: true,
-  }),
-  too_large: (said: Said): UploadError => ({
-    code: "too_large",
-    message: said(
-      "Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB."
-    ),
-    retryable: false,
-  }),
-} satisfies Record<
-  Refusal,
-  (said: Said, text: string, operation: Operation) => UploadError
->;
-
 const refusalOf = (
   { status, text }: Reply,
   url: URL,
-  operation: Operation
+  request: S3Request
 ): UploadError => {
-  const code = tagOf(codeTag, text);
-
-  const said = (hint: string) =>
-    [
-      `S3 refused the upload to ${placeOf(url)} with ${[status, ...Option.toArray(code)].join(" ")}.`,
-      ...Option.toArray(tagOf(messageTag, text)),
-      hint,
-    ].join(" ");
+  const code = tagOf("Code", text);
 
   const refusal = code.pipe(
-    Option.flatMap((name) => Option.fromUndefinedOr(refusalByCode.get(name))),
-    Option.getOrElse(() => refusalByStatus(status))
+    Option.flatMap((name) => Option.fromUndefinedOr(refusalBy.get(name))),
+    Option.getOrElse(
+      () => refusalBy.get(status) ?? (status >= 500 ? "busy" : "refused")
+    )
   );
 
-  return errorOf[refusal](said, text, operation);
+  const { hint, ...error } = refusals[refusal];
+
+  const message = [
+    `S3 refused the upload to ${placeOf(url)} with ${[status, ...Option.toArray(code)].join(" ")}.`,
+    ...Option.toArray(tagOf("Message", text)),
+    hint(request),
+  ].join(" ");
+
+  return error.code === "forbidden"
+    ? { ...error, data: text, message }
+    : { ...error, message };
 };
-
-const accepted =
-  (request: S3Request) =>
-  ({ reply, url }: { readonly reply: Reply; readonly url: URL }) =>
-    isRefused(reply, request.operation)
-      ? Effect.fail(failure(refusalOf(reply, url, request.operation)))
-      : Effect.succeed({ reply, url });
-
-const unreachable = (url: URL) =>
-  failure({
-    code: "network",
-    message: `S3 at ${placeOf(url)} could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers the sign option returns in AllowedHeaders.`,
-    retryable: true,
-  });
-
-const keyProblem = (name: string) => (detail: string) =>
-  serverFailure(
-    `puppy/client could not name the S3 object for ${name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${name}".`
-  );
-
-const signProblem = (operation: Operation, key: string) => (detail: string) =>
-  serverFailure(
-    `puppy/client could not sign ${operation} of "${key}" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for ${operations[operation].request}, and the headers it was signed with.`
-  );
-
-const choiceProblem = (name: string) => (detail: string) =>
-  serverFailure(
-    `puppy/client could not choose how to upload ${name} with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`
-  );
-
-const noUploadId = (url: URL) =>
-  serverFailure(
-    `S3 answered createMultipartUpload of ${placeOf(url)} without an UploadId. Check that ${signs("createMultipartUpload")}.`
-  );
-
-const noEtag = (url: URL, partNumber: number) =>
-  serverFailure(
-    `S3 stored part ${partNumber} of ${placeOf(url)}, but the browser could not read its ETag header. Add ETag to ExposeHeaders in the bucket's CORS rules.`
-  );
 
 interface Opened<Input> {
   readonly uploadId: string;
@@ -311,12 +252,6 @@ interface Opened<Input> {
 interface Held<Input> {
   readonly key: string;
   readonly opened: Ref.Ref<Option.Option<Opened<Input>>>;
-}
-
-interface Sending {
-  readonly body: Blob | string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly onLoaded: (loaded: number) => void;
 }
 
 export const s3Upload = <
@@ -340,29 +275,19 @@ export const s3Upload = <
   type Context = Omit<S3UploadContext<Meta, Input>, "signal">;
 
   const keyOf = (context: Context) => {
-    const problem = keyProblem(context.file.name);
+    const { name } = context.file;
 
     return key === undefined
-      ? randomKey.pipe(Effect.map((uuid) => `${uuid}/${context.file.name}`))
-      : called(() => key(context), problem).pipe(
-          Effect.flatMap((value) =>
-            decodeKey(value).pipe(
-              Effect.mapError(() =>
-                problem("it did not return a non-empty string")
-              )
-            )
-          )
+      ? randomKey.pipe(Effect.map((uuid) => `${uuid}/${name}`))
+      : called(
+          () => key(context),
+          (detail) =>
+            serverFailure(
+              `puppy/client could not name the S3 object for ${name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${name}".`
+            ),
+          [Schema.NonEmptyString, "it did not return a non-empty string"]
         );
   };
-
-  const heldOf = (prepared: PreparedFile<Meta>, context: Context) =>
-    files.get(
-      prepared,
-      Effect.all({
-        key: keyOf(context),
-        opened: Ref.make(Option.none<Opened<Input>>()),
-      })
-    );
 
   const inParts = (file: File) => {
     if (file.size === 0) {
@@ -373,162 +298,75 @@ export const s3Upload = <
       return Effect.succeed(multipart ?? file.size > 100 * MiB);
     }
 
-    const problem = choiceProblem(file.name);
-
-    return called(() => multipart(file), problem).pipe(
-      Effect.flatMap((choice) =>
-        decodeChoice(choice).pipe(
-          Effect.mapError(() => problem("it did not return a boolean"))
-        )
-      )
+    return called(
+      () => multipart(file),
+      (detail) =>
+        serverFailure(
+          `puppy/client could not choose how to upload ${file.name} with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`
+        ),
+      [Schema.Boolean, "it did not return a boolean"]
     );
   };
 
-  const signed = (
+  const send = Effect.fnUntraced(function* send(
+    { opened }: Held<Input>,
     request: S3Request,
     context: Context,
-    base: Readonly<Record<string, string>>
-  ) => {
-    const problem = signProblem(request.operation, request.key);
+    body: Blob | string,
+    onLoaded: (loaded: number) => void = constVoid
+  ) {
+    const problem = (detail: string) =>
+      serverFailure(
+        `puppy/client could not sign ${request.operation} of "${request.key}" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for ${phraseOf(request)}, and the headers it was signed with.`
+      );
 
-    return called(
+    const { headers: signedHeaders, url } = yield* called(
       // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the sign option may answer with a value or a Promise
       (signal) => sign(request, { ...context, signal }),
-      problem
-    ).pipe(
-      Effect.flatMap((answer) =>
-        decodeSigned(answer).pipe(
-          Effect.mapError(() =>
-            problem(
-              "it did not return an object with an absolute url and string header values"
-            )
-          )
-        )
-      ),
-      Effect.flatMap(({ headers, url }) =>
-        Effect.try({
-          catch: () =>
-            problem("a header name or value is not valid in an HTTP request"),
-          try: () => {
-            const all = new Headers(base);
-
-            for (const [name, value] of Object.entries(headers ?? {})) {
-              all.set(name, value);
-            }
-
-            return { headers: Object.fromEntries(all), url };
-          },
-        })
-      )
+      problem,
+      [
+        signedRequest,
+        "it did not return an object with an absolute url and string header values",
+      ]
     );
-  };
 
-  const exchange = Effect.fnUntraced(function* exchange(
-    request: S3Request,
-    context: Context,
-    { body, headers: base, onLoaded }: Sending
-  ) {
-    const { method, stalls } = operations[request.operation];
-    const { headers, url } = yield* signed(request, context, base);
+    const headers = yield* Effect.try({
+      catch: () =>
+        problem("a header name or value is not valid in an HTTP request"),
+      try: () => headersOf(request, signedHeaders),
+    });
 
     const reply = yield* transport({
       body,
       credentials: "omit",
       headers,
-      method,
+      method: requestOf(request).method,
       onLoaded,
-      stall: stalls ? Option.fromUndefinedOr(parsed.timeout) : Option.none(),
+      stall: Predicate.isString(body)
+        ? Option.none()
+        : Option.fromUndefinedOr(parsed.timeout),
       url,
     }).pipe(
       Effect.mapError((cause) =>
-        cause.error.code === "network" ? unreachable(url) : cause
+        cause.error.code === "network"
+          ? failure({
+              code: "network",
+              message: `S3 at ${placeOf(url)} could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers the sign option returns in AllowedHeaders.`,
+              retryable: true,
+            })
+          : cause
       )
     );
 
-    return { reply, url };
-  });
-
-  const uploadInParts = Effect.fnUntraced(function* uploadInParts(
-    { key: objectKey, opened }: Held<Input>,
-    context: Context,
-    contentType: string,
-    onLoaded: (loaded: number) => void
-  ) {
-    const send = (request: S3Request, sending: Sending) =>
-      exchange(request, context, sending).pipe(
-        Effect.tap(({ reply }) =>
-          isGone(reply, request.operation)
-            ? Ref.set(opened, Option.none())
-            : Effect.void
-        ),
-        Effect.flatMap(accepted(request))
-      );
-
-    const create = send(
-      { contentType, key: objectKey, operation: "createMultipartUpload" },
-      {
-        body: "",
-        headers: { "content-type": contentType },
-        onLoaded: constVoid,
-      }
-    ).pipe(
-      Effect.flatMap(({ reply, url }) =>
-        Option.match(tagOf(uploadIdTag, reply.text), {
-          onNone: () => Effect.fail(noUploadId(url)),
-          onSome: (uploadId) =>
-            Effect.succeed({ etags: [], input: context.input, uploadId }),
-        })
-      ),
-      Effect.tap((started) => Ref.set(opened, Option.some(started)))
-    );
-
-    const started = yield* Ref.get(opened).pipe(
-      Effect.flatMap(
-        Option.match({ onNone: () => create, onSome: Effect.succeed })
-      )
-    );
-
-    const { uploadId } = started;
-    const etags = [...started.etags];
-    const parts = partsOf(context.file.size);
-
-    onLoaded(parts[etags.length]?.start ?? context.file.size);
-
-    for (const { end, start } of parts.slice(etags.length)) {
-      const partNumber = etags.length + 1;
-
-      const { reply, url } = yield* send(
-        { key: objectKey, operation: "uploadPart", partNumber, uploadId },
-        {
-          body: context.file.slice(start, end),
-          headers: {},
-          onLoaded: (loaded) => {
-            onLoaded(start + loaded);
-          },
-        }
-      );
-
-      const etag = reply.headers.get("etag");
-
-      if (etag === null) {
-        return yield* noEtag(url, partNumber);
+    if (isRefused(reply, request.operation)) {
+      if (Option.getOrUndefined(tagOf("Code", reply.text)) === "NoSuchUpload") {
+        yield* Ref.set(opened, Option.none());
       }
 
-      etags.push(etag);
-      yield* Ref.set(opened, Option.some({ ...started, etags: [...etags] }));
-      onLoaded(end);
+      return yield* failure(refusalOf(reply, url, request));
     }
 
-    const { url } = yield* send(
-      { key: objectKey, operation: "completeMultipartUpload", uploadId },
-      {
-        body: completion(etags),
-        headers: { "content-type": "application/xml" },
-        onLoaded: constVoid,
-      }
-    );
-
-    return { key: objectKey, location: placeOf(url) };
+    return { reply, url };
   });
 
   const upload = Effect.fnUntraced(function* uploadFile(
@@ -538,52 +376,121 @@ export const s3Upload = <
   ) {
     const { file, meta } = prepared;
     const context: Context = { file, input, meta };
-    const held = yield* heldOf(prepared, context);
+
+    const held = yield* files.get(
+      prepared,
+      Effect.all({
+        key: keyOf(context),
+        opened: Ref.make(Option.none<Opened<Input>>()),
+      })
+    );
+
+    const open = yield* Ref.get(held.opened);
 
     const contentType =
       file.type === "" ? "application/octet-stream" : file.type;
 
-    if (Option.isSome(yield* Ref.get(held.opened)) || (yield* inParts(file))) {
-      return yield* uploadInParts(held, context, contentType, onLoaded);
+    if (Option.isNone(open) && !(yield* inParts(file))) {
+      const { url } = yield* send(
+        held,
+        { contentType, key: held.key, operation: "putObject" },
+        context,
+        file,
+        onLoaded
+      );
+
+      return { key: held.key, location: placeOf(url) };
     }
 
-    const request: S3Request = {
+    const create: S3Request = {
       contentType,
       key: held.key,
-      operation: "putObject",
+      operation: "createMultipartUpload",
     };
 
-    const { url } = yield* exchange(request, context, {
-      body: file,
-      headers: { "content-type": contentType },
-      onLoaded,
-    }).pipe(Effect.flatMap(accepted(request)));
+    const started = Option.isSome(open)
+      ? open.value
+      : yield* send(held, create, context, "").pipe(
+          Effect.flatMap(({ reply, url }) =>
+            Effect.fromOption(tagOf("UploadId", reply.text)).pipe(
+              Effect.mapError(() =>
+                serverFailure(
+                  `S3 answered createMultipartUpload of ${placeOf(url)} without an UploadId. Check that ${signs(create)}.`
+                )
+              )
+            )
+          ),
+          Effect.map((uploadId) => ({ etags: [], input, uploadId })),
+          Effect.tap((value) => Ref.set(held.opened, Option.some(value)))
+        );
+
+    const { uploadId } = started;
+    const etags = [...started.etags];
+    const parts = partsOf(file.size);
+
+    onLoaded(parts[etags.length]?.start ?? file.size);
+
+    for (const { end, start } of parts.slice(etags.length)) {
+      const partNumber = etags.length + 1;
+
+      const { reply, url } = yield* send(
+        held,
+        { key: held.key, operation: "uploadPart", partNumber, uploadId },
+        context,
+        file.slice(start, end),
+        (loaded) => {
+          onLoaded(start + loaded);
+        }
+      );
+
+      const etag = reply.headers.get("etag");
+
+      if (etag === null) {
+        return yield* serverFailure(
+          `S3 stored part ${partNumber} of ${placeOf(url)}, but the browser could not read its ETag header. Add ETag to ExposeHeaders in the bucket's CORS rules.`
+        );
+      }
+
+      etags.push(etag);
+      yield* Ref.set(
+        held.opened,
+        Option.some({ ...started, etags: [...etags] })
+      );
+      onLoaded(end);
+    }
+
+    const { url } = yield* send(
+      held,
+      { key: held.key, operation: "completeMultipartUpload", uploadId },
+      context,
+      completion(etags)
+    );
 
     return { key: held.key, location: placeOf(url) };
   });
 
-  const release = (prepared: PreparedFile<Meta>) =>
-    Option.match(files.find(prepared), {
-      onNone: () => Effect.void,
-      onSome: ({ key: objectKey, opened }) =>
-        Ref.getAndSet(opened, Option.none()).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.void,
-              onSome: ({ input, uploadId }) =>
-                exchange(
-                  {
-                    key: objectKey,
-                    operation: "abortMultipartUpload",
-                    uploadId,
-                  },
-                  { file: prepared.file, input, meta: prepared.meta },
-                  { body: "", headers: {}, onLoaded: constVoid }
-                ).pipe(Effect.ignore),
-            })
-          )
-        ),
-    });
+  const release = Effect.fnUntraced(function* release(
+    prepared: PreparedFile<Meta>
+  ) {
+    const held = files.find(prepared);
+
+    if (Option.isNone(held)) {
+      return;
+    }
+
+    const open = yield* Ref.getAndSet(held.value.opened, Option.none());
+
+    if (Option.isSome(open)) {
+      const { input, uploadId } = open.value;
+
+      yield* send(
+        held.value,
+        { key: held.value.key, operation: "abortMultipartUpload", uploadId },
+        { file: prepared.file, input, meta: prepared.meta },
+        ""
+      ).pipe(Effect.ignore);
+    }
+  });
 
   const strategy: Strategy<S3Object, Meta, Input> = {
     prepare: ({ files: batch, input }) =>

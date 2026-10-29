@@ -4,7 +4,7 @@ import type {
   S3Request,
   S3UploadContext,
   S3UploadOptions,
-  SignedRequest,
+  S3SignedRequest,
   UploadHandle,
 } from "puppy/client";
 import { describe, expectTypeOf, it } from "vitest";
@@ -70,9 +70,9 @@ describe("s3Upload", () => {
       readonly signal: AbortSignal;
     }>();
     expectTypeOf<ReturnType<Sign>>().toEqualTypeOf<
-      SignedRequest | Promise<SignedRequest>
+      S3SignedRequest | Promise<S3SignedRequest>
     >();
-    expectTypeOf<SignedRequest>().toEqualTypeOf<{
+    expectTypeOf<S3SignedRequest>().toEqualTypeOf<{
       readonly url: string;
       readonly headers?: Readonly<Record<string, string>>;
     }>();

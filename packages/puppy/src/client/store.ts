@@ -211,21 +211,17 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const current = () => SubscriptionRef.getUnsafe(held);
 
-  const { release } = options.strategy;
+  const { release = () => Effect.void } = options.strategy;
 
   const releaseAfter = (
     stopping: Effect.Effect<unknown>,
     { file, view }: Tracked<Done, Meta>
   ) =>
-    release === undefined
-      ? Effect.void
-      : Effect.forkDetach(
-          stopping.pipe(
-            Effect.andThen(() =>
-              release({ file, id: view.id, meta: view.meta })
-            )
-          )
-        );
+    Effect.forkDetach(
+      stopping.pipe(
+        Effect.andThen(() => release({ file, id: view.id, meta: view.meta }))
+      )
+    );
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* closeStore() {

@@ -7,8 +7,10 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import * as fc from "fast-check";
-import type { S3Request, SignedRequest } from "puppy/client";
+import type { S3Request, S3SignedRequest } from "puppy/client";
 import { vi } from "vitest";
+
+import { requestOf } from "../../src/client/s3-upload.js";
 
 export const endpoint = "https://api.example.com/photos";
 
@@ -28,33 +30,10 @@ export const textFile = (name: string, type: string, size = 4) =>
 
 export const s3Bucket = "https://photos.s3.us-east-1.amazonaws.com";
 
-const queryOf = (request: S3Request) => {
-  switch (request.operation) {
-    case "putObject": {
-      return "";
-    }
-
-    case "createMultipartUpload": {
-      return "uploads&";
-    }
-
-    case "uploadPart": {
-      return `partNumber=${request.partNumber}&uploadId=${request.uploadId}&`;
-    }
-
-    case "completeMultipartUpload":
-    case "abortMultipartUpload": {
-      return `uploadId=${request.uploadId}&`;
-    }
-
-    default: {
-      return request satisfies never;
-    }
-  }
-};
-
-export const presignedFor = (request: S3Request): SignedRequest => ({
-  url: `${s3Bucket}/${request.key}?${queryOf(request)}X-Amz-Signature=s`,
+export const presignedFor = (request: S3Request): S3SignedRequest => ({
+  url: `${s3Bucket}/${request.key}?${Object.entries(requestOf(request).query)
+    .map(([name, value]) => (value === "" ? `${name}&` : `${name}=${value}&`))
+    .join("")}X-Amz-Signature=s`,
 });
 
 export type Answer =

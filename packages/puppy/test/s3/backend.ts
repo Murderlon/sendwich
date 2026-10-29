@@ -18,7 +18,6 @@ export const sign = (
       accessKeyId: "puppyminio",
       region: "us-east-1",
       secretAccessKey: "puppyminiosecret",
-      service: "s3",
     },
     {
       expiresIn: 60,

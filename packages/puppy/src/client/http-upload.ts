@@ -59,10 +59,6 @@ const decodeOptions = Schema.decodeUnknownResult(
   )
 );
 
-const textRecord = Schema.decodeUnknownEffect(
-  Schema.Record(Schema.String, Schema.String)
-);
-
 const recordFrom = <Meta, Input>(
   run: (context: HttpUploadContext<Meta, Input>) => Fields | Promise<Fields>,
   context: Context<Meta, Input>,
@@ -71,15 +67,11 @@ const recordFrom = <Meta, Input>(
   called(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the option may answer with a value or a Promise
     (signal) => run({ ...context, signal }),
-    problem
-  ).pipe(
-    Effect.flatMap((value) =>
-      textRecord(value).pipe(
-        Effect.mapError(() =>
-          problem("it did not return an object of string values")
-        )
-      )
-    )
+    problem,
+    [
+      Schema.Record(Schema.String, Schema.String),
+      "it did not return an object of string values",
+    ]
   );
 
 const fieldsProblem = (detail: string) =>

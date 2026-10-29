@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { s3Upload } from "puppy/client";
-import type { S3Request, SignedRequest } from "puppy/client";
+import type { S3Request, S3SignedRequest } from "puppy/client";
 import { vi } from "vitest";
 
 import { run, textFile } from "./fixtures.js";
@@ -37,7 +37,7 @@ const serve = (answer: (index: number) => Response) => {
   return seen;
 };
 
-const presigned = (request: S3Request): SignedRequest => ({
+const presigned = (request: S3Request): S3SignedRequest => ({
   url: `${bucket}/${request.key}?X-Amz-Signature=s3cret`,
 });
 

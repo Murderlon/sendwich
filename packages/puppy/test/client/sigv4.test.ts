@@ -21,7 +21,6 @@ it.effect(
           accessKeyId: "AKIAIOSFODNN7EXAMPLE",
           region: "us-east-1",
           secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-          service: "s3",
         },
         {
           expiresIn: 86_400,
@@ -210,7 +209,6 @@ it.live(
       for (const answer of [
         { ...credentials, accessKeyId: "" },
         { ...credentials, expiration: "not a date" },
-        { ...credentials, expiration: "2013" },
         { accessKeyId: "key", secretAccessKey: "secret" },
       ]) {
         const sign = signWithCredentials({

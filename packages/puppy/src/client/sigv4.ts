@@ -8,8 +8,9 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { messageOf } from "./failure.js";
+import { requestOf } from "./s3-upload.js";
 import { hook } from "./shared.js";
-import type { S3Request, SignedRequest } from "./types.js";
+import type { S3Request, S3SignedRequest } from "./types.js";
 
 export interface S3Credentials {
   readonly accessKeyId: string;
@@ -35,11 +36,7 @@ const decodeOptions = Schema.decodeUnknownResult(
 const decodeCredentials = Schema.decodeUnknownEffect(
   Schema.Struct({
     accessKeyId: Schema.NonEmptyString,
-    expiration: Schema.String.check(
-      Schema.isPattern(
-        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u
-      )
-    ).pipe(Schema.decodeTo(Schema.DateTimeUtcFromString)),
+    expiration: Schema.DateTimeUtcFromString,
     secretAccessKey: Schema.NonEmptyString,
     sessionToken: Schema.optionalKey(Schema.NonEmptyString),
   })
@@ -55,7 +52,6 @@ export interface SigningKey {
   readonly secretAccessKey: string;
   readonly sessionToken?: string;
   readonly region: string;
-  readonly service: string;
 }
 
 export interface Presignable {
@@ -64,44 +60,6 @@ export interface Presignable {
   readonly query?: Readonly<Record<string, string>>;
   readonly expiresIn: number;
 }
-
-const requestOf = (
-  request: S3Request
-): Pick<Presignable, "method" | "query"> => {
-  switch (request.operation) {
-    case "putObject": {
-      return { method: "PUT" };
-    }
-
-    case "createMultipartUpload": {
-      return { method: "POST", query: { uploads: "" } };
-    }
-
-    case "uploadPart": {
-      return {
-        method: "PUT",
-        query: {
-          partNumber: String(request.partNumber),
-          uploadId: request.uploadId,
-        },
-      };
-    }
-
-    case "completeMultipartUpload": {
-      return { method: "POST", query: { uploadId: request.uploadId } };
-    }
-
-    case "abortMultipartUpload": {
-      return { method: "DELETE", query: { uploadId: request.uploadId } };
-    }
-
-    default: {
-      const exhaustive: never = request;
-
-      return exhaustive;
-    }
-  }
-};
 
 const uriEscape = (value: string) =>
   encodeURIComponent(value)
@@ -157,7 +115,7 @@ export const presign = Effect.fnUntraced(function* presignRequest(
   );
 
   const date = datetime.slice(0, 8);
-  const scope = `${date}/${signing.region}/${signing.service}/aws4_request`;
+  const scope = `${date}/${signing.region}/s3/aws4_request`;
 
   for (const [name, value] of Object.entries(request.query ?? {})) {
     url.searchParams.set(name, value);
@@ -212,7 +170,7 @@ export const presign = Effect.fnUntraced(function* presignRequest(
 
   const regionKey = yield* hmac(dateKey, signing.region);
 
-  const serviceKey = yield* hmac(regionKey, signing.service);
+  const serviceKey = yield* hmac(regionKey, "s3");
 
   const signingKey = yield* hmac(serviceKey, "aws4_request");
 
@@ -225,7 +183,7 @@ export const presign = Effect.fnUntraced(function* presignRequest(
 
 export const signWithCredentials = (
   options: SignWithCredentialsOptions
-): ((request: S3Request) => Promise<SignedRequest>) => {
+): ((request: S3Request) => Promise<S3SignedRequest>) => {
   const { endpoint, region } = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -292,7 +250,7 @@ export const signWithCredentials = (
     const current = yield* credentials;
 
     const url = yield* presign(
-      { ...current, region, service: "s3" },
+      { ...current, region },
       {
         ...requestOf(request),
         expiresIn: 3600,
@@ -304,5 +262,12 @@ export const signWithCredentials = (
   });
 
   // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the public signer returns Effect's Promise
-  return (request) => Effect.runPromise(sign(request));
+  return (request) =>
+    Effect.runPromise(
+      sign(request).pipe(
+        Effect.catchTag("CredentialsFailure", ({ cause, message }) =>
+          Effect.die(new Error(message, { cause }))
+        )
+      )
+    );
 };

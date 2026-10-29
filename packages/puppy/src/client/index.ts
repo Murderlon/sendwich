@@ -25,7 +25,7 @@ export type {
   S3Request,
   S3UploadContext,
   S3UploadOptions,
-  SignedRequest,
+  S3SignedRequest,
   Transform,
   UploadError,
   UploadFile,

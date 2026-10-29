@@ -286,7 +286,7 @@ export type S3Request =
       readonly uploadId: string;
     };
 
-export interface SignedRequest {
+export interface S3SignedRequest {
   readonly url: string;
   readonly headers?: HeaderRecord;
 }
@@ -302,7 +302,7 @@ export interface S3UploadOptions<Meta, Input> extends RestrictionOptions {
   readonly sign: (
     request: S3Request,
     context: S3UploadContext<Meta, Input>
-  ) => MaybePromise<SignedRequest>;
+  ) => MaybePromise<S3SignedRequest>;
   readonly key?: (
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;

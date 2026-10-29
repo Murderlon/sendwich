@@ -22,15 +22,42 @@ export const restrictionFields = {
   timeout: Schema.optionalKey(atLeastOne),
 };
 
-export const called = <A>(
+type Problem = (detail: string) => UploadFailure;
+
+export function called<A>(
   run: (signal: AbortSignal) => A | Promise<A>,
-  problem: (detail: string) => UploadFailure
-) =>
-  Effect.tryPromise({
+  problem: Problem
+): Effect.Effect<A, UploadFailure>;
+export function called<A, B>(
+  run: (signal: AbortSignal) => B | Promise<B>,
+  problem: Problem,
+  expected: readonly [schema: Schema.Decoder<A>, detail: string]
+): Effect.Effect<A, UploadFailure>;
+export function called<A, B>(
+  run: (signal: AbortSignal) => B | Promise<B>,
+  problem: Problem,
+  expected?: readonly [schema: Schema.Decoder<A>, detail: string]
+) {
+  const answer = Effect.tryPromise({
     catch: (cause) => problem(messageOf(cause)),
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the option may answer with a value or a Promise
     try: (signal) => Promise.resolve(run(signal)),
   });
+
+  if (expected === undefined) {
+    return answer;
+  }
+
+  const [schema, detail] = expected;
+
+  return answer.pipe(
+    Effect.flatMap((value) =>
+      Schema.decodeUnknownEffect(schema)(value).pipe(
+        Effect.mapError(() => problem(detail))
+      )
+    )
+  );
+}
 
 const randomness = Crypto.make({
   digest: () =>

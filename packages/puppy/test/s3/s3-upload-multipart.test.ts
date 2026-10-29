@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { s3Upload } from "puppy/client";
-import type { S3Request, SignedRequest } from "puppy/client";
+import type { S3Request, S3SignedRequest } from "puppy/client";
 
 import { gate, run } from "../client/fixtures.js";
 import { sign, signRequest } from "./backend.js";
@@ -188,7 +188,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
         Effect.gen(function* cancelInParts() {
           const steps: string[] = [];
           const reached = gate<string>();
-          const held = gate<SignedRequest>();
+          const held = gate<S3SignedRequest>();
 
           const uploader = s3Upload({
             key: () => "u3/canceled.mp4",
