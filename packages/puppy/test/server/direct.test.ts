@@ -498,11 +498,11 @@ describe("presign", () => {
       })
   );
 
-  it.effect("is called with the storage as this", () =>
+  it.effect("is called on a class instance with the storage as this", () =>
     Effect.gen(function* classStorage() {
-      const storage = {
-        ...memoryStorage(),
-        host: "signed.example",
+      class SignedHost {
+        readonly host = "signed.example";
+
         // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and Storage.presign answers with a Promise
         presign(key: string): Promise<PresignedUpload> {
           return Promise.resolve({
@@ -510,10 +510,12 @@ describe("presign", () => {
             method: "PUT",
             url: `https://${this.host}/${key}`,
           });
-        },
-      };
+        }
+      }
 
-      const response = yield* authorizeWith(storage);
+      const response = yield* authorizeWith(
+        Object.assign(new SignedHost(), memoryStorage())
+      );
 
       expect(targetUrl(response)).toBe("https://signed.example/avatars/me.png");
     })
