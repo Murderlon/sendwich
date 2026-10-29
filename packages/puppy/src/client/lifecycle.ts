@@ -4,10 +4,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
-import type { FileRejection, RouteConfig } from "#protocol";
-import { lookupType } from "#protocol";
-
-import type { Completion, Plan, Policy } from "./strategy.js";
+import type { FileRejection, Restrictions } from "./restrictions.js";
+import type { Plan } from "./strategy.js";
 import type {
   FileBase,
   Messages,
@@ -17,34 +15,23 @@ import type {
   UploadError,
   UploadFile,
   UploaderSnapshot,
-  UploadProof,
 } from "./types.js";
 
-export type View<Done, Meta, Proof extends UploadProof> = UploadFile<
-  Done,
-  Meta,
-  Proof
->;
+export type View<Done, Meta> = UploadFile<Done, Meta>;
 
-export type Snapshot<Done, Meta, Proof extends UploadProof> = UploaderSnapshot<
-  Done,
-  Meta,
-  Proof
->;
+export type Snapshot<Done, Meta> = UploaderSnapshot<Done, Meta>;
 
 type Status = UploadFile<unknown, unknown>["status"];
 
-export interface Tracked<Done, Meta, Proof extends UploadProof> {
-  readonly view: View<Done, Meta, Proof>;
+export interface Tracked<Done, Meta> {
+  readonly view: View<Done, Meta>;
   readonly file: File;
-  readonly plan: Plan<Done, Proof> | null;
+  readonly plan: Plan<Done> | null;
   readonly started: number;
 }
 
-export interface State<Done, Meta, Proof extends UploadProof> {
-  readonly policy: Policy | null;
-  readonly admitting: readonly string[];
-  readonly files: readonly Tracked<Done, Meta, Proof>[];
+export interface State<Done, Meta> {
+  readonly files: readonly Tracked<Done, Meta>[];
   readonly rejections: readonly Rejection[];
   readonly error: UploadError | null;
 }
@@ -59,18 +46,14 @@ export interface Incoming<Meta> extends Added {
   readonly meta: Partial<Meta>;
 }
 
-export interface Started<Done, Proof extends UploadProof> {
+export interface Started<Done> {
   readonly id: string;
-  readonly plan: Plan<Done, Proof>;
+  readonly plan: Plan<Done>;
 }
 
-export const initial = <Done, Meta, Proof extends UploadProof>(
-  policy: Policy | null
-): State<Done, Meta, Proof> => ({
-  admitting: [],
+export const initial = <Done, Meta>(): State<Done, Meta> => ({
   error: null,
   files: [],
-  policy,
   rejections: [],
 });
 
@@ -89,9 +72,8 @@ const active: ReadonlySet<Status> = new Set([
   "uploading",
 ]);
 
-const isActive = <Done, Meta, Proof extends UploadProof>(
-  view: View<Done, Meta, Proof>
-) => active.has(view.status);
+const isActive = <Done, Meta>(view: View<Done, Meta>) =>
+  active.has(view.status);
 
 const relativePathOf = (file: File): string | null =>
   Predicate.hasProperty(file, "webkitRelativePath") &&
@@ -105,7 +87,7 @@ export const addedOf = (entry: File | DroppedFile): Added =>
     ? entry
     : { file: entry, relativePath: relativePathOf(entry) };
 
-const baseOf = <Done, Meta, Proof extends UploadProof>({
+const baseOf = <Done, Meta>({
   id,
   meta,
   name,
@@ -113,7 +95,7 @@ const baseOf = <Done, Meta, Proof extends UploadProof>({
   relativePath,
   size,
   type,
-}: View<Done, Meta, Proof>): FileBase<Meta> => ({
+}: View<Done, Meta>): FileBase<Meta> => ({
   id,
   meta,
   name,
@@ -124,7 +106,7 @@ const baseOf = <Done, Meta, Proof extends UploadProof>({
 });
 
 const rejectionOf = (
-  config: RouteConfig,
+  restrictions: Restrictions,
   messages: Messages,
   { file, id }: Pick<Incoming<unknown>, "file" | "id">,
   rejection: FileRejection
@@ -142,7 +124,7 @@ const rejectionOf = (
   }
 
   const type = {
-    accept: config.accept.map((rule) => rule.pattern),
+    accept: restrictions.accept,
     file,
     id,
     reason: "type" as const,
@@ -151,11 +133,11 @@ const rejectionOf = (
   return { ...type, message: messages.type(type) };
 };
 
-const edit = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  matches: (tracked: Tracked<Done, Meta, Proof>) => boolean,
-  to: (tracked: Tracked<Done, Meta, Proof>) => Tracked<Done, Meta, Proof>
-): State<Done, Meta, Proof> => {
+const edit = <Done, Meta>(
+  state: State<Done, Meta>,
+  matches: (tracked: Tracked<Done, Meta>) => boolean,
+  to: (tracked: Tracked<Done, Meta>) => Tracked<Done, Meta>
+): State<Done, Meta> => {
   const files = state.files.map((tracked) =>
     matches(tracked) ? to(tracked) : tracked
   );
@@ -167,73 +149,35 @@ const edit = <Done, Meta, Proof extends UploadProof>(
 
 const among =
   (ids: ReadonlySet<string> | null, statuses: readonly Status[]) =>
-  <Done, Meta, Proof extends UploadProof>({
-    view,
-  }: Tracked<Done, Meta, Proof>) =>
+  <Done, Meta>({ view }: Tracked<Done, Meta>) =>
     (ids === null || ids.has(view.id)) && statuses.includes(view.status);
 
 const moveTo =
   (status: "idle" | "preparing" | "queued" | "canceled") =>
-  <Done, Meta, Proof extends UploadProof>(
-    tracked: Tracked<Done, Meta, Proof>
-  ): Tracked<Done, Meta, Proof> => ({
+  <Done, Meta>(tracked: Tracked<Done, Meta>): Tracked<Done, Meta> => ({
     ...tracked,
     plan: null,
     view: { ...baseOf(tracked.view), status },
   });
 
-export const pend = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  token: string
-): State<Done, Meta, Proof> => ({
-  ...state,
-  admitting: [...state.admitting, token],
-});
-
-export const forget = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  token: string
-): State<Done, Meta, Proof> =>
-  state.admitting.includes(token)
-    ? {
-        ...state,
-        admitting: state.admitting.filter((pending) => pending !== token),
-      }
-    : state;
-
-export const failAdd = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  token: string,
-  error: UploadError
-): State<Done, Meta, Proof> =>
-  state.admitting.includes(token) ? { ...forget(state, token), error } : state;
-
-export const admit = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  token: string,
-  policy: Policy,
+export const admit = <Done, Meta>(
+  state: State<Done, Meta>,
+  restrictions: Restrictions,
   messages: Messages,
   incoming: readonly Incoming<Meta>[],
   checkNow: boolean
-): State<Done, Meta, Proof> => {
-  if (!state.admitting.includes(token)) {
-    return state;
-  }
-
-  const { config } = policy;
+): State<Done, Meta> => {
+  const maxFiles = restrictions.maxFiles ?? Number.POSITIVE_INFINITY;
 
   const [passed, refused] = checkNow
     ? Array.partition(incoming, (entry) =>
-        Result.mapError(policy.check(entry.file), (rejection) =>
-          rejectionOf(config, messages, entry, rejection)
+        Result.mapError(restrictions.check(entry.file), (rejection) =>
+          rejectionOf(restrictions, messages, entry, rejection)
         ).pipe(Result.map(() => entry))
       )
     : [incoming, []];
 
-  const slots =
-    config.maxFiles === 1
-      ? 1
-      : Math.max(0, config.maxFiles - state.files.length);
+  const slots = maxFiles === 1 ? 1 : Math.max(0, maxFiles - state.files.length);
 
   const accepted = passed.slice(0, slots);
 
@@ -241,21 +185,21 @@ export const admit = <Done, Meta, Proof extends UploadProof>(
     const count = {
       file,
       id,
-      maxFiles: config.maxFiles,
+      maxFiles,
       reason: "count" as const,
     };
 
     return { ...count, message: messages.count(count) };
   });
 
-  const replace = config.maxFiles === 1 && accepted.length > 0;
+  const replace = maxFiles === 1 && accepted.length > 0;
 
   return {
-    ...forget(state, token),
+    ...state,
     files: [
       ...(replace ? [] : state.files),
       ...accepted.map(
-        ({ file, id, meta, relativePath }): Tracked<Done, Meta, Proof> => ({
+        ({ file, id, meta, relativePath }): Tracked<Done, Meta> => ({
           file,
           plan: null,
           started: 0,
@@ -276,25 +220,25 @@ export const admit = <Done, Meta, Proof extends UploadProof>(
   };
 };
 
-export const prepared = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  policy: Policy,
+export const prepared = <Done, Meta>(
+  state: State<Done, Meta>,
+  restrictions: Restrictions,
   messages: Messages,
   id: string,
   file: File
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   Option.match(
     Array.findFirst(state.files, among(new Set([id]), ["preparing"])),
     {
       onNone: () => state,
       onSome: (target) =>
-        Result.match(policy.check(file), {
+        Result.match(restrictions.check(file), {
           onFailure: (rejection) => ({
             ...state,
             files: state.files.filter((tracked) => tracked !== target),
             rejections: [
               ...state.rejections,
-              rejectionOf(policy.config, messages, { file, id }, rejection),
+              rejectionOf(restrictions, messages, { file, id }, rejection),
             ],
           }),
           onSuccess: () =>
@@ -317,16 +261,14 @@ export const prepared = <Done, Meta, Proof extends UploadProof>(
     }
   );
 
-export const queueable = <Done, Meta, Proof extends UploadProof>(
-  view: View<Done, Meta, Proof>
-) =>
+export const queueable = <Done, Meta>(view: View<Done, Meta>) =>
   view.status === "idle" ||
   (view.status === "failed" && view.error.code !== "transform");
 
-export const queue = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const queue = <Done, Meta>(
+  state: State<Done, Meta>,
   ids: ReadonlySet<string>
-): State<Done, Meta, Proof> => {
+): State<Done, Meta> => {
   const next = edit(
     state,
     ({ view }) => ids.has(view.id) && queueable(view),
@@ -336,26 +278,26 @@ export const queue = <Done, Meta, Proof extends UploadProof>(
   return next === state ? state : { ...next, error: null };
 };
 
-export const unqueue = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const unqueue = <Done, Meta>(
+  state: State<Done, Meta>,
   ids: ReadonlySet<string>
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   edit(
     state,
     (tracked) => among(ids, ["queued"])(tracked) && tracked.plan === null,
     moveTo("idle")
   );
 
-export const refuseBatch = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const refuseBatch = <Done, Meta>(
+  state: State<Done, Meta>,
   ids: ReadonlySet<string>,
   error: UploadError
-): State<Done, Meta, Proof> => ({ ...unqueue(state, ids), error });
+): State<Done, Meta> => ({ ...unqueue(state, ids), error });
 
-export const planned = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  plans: ReadonlyMap<string, Plan<Done, Proof>>
-): State<Done, Meta, Proof> =>
+export const planned = <Done, Meta>(
+  state: State<Done, Meta>,
+  plans: ReadonlyMap<string, Plan<Done>>
+): State<Done, Meta> =>
   edit(
     state,
     (tracked) =>
@@ -383,11 +325,11 @@ const progressOf = (loaded: number, total: number, elapsed: number) =>
     elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0
   );
 
-export const pump = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const pump = <Done, Meta>(
+  state: State<Done, Meta>,
   concurrency: number,
   now: number
-): readonly [State<Done, Meta, Proof>, readonly Started<Done, Proof>[]] => {
+): readonly [State<Done, Meta>, readonly Started<Done>[]] => {
   const uploading = state.files.filter(
     ({ view }) => view.status === "uploading"
   ).length;
@@ -418,11 +360,11 @@ export const pump = <Done, Meta, Proof extends UploadProof>(
   ];
 };
 
-export const progressed = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const progressed = <Done, Meta>(
+  state: State<Done, Meta>,
   loaded: ReadonlyMap<string, number>,
   now: number
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   edit(
     state,
     ({ view }) =>
@@ -442,73 +384,68 @@ export const progressed = <Done, Meta, Proof extends UploadProof>(
     })
   );
 
-export const complete = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const complete = <Done, Meta>(
+  state: State<Done, Meta>,
   id: string,
-  done: Completion<Done, Proof>
-): State<Done, Meta, Proof> =>
+  result: Done
+): State<Done, Meta> =>
   edit(state, among(new Set([id]), ["uploading"]), (tracked) => ({
     ...tracked,
     plan: null,
-    view: { ...baseOf(tracked.view), ...done, status: "complete" },
+    view: { ...baseOf(tracked.view), result, status: "complete" },
   }));
 
-export const fail = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const fail = <Done, Meta>(
+  state: State<Done, Meta>,
   id: string,
   error: UploadError,
   attempts: number
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
     ...tracked,
     plan: null,
     view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
   }));
 
-export const cancel = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const cancel = <Done, Meta>(
+  state: State<Done, Meta>,
   ids: ReadonlySet<string> | null
-): State<Done, Meta, Proof> => {
-  const next = edit(
+): State<Done, Meta> =>
+  edit(
     state,
     among(ids, ["preparing", "queued", "uploading"]),
     moveTo("canceled")
   );
 
-  return ids === null && next.admitting.length > 0
-    ? { ...next, admitting: [] }
-    : next;
-};
-
-export const remove = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const remove = <Done, Meta>(
+  state: State<Done, Meta>,
   id: string
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   state.files.some(({ view }) => view.id === id)
     ? { ...state, files: state.files.filter(({ view }) => view.id !== id) }
     : state;
 
-export const previewed = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const previewed = <Done, Meta>(
+  state: State<Done, Meta>,
   id: string,
   url: string
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   edit(
     state,
     ({ view }) => view.id === id && view.preview === null,
     (tracked) => ({ ...tracked, view: { ...tracked.view, preview: url } })
   );
 
-export const previewsOf = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>
+export const previewsOf = <Done, Meta>(
+  state: State<Done, Meta>
 ): ReadonlySet<string> =>
   new Set(state.files.flatMap(({ view }) => view.preview ?? []));
 
-export const setMeta = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const setMeta = <Done, Meta>(
+  state: State<Done, Meta>,
   id: string,
   meta: Partial<Meta>
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   edit(
     state,
     ({ view }) => view.id === id,
@@ -518,10 +455,10 @@ export const setMeta = <Done, Meta, Proof extends UploadProof>(
     })
   );
 
-export const dismissRejection = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
+export const dismissRejection = <Done, Meta>(
+  state: State<Done, Meta>,
   id?: string
-): State<Done, Meta, Proof> =>
+): State<Done, Meta> =>
   state.rejections.some((rejection) => id === undefined || rejection.id === id)
     ? {
         ...state,
@@ -532,32 +469,14 @@ export const dismissRejection = <Done, Meta, Proof extends UploadProof>(
       }
     : state;
 
-export const failBatch = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  error: UploadError
-): State<Done, Meta, Proof> => ({
-  ...state,
-  error,
-});
-
-export const configured = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  policy: Policy
-): State<Done, Meta, Proof> => ({
-  ...state,
-  error: null,
-  policy,
-});
-
-export const reset = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>
-): State<Done, Meta, Proof> =>
+export const reset = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> =>
   state.files.length === 0 &&
   state.rejections.length === 0 &&
-  state.error === null &&
-  state.admitting.length === 0
+  state.error === null
     ? state
-    : initial(state.policy);
+    : initial();
 
 interface Share {
   readonly loaded: number;
@@ -565,9 +484,7 @@ interface Share {
   readonly total: number;
 }
 
-const counted = <Done, Meta, Proof extends UploadProof>(
-  view: View<Done, Meta, Proof>
-): Share => {
+const counted = <Done, Meta>(view: View<Done, Meta>): Share => {
   switch (view.status) {
     case "queued": {
       return { loaded: 0, rate: 0, total: view.size };
@@ -598,8 +515,8 @@ const counted = <Done, Meta, Proof extends UploadProof>(
   }
 };
 
-const aggregate = <Done, Meta, Proof extends UploadProof>(
-  views: readonly View<Done, Meta, Proof>[]
+const aggregate = <Done, Meta>(
+  views: readonly View<Done, Meta>[]
 ): Progress => {
   let loaded = 0;
   let total = 0;
@@ -622,9 +539,9 @@ const sameProgress = (left: Progress, right: Progress) =>
   left.bytesPerSecond === right.bytesPerSecond &&
   left.eta === right.eta;
 
-const statusOf = <Done, Meta, Proof extends UploadProof>(
-  views: readonly View<Done, Meta, Proof>[]
-): Snapshot<Done, Meta, Proof>["status"] => {
+const statusOf = <Done, Meta>(
+  views: readonly View<Done, Meta>[]
+): Snapshot<Done, Meta>["status"] => {
   if (views.some(isActive)) {
     return "busy";
   }
@@ -634,61 +551,54 @@ const statusOf = <Done, Meta, Proof extends UploadProof>(
     : "complete";
 };
 
-const configOf = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>
-): RouteConfig | null => state.policy?.config ?? null;
-
-export const sameView = <Done, Meta, Proof extends UploadProof>(
-  left: State<Done, Meta, Proof>,
-  right: State<Done, Meta, Proof>
+export const sameView = <Done, Meta>(
+  left: State<Done, Meta>,
+  right: State<Done, Meta>
 ) =>
-  left.policy === right.policy &&
   left.files === right.files &&
   left.rejections === right.rejections &&
   left.error === right.error;
 
-const acceptOf = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  sourceAccept: readonly string[] | null,
-  previous: Snapshot<Done, Meta, Proof> | null
-): readonly string[] => {
-  if (sourceAccept !== null) {
-    return sourceAccept;
-  }
+export interface Declared {
+  readonly accept: readonly string[];
+  readonly maxFiles: number | null;
+}
 
-  const config = configOf(state);
-
-  if (previous !== null && previous.config === config) {
-    return previous.accept;
-  }
-
-  return config?.accept.map(({ pattern }) => pattern) ?? [];
-};
-
-export const snapshotOf = <Done, Meta, Proof extends UploadProof>(
-  state: State<Done, Meta, Proof>,
-  previous: Snapshot<Done, Meta, Proof> | null,
-  sourceAccept: readonly string[] | null
-): Snapshot<Done, Meta, Proof> => {
+export const snapshotOf = <Done, Meta>(
+  state: State<Done, Meta>,
+  previous: Snapshot<Done, Meta> | null,
+  { accept, maxFiles }: Declared
+): Snapshot<Done, Meta> => {
   const files = state.files.map(({ view }) => view);
   const progress = aggregate(files);
 
   return {
-    accept: acceptOf(state, sourceAccept, previous),
-    config: configOf(state),
+    accept,
     error: state.error,
     files,
+    maxFiles,
     progress:
       previous !== null && sameProgress(previous.progress, progress)
         ? previous.progress
         : progress,
-    refs: files.flatMap((view) =>
-      view.status === "complete" && view.ref !== null ? [view.ref] : []
-    ),
     rejections: state.rejections,
     status: statusOf(files),
   };
 };
+
+const extensions = new Map([
+  ["application/pdf", ".pdf"],
+  ["audio/mpeg", ".mp3"],
+  ["audio/wav", ".wav"],
+  ["image/avif", ".avif"],
+  ["image/gif", ".gif"],
+  ["image/jpeg", ".jpg"],
+  ["image/png", ".png"],
+  ["image/svg+xml", ".svg"],
+  ["image/webp", ".webp"],
+  ["text/plain", ".txt"],
+  ["video/mp4", ".mp4"],
+]);
 
 export const asFile = (previous: File, output: File | Blob): File => {
   if (output instanceof File) {
@@ -697,12 +607,13 @@ export const asFile = (previous: File, output: File | Blob): File => {
 
   const stem = previous.name.replace(/\.[^.]*$/u, "");
 
+  const ext = extensions.get(
+    (output.type.split(";", 1)[0] ?? "").trim().toLowerCase()
+  );
+
   return new File(
     [output],
-    Option.match(lookupType(output.type), {
-      onNone: () => previous.name,
-      onSome: (known) => `${stem}${known.ext}`,
-    }),
+    ext === undefined ? previous.name : `${stem}${ext}`,
     { type: output.type }
   );
 };

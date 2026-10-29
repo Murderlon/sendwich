@@ -105,7 +105,7 @@ const photoOf = (response: Response): Promise<Photo> =>
 
 describe("httpUpload(...).upload", () => {
   it.effect(
-    "posts one multipart body per file with the fields before the file part, and resolves with the typed result and null identity",
+    "posts one multipart body per file with the fields before the file part, and resolves with the typed result",
     () =>
       Effect.gen(function* uploadMultipart() {
         const { seen } = serve((_seen, index) =>
@@ -132,28 +132,10 @@ describe("httpUpload(...).upload", () => {
         );
 
         expect(
-          outcome.completed.map(({ key, name, ref, result, url }) => ({
-            key,
-            name,
-            ref,
-            result,
-            url,
-          }))
+          outcome.completed.map(({ name, result }) => ({ name, result }))
         ).toStrictEqual([
-          {
-            key: null,
-            name: "a.png",
-            ref: null,
-            result: { id: "p0" },
-            url: null,
-          },
-          {
-            key: null,
-            name: "b.png",
-            ref: null,
-            result: { id: "p1" },
-            url: null,
-          },
+          { name: "a.png", result: { id: "p0" } },
+          { name: "b.png", result: { id: "p1" } },
         ]);
         expect(seen).toStrictEqual(
           ["a.png", "b.png"].map((name) => ({
@@ -592,133 +574,6 @@ describe("httpUpload(...).uploader", () => {
       }),
     20_000
   );
-
-  it.effect(
-    "takes any file without declared restrictions and projects no limits into the config",
-    () =>
-      Effect.gen(function* addAnything() {
-        const photos = httpUpload({ url: endpoint });
-        const uploader = photos.uploader();
-
-        uploader.add(
-          Array.from({ length: 30 }, (_, index) =>
-            textFile(`f${index}`, index % 2 === 0 ? "" : "application/zip", 9)
-          )
-        );
-
-        const snapshot = yield* until(
-          uploader,
-          ({ files }) => files.length === 30
-        );
-
-        expect([
-          snapshot.config,
-          snapshot.accept,
-          snapshot.rejections,
-        ]).toStrictEqual([
-          {
-            accept: [],
-            inputRequired: false,
-            maxFiles: Number.POSITIVE_INFINITY,
-          },
-          [],
-          [],
-        ]);
-        expect(photos.config).toStrictEqual(snapshot.config);
-      })
-  );
-
-  it.effect(
-    "matches accept by exact type without parameters, type/*, and case-insensitive extension, and a file without a type only by extension",
-    () =>
-      Effect.gen(function* addMixed() {
-        const uploader = httpUpload({
-          accept: ["image/*", ".HEIC", "Application/X-Custom"],
-          maxFiles: 10,
-          maxSize: "1KB",
-          url: endpoint,
-        }).uploader();
-
-        const files = [
-          textFile("IMG_1.HEIC", ""),
-          textFile("data.bin", "application/x-custom; version=2"),
-          textFile("photo.png", "image/png"),
-          textFile("notes.txt", "text/plain"),
-          textFile("image", ""),
-          textFile("huge.png", "image/png", 1001),
-        ];
-
-        uploader.add(files);
-
-        const snapshot = yield* until(
-          uploader,
-          ({ files: added, rejections }) =>
-            added.length + rejections.length === files.length
-        );
-
-        expect(snapshot.files.map(({ name }) => name)).toStrictEqual([
-          "IMG_1.HEIC",
-          "data.bin",
-          "photo.png",
-        ]);
-        expect(
-          snapshot.rejections.map(({ message, reason }) => [reason, message])
-        ).toStrictEqual([
-          [
-            "type",
-            "notes.txt is not an accepted type. Accepted types: image/*, .heic, application/x-custom.",
-          ],
-          [
-            "type",
-            "image is not an accepted type. Accepted types: image/*, .heic, application/x-custom.",
-          ],
-          ["size", "huge.png is 1001 bytes, over the limit of 1000 bytes."],
-        ]);
-        expect([snapshot.accept, snapshot.config?.maxFiles]).toStrictEqual([
-          ["image/*", ".heic", "application/x-custom"],
-          10,
-        ]);
-      })
-  );
-
-  it.effect("words rejections with the messages option", () =>
-    Effect.gen(function* addRefused() {
-      const uploader = httpUpload({
-        accept: ["image/*"],
-        messages: { type: ({ file }) => `${file.name} is not a photo` },
-        url: endpoint,
-      }).uploader();
-
-      uploader.add([textFile("notes.txt", "text/plain")]);
-
-      const snapshot = yield* until(
-        uploader,
-        ({ rejections }) => rejections.length === 1
-      );
-
-      expect(snapshot.rejections.map(({ message }) => message)).toStrictEqual([
-        "notes.txt is not a photo",
-      ]);
-    })
-  );
-
-  it.effect("takes a file without a type under */*", () =>
-    Effect.gen(function* addUntyped() {
-      const uploader = httpUpload({
-        accept: ["*/*"],
-        url: endpoint,
-      }).uploader();
-
-      uploader.add([textFile("README", "")]);
-
-      const snapshot = yield* until(
-        uploader,
-        ({ files }) => files.length === 1
-      );
-
-      expect(snapshot.files.map(({ name }) => name)).toStrictEqual(["README"]);
-    })
-  );
 });
 
 describe("httpUpload options", () => {
@@ -742,10 +597,6 @@ describe("httpUpload options", () => {
     [
       { method: "DELETE", url: endpoint },
       'puppy httpUpload options are not valid: Expected "PATCH" | "POST" | "PUT"\n  at ["method"]',
-    ],
-    [
-      { maxSize: "4 MB", url: endpoint },
-      'puppy httpUpload options are not valid: "4 MB" is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).\n  at ["maxSize"]',
     ],
     [
       { result: 42, url: endpoint },

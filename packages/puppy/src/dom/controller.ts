@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { Uploader, UploadProof } from "puppy/client";
+import type { Uploader } from "puppy/client";
 
 import { droppedFiles } from "./drop.js";
 
@@ -13,7 +13,7 @@ export interface DropzoneOptions {
 }
 
 export type DropzoneUploader = Pick<
-  Uploader<unknown, unknown, UploadProof>,
+  Uploader<unknown, unknown>,
   "add" | "getSnapshot" | "subscribe"
 >;
 
@@ -102,9 +102,9 @@ export interface PickerOptions {
 }
 
 const pickerOf = (uploader: DropzoneUploader) => {
-  const { accept, config } = uploader.getSnapshot();
+  const { accept, maxFiles } = uploader.getSnapshot();
 
-  return { accept: accept.join(","), multiple: config?.maxFiles !== 1 };
+  return { accept: accept.join(","), multiple: maxFiles !== 1 };
 };
 
 export const openPicker = (

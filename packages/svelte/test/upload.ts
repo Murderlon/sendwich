@@ -24,6 +24,6 @@ export const attachments = httpUpload<
 type Store = ReturnType<typeof attachments.uploader>;
 
 export type AttachmentsUploader =
-  Store extends Uploader<infer Result, infer Meta, infer Proof>
-    ? BoundUploader<Result, Meta, Proof>
+  Store extends Uploader<infer Result, infer Meta>
+    ? BoundUploader<Result, Meta>
     : never;

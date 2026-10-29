@@ -1,6 +1,6 @@
 export { httpUpload } from "./http-upload.js";
 
-export type { ErrorHint, RouteConfig } from "#protocol";
+export type { Size } from "./restrictions.js";
 
 export type {
   BoundUploader,
@@ -19,7 +19,6 @@ export type {
   UploadError,
   UploadFile,
   UploadHandle,
-  UploadProof,
   UploadResult,
   Uploader,
   UploaderSnapshot,

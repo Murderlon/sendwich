@@ -25,53 +25,42 @@ type NoMeta = Readonly<Record<string, never>>;
 
 type DataOf<Error> = Extract<Error, { readonly data: unknown }>["data"];
 
-declare const verified: UploadHandle<Photo, Caption, undefined, "verified">;
+declare const photos: UploadHandle<Photo, Caption, undefined>;
 
-declare const unverified: UploadHandle<Photo, Caption, undefined, "unverified">;
-
-declare const albums: UploadHandle<Photo, Caption, Album, "unverified">;
+declare const albums: UploadHandle<Photo, Caption, Album>;
 
 const url = "https://api.example.com/photos";
 
-describe("proof", () => {
-  it("gives a verified file a string key and ref and unknown error data", () => {
-    expectTypeOf<
-      CompletedFile<Photo, Caption>["key"]
-    >().toEqualTypeOf<string>();
-    expectTypeOf<
-      CompletedFile<Photo, Caption>["ref"]
-    >().toEqualTypeOf<string>();
-    expectTypeOf<DataOf<UploadError>>().toBeUnknown();
-  });
-
-  it("gives an unverified file null identity and unknown error data, through the uploader and the one-shot result", () => {
-    type Options = NonNullable<Parameters<typeof unverified.uploader>[0]>;
+describe("httpUpload's handle", () => {
+  it("types a completed file by its result alone, and refusal data as unknown, through the uploader and the one-shot result", () => {
+    type Options = NonNullable<Parameters<typeof photos.uploader>[0]>;
 
     type Completed = Parameters<NonNullable<Options["onFileComplete"]>>[0];
 
-    expectTypeOf<Completed["key"]>().toEqualTypeOf<null>();
-    expectTypeOf<Completed["ref"]>().toEqualTypeOf<null>();
-    expectTypeOf<Completed["url"]>().toEqualTypeOf<null>();
-    expectTypeOf<DataOf<FailedFile<Caption>["error"]>>().toBeUnknown();
-    expectTypeOf<ReturnType<typeof unverified.uploader>>().toEqualTypeOf<
-      Uploader<Photo, Caption, "unverified">
+    expectTypeOf<Completed>().toEqualTypeOf<CompletedFile<Photo, Caption>>();
+    expectTypeOf<keyof Completed>().toEqualTypeOf<
+      | "id"
+      | "meta"
+      | "name"
+      | "preview"
+      | "relativePath"
+      | "result"
+      | "size"
+      | "status"
+      | "type"
     >();
-    expectTypeOf<ReturnType<typeof unverified.upload>>().toEqualTypeOf<
-      Promise<UploadResult<Photo, Caption, "unverified">>
+    expectTypeOf<Completed["result"]>().toEqualTypeOf<Photo>();
+    expectTypeOf<DataOf<UploadError>>().toBeUnknown();
+    expectTypeOf<FailedFile<Caption>["error"]>().toEqualTypeOf<UploadError>();
+    expectTypeOf<ReturnType<typeof photos.uploader>>().toEqualTypeOf<
+      Uploader<Photo, Caption>
+    >();
+    expectTypeOf<ReturnType<typeof photos.upload>>().toEqualTypeOf<
+      Promise<UploadResult<Photo, Caption>>
     >();
   });
 
-  it("takes a config option only on a verified uploader", () => {
-    const config = { accept: [], inputRequired: false, maxFiles: 1 };
-
-    expectTypeOf<typeof verified.uploader>().toBeCallableWith({ config });
-    // @ts-expect-error -- a standalone handle declares its restrictions itself, so its uploader takes no config.
-    expectTypeOf<typeof unverified.uploader>().toBeCallableWith({ config });
-  });
-});
-
-describe("required input", () => {
-  it("keeps the options argument and its input property required", () => {
+  it("keeps the options argument and its input property required when the handle takes input", () => {
     expectTypeOf<(typeof albums)["uploader"]>().toBeCallableWith({
       input: () => ({ albumId: "a1" }),
     });
@@ -83,7 +72,7 @@ describe("required input", () => {
     });
     // @ts-expect-error -- the handle's input is required on one-shot uploads too.
     expectTypeOf<(typeof albums)["upload"]>().toBeCallableWith([]);
-    expectTypeOf<(typeof unverified)["upload"]>().toBeCallableWith([]);
+    expectTypeOf<(typeof photos)["upload"]>().toBeCallableWith([]);
   });
 });
 
@@ -94,11 +83,9 @@ describe("httpUpload", () => {
         result: (response: Response) => response.headers.get("location"),
         url,
       })
-    ).toEqualTypeOf<
-      UploadHandle<string | null, NoMeta, undefined, "unverified">
-    >();
+    ).toEqualTypeOf<UploadHandle<string | null, NoMeta, undefined>>();
     expectTypeOf(httpUpload({ url })).toEqualTypeOf<
-      UploadHandle<unknown, NoMeta, undefined, "unverified">
+      UploadHandle<unknown, NoMeta, undefined>
     >();
   });
 

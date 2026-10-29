@@ -35,17 +35,14 @@ describe("httpUpload(...).upload", () => {
         expect(result).toStrictEqual({
           completed: ["a.png", "b.png"].map((name, index) => ({
             id: `file-${index}`,
-            key: null,
             meta: {},
             name,
             preview: null,
-            ref: null,
             relativePath: index === 0 ? "trip/day-1/a.png" : null,
             result: { name },
             size: 12,
             status: "complete",
             type: "image/png",
-            url: null,
           })),
           error: null,
           failed: [],

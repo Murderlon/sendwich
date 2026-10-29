@@ -229,14 +229,14 @@ describe("@puppy/svelte", () => {
   );
 
   it.live(
-    "exposes the snapshot with its config and the commands, never destroy",
+    "exposes the snapshot with its declared limits and the commands, never destroy",
     () =>
       Effect.gen(function* exposedUploader() {
         const { component, uploader } = mounted();
 
         expect([
-          uploader.config?.maxFiles,
-          uploader.config === uploader.getSnapshot().config,
+          uploader.maxFiles,
+          uploader.maxFiles === uploader.getSnapshot().maxFiles,
           "destroy" in uploader,
           uploader.accept,
         ]).toStrictEqual([10, true, false, ["image/*", "application/pdf"]]);

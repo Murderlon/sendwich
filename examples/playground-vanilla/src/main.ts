@@ -1,21 +1,13 @@
 import { httpUpload } from "puppy/client";
-import type { UploadFile, Uploader, UploadProof } from "puppy/client";
+import type { UploadFile, Uploader } from "puppy/client";
 import { dropzone, fileInput, openPicker } from "puppy/dom";
 import { resizeImage } from "puppy/image";
 
 type NoMeta = Readonly<Record<string, never>>;
 
-type PlaygroundUploader<Result, Proof extends UploadProof> = Uploader<
-  Result,
-  NoMeta,
-  Proof
->;
+type PlaygroundUploader<Result> = Uploader<Result, NoMeta>;
 
-type Listed<Result, Proof extends UploadProof> = UploadFile<
-  Result,
-  NoMeta,
-  Proof
->;
+type Listed<Result> = UploadFile<Result, NoMeta>;
 
 const byId = <E extends HTMLElement>(
   id: string,
@@ -48,9 +40,7 @@ const button = (text: string, onClick: () => void) => {
   return created;
 };
 
-const statusOf = <Result, Proof extends UploadProof>(
-  file: Listed<Result, Proof>
-) => {
+const statusOf = <Result>(file: Listed<Result>) => {
   if (file.status === "uploading") {
     return `uploading ${file.progress.percent}%`;
   }
@@ -74,9 +64,9 @@ const previewOf = (url: string) => {
   return image;
 };
 
-const itemOf = <Result, Proof extends UploadProof>(
-  uploader: PlaygroundUploader<Result, Proof>,
-  file: Listed<Result, Proof>
+const itemOf = <Result>(
+  uploader: PlaygroundUploader<Result>,
+  file: Listed<Result>
 ) => {
   const item = document.createElement("li");
 
@@ -111,10 +101,7 @@ const itemOf = <Result, Proof extends UploadProof>(
   return item;
 };
 
-const render = <Result, Proof extends UploadProof>(
-  uploader: PlaygroundUploader<Result, Proof>,
-  name: string
-) => {
+const render = <Result>(uploader: PlaygroundUploader<Result>, name: string) => {
   const list = byId(`${name}-files`, HTMLElement);
   const alerts = byId(`${name}-rejections`, HTMLElement);
 

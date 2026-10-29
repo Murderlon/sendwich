@@ -728,6 +728,49 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "starts from a snapshot with the handle's restrictions, and sends nothing until upload",
+    () =>
+      Effect.gen(function* firstSnapshot() {
+        const backend = receiver();
+        const uploader = gallery().uploader();
+        const first = uploader.getSnapshot();
+
+        const views: number[] = [];
+
+        uploader.subscribe(({ files }) => {
+          views.push(files.length);
+        });
+        yield* quiet;
+
+        expect([
+          first,
+          uploader.getSnapshot(),
+          views,
+          backend.sent,
+        ]).toStrictEqual([
+          {
+            accept: ["image/png"],
+            error: null,
+            files: [],
+            maxFiles: 3,
+            progress: {
+              bytesPerSecond: 0,
+              eta: null,
+              loaded: 0,
+              percent: 0,
+              total: 0,
+            },
+            rejections: [],
+            status: "idle",
+          },
+          first,
+          [],
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
     "lists sourceAccept as the picker's accept, else the handle's accept, from the first snapshot",
     () =>
       Effect.sync(() => {

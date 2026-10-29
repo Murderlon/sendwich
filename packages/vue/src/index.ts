@@ -1,4 +1,4 @@
-import type { BoundUploader, Uploader, UploadProof } from "puppy/client";
+import type { BoundUploader, Uploader } from "puppy/client";
 import type {
   Dropzone,
   DropzoneOptions,
@@ -44,26 +44,21 @@ export interface VueDropzone {
   readonly open: () => void;
 }
 
-export function useUploader<
-  Arguments extends readonly unknown[],
-  Result,
-  Meta,
-  Proof extends UploadProof,
->(
+export function useUploader<Arguments extends readonly unknown[], Result, Meta>(
   route: {
-    readonly uploader: (...options: Arguments) => Uploader<Result, Meta, Proof>;
+    readonly uploader: (...options: Arguments) => Uploader<Result, Meta>;
   },
   ...options: VueArguments<Arguments>
-): BoundUploader<Result, Meta, Proof>;
+): BoundUploader<Result, Meta>;
 
 export function useUploader<Input>(
   route: {
     readonly uploader: (options: {
       readonly input: () => Input | undefined;
-    }) => Uploader<unknown, unknown, UploadProof>;
+    }) => Uploader<unknown, unknown>;
   },
   options: { readonly input?: MaybeRefOrGetter<Input> } = {}
-): BoundUploader<unknown, unknown, UploadProof> {
+): BoundUploader<unknown, unknown> {
   const store = route.uploader({
     ...options,
     input: () => toValue(options.input),
@@ -75,13 +70,12 @@ export function useUploader<Input>(
     accept: toRef(() => snapshot.value.accept),
     add: store.add,
     cancel: store.cancel,
-    config: toRef(() => snapshot.value.config),
     dismissRejection: store.dismissRejection,
     error: toRef(() => snapshot.value.error),
     files: toRef(() => snapshot.value.files),
     getSnapshot: store.getSnapshot,
+    maxFiles: toRef(() => snapshot.value.maxFiles),
     progress: toRef(() => snapshot.value.progress),
-    refs: toRef(() => snapshot.value.refs),
     rejections: toRef(() => snapshot.value.rejections),
     remove: store.remove,
     reset: store.reset,

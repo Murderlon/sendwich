@@ -22,28 +22,20 @@ type Finding = readonly [rule: string, line: number];
 
 const fixtures = new Map<string, string>([
   [
-    "packages/puppy/src/protocol/client-import.ts",
-    'import { x } from "puppy/client";\nexport { x };\n',
+    "packages/puppy/src/client/global-this.ts",
+    "export const page = globalThis.location;\n",
   ],
   [
-    "packages/puppy/src/protocol/window.ts",
-    "export const href = window.location.href;\n",
-  ],
-  [
-    "packages/puppy/src/protocol/global-this.ts",
-    "export const read = () => globalThis.document;\n",
-  ],
-  [
-    "packages/puppy/src/protocol/types-only.ts",
+    "packages/puppy/src/client/types-only.ts",
     "export type Target = HTMLElement;\n",
   ],
   [
-    "packages/puppy/src/protocol/shadowed.ts",
+    "packages/puppy/src/client/shadowed.ts",
     "const document = { title: 1 };\nexport const title = document.title;\n",
   ],
   [
-    "packages/puppy/src/client/protocol-ok.ts",
-    'import { x } from "#protocol";\nexport { x };\n',
+    "packages/puppy/src/dom/image-import.ts",
+    'import { resizeImage } from "puppy/image";\nexport { resizeImage };\n',
   ],
   [
     "packages/puppy/src/client/react-import.ts",
@@ -110,10 +102,6 @@ const fixtures = new Map<string, string>([
     'import { httpUpload } from "puppy/client";\nexport { httpUpload };\n',
   ],
   [
-    "packages/puppy/src/dom/protocol.ts",
-    'import { x } from "#protocol";\nexport { x };\n',
-  ],
-  [
     "packages/puppy/src/dom/document.ts",
     "export const body = document.body;\n",
   ],
@@ -137,12 +125,10 @@ const fixtures = new Map<string, string>([
 ]);
 
 const expected = new Map<string, readonly Finding[]>([
-  ["packages/puppy/src/protocol/client-import.ts", [["zone-imports", 1]]],
-  ["packages/puppy/src/protocol/window.ts", [["browser-globals", 1]]],
-  ["packages/puppy/src/protocol/global-this.ts", [["browser-globals", 1]]],
-  ["packages/puppy/src/protocol/types-only.ts", []],
-  ["packages/puppy/src/protocol/shadowed.ts", []],
-  ["packages/puppy/src/client/protocol-ok.ts", []],
+  ["packages/puppy/src/client/global-this.ts", [["browser-globals", 1]]],
+  ["packages/puppy/src/client/types-only.ts", []],
+  ["packages/puppy/src/client/shadowed.ts", []],
+  ["packages/puppy/src/dom/image-import.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/client/react-import.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/client/image-import.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/client/self-import.ts", [["zone-imports", 1]]],
@@ -159,7 +145,6 @@ const expected = new Map<string, readonly Finding[]>([
   ["packages/puppy/src/image/dynamic-import.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/dom/relative-escape.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/dom/public-client.ts", []],
-  ["packages/puppy/src/dom/protocol.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/dom/document.ts", []],
   ["packages/puppy/src/utils.ts", [["known-zone", 1]]],
   ["packages/react/src/react-ok.ts", []],

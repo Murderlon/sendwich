@@ -22,15 +22,11 @@ export interface Upload {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: File | FormData;
   readonly credentials: Credentials;
-  readonly stream: boolean;
   readonly stall: Option.Option<number>;
   readonly onLoaded: (loaded: number) => void;
 }
 
-export interface TransportPort {
-  readonly send: (request: Request) => Effect.Effect<Reply, UploadFailure>;
-  readonly upload: (upload: Upload) => Effect.Effect<Reply, UploadFailure>;
-}
+export type Transport = (upload: Upload) => Effect.Effect<Reply, UploadFailure>;
 
 type Fetch = (request: Request) => Promise<Response>;
 
@@ -80,40 +76,12 @@ const send =
       )
     );
 
-const countedBody = (body: File, onLoaded: (loaded: number) => void) => {
-  let loaded = 0;
-
-  return Stream.fromReadableStream({
-    evaluate: (): ReadableStream<Uint8Array> => body.stream(),
-    onError: () => networkFailure,
-  }).pipe(
-    Stream.tap((chunk) =>
-      Effect.sync(() => {
-        loaded += chunk.byteLength;
-        onLoaded(loaded);
-      })
-    ),
-    Stream.toReadableStream()
-  );
-};
-
-type StreamingInit = RequestInit & { readonly duplex: "half" };
-
 const fetchUpload =
   (fetcher: Fetch) =>
-  ({ body, credentials, headers, method, onLoaded, stream, url }: Upload) =>
-    Effect.suspend(() => {
-      const init: StreamingInit = {
-        body:
-          stream && body instanceof File ? countedBody(body, onLoaded) : body,
-        credentials,
-        duplex: "half",
-        headers,
-        method,
-      };
-
-      return send(fetcher)(new Request(url, init));
-    });
+  ({ body, credentials, headers, method, url }: Upload) =>
+    Effect.suspend(() =>
+      send(fetcher)(new Request(url, { body, credentials, headers, method }))
+    );
 
 const headersOf = (raw: string) =>
   new Headers(
@@ -200,8 +168,8 @@ const stalled = (millis: number) =>
   });
 
 const watched =
-  (upload: (upload: Upload) => Effect.Effect<Reply, UploadFailure>) =>
-  (request: Upload): Effect.Effect<Reply, UploadFailure> =>
+  (upload: Transport): Transport =>
+  (request) =>
     Option.match(request.stall, {
       onNone: () => upload(request),
       onSome: (millis) =>
@@ -244,20 +212,16 @@ export const resolveUrl = <E>(url: string, unresolved: () => E) =>
 
 export const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
 
-export const transportFor = (
-  fetcher: Fetch = platformFetch
-): TransportPort => ({
-  send: send(fetcher),
-  upload: watched(
+export const transportFor = (fetcher: Fetch = platformFetch): Transport =>
+  watched(
     Option.match(browserXhr(), {
       onNone: () => fetchUpload(fetcher),
       onSome:
-        (Xhr) =>
-        (request: Upload): Effect.Effect<Reply, UploadFailure> =>
+        (Xhr): Transport =>
+        (request) =>
           request.credentials === "omit" &&
           pageLocation("origin") === request.url.origin
             ? fetchUpload(fetcher)(request)
             : xhrUpload(Xhr)(request),
     })
-  ),
-});
+  );
