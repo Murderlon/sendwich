@@ -52,6 +52,8 @@ const acceptList = Schema.Array(Schema.String).check(
   )
 );
 
+const hook = Schema.declare(Predicate.isFunction, { expected: "a function" });
+
 const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 const decodeOptions = Schema.decodeUnknownResult(
@@ -61,11 +63,16 @@ const decodeOptions = Schema.decodeUnknownResult(
     credentials: Schema.optionalKey(
       Schema.Literals(["include", "omit", "same-origin"])
     ),
+    errorMessage: Schema.optionalKey(hook),
     field: Schema.optionalKey(Schema.NonEmptyString),
-    fields: Schema.optionalKey(Schema.Unknown),
+    fields: Schema.optionalKey(hook),
+    headers: Schema.optionalKey(
+      Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
+    ),
     maxFiles: Schema.optionalKey(atLeastOne),
     maxSize: Schema.optionalKey(sizeBytes),
     method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
+    result: Schema.optionalKey(hook),
     timeout: Schema.optionalKey(atLeastOne),
     url: Schema.NonEmptyString,
   }).check(
