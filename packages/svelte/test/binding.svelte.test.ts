@@ -5,8 +5,7 @@ import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 import Attachments from "./attachments.svelte";
-import type { FixtureProps } from "./router.js";
-import type { AttachmentsUploader } from "./upload.js";
+import type { AttachmentsUploader, FixtureProps } from "./upload.js";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -14,20 +13,11 @@ declare module "vitest/browser" {
       fixture: string,
       props: FixtureProps
     ) => Promise<{ readonly body: string; readonly fetches: number }>;
-    readonly failNextPut: (status: number) => Promise<void>;
+    readonly failNextPost: (status: number) => Promise<void>;
     readonly holdPosts: () => Promise<void>;
     readonly unroute: () => Promise<void>;
   }
 }
-
-const config = {
-  accept: [
-    { maxSize: 8_000_000, pattern: "image/*" },
-    { maxSize: 32_000_000, pattern: "application/pdf" },
-  ],
-  inputRequired: true,
-  maxFiles: 10,
-};
 
 const pngBytes = Uint8Array.from(
   atob(
@@ -41,8 +31,8 @@ const png = (name: string) => new File([pngBytes], name, { type: "image/png" });
 // oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's and Svelte's Promises to Effect
 const browser = {
   click: (target: Element) => Effect.promise(() => userEvent.click(target)),
-  failNextPut: (status: number) =>
-    Effect.promise(() => commands.failNextPut(status)),
+  failNextPost: (status: number) =>
+    Effect.promise(() => commands.failNextPost(status)),
   fill: (target: Element, text: string) =>
     Effect.promise(() => userEvent.fill(target, text)),
   holdPosts: Effect.promise(() => commands.holdPosts()),
@@ -135,7 +125,6 @@ const mounted = (disabled = false) => {
 
   const component = mount(Attachments, {
     props: {
-      config,
       get disabled() {
         return props.disabled;
       },
@@ -166,15 +155,10 @@ describe("@puppy/svelte", () => {
     () =>
       Effect.gen(function* renderAndHydrate() {
         const { body, fetches } = yield* browser.renderOnServer({
-          config,
           ticketId: "T-1",
         });
 
-        const withoutConfig = yield* browser.renderOnServer({
-          ticketId: "T-1",
-        });
-
-        expect([fetches, withoutConfig.fetches]).toStrictEqual([0, 0]);
+        expect(fetches).toBe(0);
         expect(body).toContain(
           '<div class="drop"><input/> Drop files or press Enter to browse</div>'
         );
@@ -191,7 +175,7 @@ describe("@puppy/svelte", () => {
         main.innerHTML = body;
 
         const component = hydrate(Attachments, {
-          props: { config, ticketId: "T-1" },
+          props: { ticketId: "T-1" },
           target: main,
         });
 
@@ -231,14 +215,13 @@ describe("@puppy/svelte", () => {
       flushSync();
 
       expect(states()).toStrictEqual(["complete", "complete"]);
-      expect(all('input[name="attachments"]')).toHaveLength(2);
       expect(
         uploader.files.map((file) =>
           file.status === "complete" ? file.result : file.status
         )
       ).toStrictEqual([
-        { caption: "Front door", ticketId: "T-2" },
-        { caption: null, ticketId: "T-2" },
+        { caption: "Front door", name: "first.png", ticketId: "T-2" },
+        { caption: null, name: "second.png", ticketId: "T-2" },
       ]);
 
       yield* browser.unmount(component);
@@ -339,7 +322,7 @@ describe("@puppy/svelte", () => {
       flushSync();
       expect(states()).toStrictEqual(["idle"]);
 
-      yield* browser.failNextPut(400);
+      yield* browser.failNextPost(400);
       yield* browser.click(uploadButton());
       yield* until(() => uploader.status === "complete");
       flushSync();
@@ -351,7 +334,6 @@ describe("@puppy/svelte", () => {
       );
       flushSync();
       expect(states()).toStrictEqual(["complete"]);
-      expect(all('input[name="attachments"]')).toHaveLength(1);
 
       yield* browser.unmount(component);
     })

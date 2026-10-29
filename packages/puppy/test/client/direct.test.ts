@@ -20,7 +20,9 @@ import type {
   TransportPort,
 } from "../../src/client/transport.js";
 import type { UploadResult } from "../../src/client/types.js";
-import { endpoint, pngFile } from "./fixtures.js";
+import { pngFile } from "./fixtures.js";
+
+const endpoint = "http://localhost/api/upload";
 
 interface Call {
   readonly kind: "get" | "authorize" | "complete" | "put";

@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import { defineConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 
-import { puppyServer } from "./test/server.ts";
+import { receiver } from "./test/server.ts";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
@@ -62,7 +62,7 @@ export default defineConfig({
       {
         extends: true,
         optimizeDeps: { exclude: ["@effect/vitest"] },
-        plugins: [puppyServer()],
+        plugins: [receiver()],
         test: {
           browser: {
             commands: { chooseFiles },

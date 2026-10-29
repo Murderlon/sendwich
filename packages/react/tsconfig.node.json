@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true,
     "customConditions": ["@puppy/source"]
   },
-  "include": ["vitest.config.ts", "test/server.ts"]
+  "include": ["vitest.config.ts", "test/server.ts", "test/log.ts"]
 }

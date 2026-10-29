@@ -1,17 +1,42 @@
-import { createClient } from "puppy/client";
-import type { RouterConfig } from "puppy/server";
+import * as Schema from "effect/Schema";
+import { httpUpload } from "puppy/client";
 
 import { useDropzone, useUploader } from "../src/index.js";
-import type { UploadRouter } from "./router.js";
 
-const upload = createClient<UploadRouter>();
+const Uploaded = Schema.Struct({ id: Schema.String });
 
-type AvatarConfig = RouterConfig<UploadRouter>["avatar"];
+// @effect-diagnostics-next-line asyncFunction:off -- app code awaits the response body before it decodes it
+const uploadedOf = async (response: Response) =>
+  await Schema.decodeUnknownPromise(Uploaded)(await response.json());
 
-export const AvatarField = ({ config }: { readonly config: AvatarConfig }) => {
-  const avatar = useUploader(upload.avatar, { autoUpload: true, config });
-  const dz = useDropzone(avatar, { paste: true, required: true });
-  const [file] = avatar.files;
+export const avatar = httpUpload({
+  accept: ["image/png"],
+  maxFiles: 1,
+  maxSize: "1MB",
+  result: uploadedOf,
+  url: "/api/upload/avatar",
+});
+
+export const attachments = httpUpload<
+  typeof Uploaded.Type,
+  { readonly caption?: string },
+  { readonly ticketId: string }
+>({
+  accept: ["application/pdf", "image/*"],
+  fields: ({ input, meta }) => ({
+    caption: meta.caption ?? "",
+    ticketId: input.ticketId,
+  }),
+  maxFiles: 10,
+  maxSize: "1MB",
+  result: uploadedOf,
+  url: "/api/upload/attachments",
+});
+
+export const AvatarField = () => {
+  const uploader = useUploader(avatar, { autoUpload: true });
+  const dz = useDropzone(uploader, { paste: true, required: true });
+  const [file] = uploader.files;
   const preview = file?.preview ?? null;
 
   return (
@@ -31,21 +56,21 @@ export const AvatarField = ({ config }: { readonly config: AvatarConfig }) => {
         <button
           type="button"
           onClick={() => {
-            avatar.retry(file.id);
+            uploader.retry(file.id);
           }}
         >
           Retry
         </button>
       )}
-      {avatar.rejections.map((rejection) => (
+      {uploader.rejections.map((rejection) => (
         <p key={rejection.id} role="alert">
           {rejection.message}
         </p>
       ))}
-      {avatar.refs.map((ref) => (
-        <input key={ref} type="hidden" name="avatar" value={ref} />
-      ))}
-      <button type="submit" disabled={avatar.status === "busy"}>
+      {file?.status === "complete" && (
+        <input type="hidden" name="avatar" value={file.result.id} />
+      )}
+      <button type="submit" disabled={uploader.status === "busy"}>
         Save
       </button>
     </>
@@ -53,14 +78,12 @@ export const AvatarField = ({ config }: { readonly config: AvatarConfig }) => {
 };
 
 export const ProfileForm = ({
-  config,
   saveProfile,
 }: {
-  readonly config: AvatarConfig;
   readonly saveProfile: (form: FormData) => void;
 }) => (
   <form action={saveProfile}>
-    <AvatarField config={config} />
+    <AvatarField />
   </form>
 );
 
@@ -71,15 +94,15 @@ export const TicketAttachments = ({
   readonly ticketId: string;
   readonly saveAttachments: (
     ticketId: string,
-    refs: readonly string[]
+    ids: readonly string[]
   ) => Promise<void>;
 }) => {
-  const uploader = useUploader(upload.attachments, { input: { ticketId } });
+  const uploader = useUploader(attachments, { input: { ticketId } });
   const dz = useDropzone(uploader);
 
   return (
     <form
-      // @effect-diagnostics-next-line asyncFunction:off -- app code from research/03-api/05-react.md awaits the upload in a form action
+      // @effect-diagnostics-next-line asyncFunction:off -- app code awaits the upload in a form action
       action={async () => {
         const { completed, failed, error } = await uploader.upload();
 
@@ -89,7 +112,7 @@ export const TicketAttachments = ({
 
         await saveAttachments(
           ticketId,
-          completed.map((file) => file.ref)
+          completed.map((file) => file.result.id)
         );
         uploader.reset();
       }}

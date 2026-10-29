@@ -1,46 +1,30 @@
 import { useDropzone, useUploader } from "@puppy/vue";
 import * as Effect from "effect/Effect";
-import { createClient } from "puppy/client";
-import type { RouteContract } from "puppy/server";
+import { httpUpload } from "puppy/client";
 import { defineComponent } from "vue";
-import type { PropType } from "vue";
 
-interface AttachmentsRoute extends RouteContract {
-  readonly inputIn: { readonly ticketId: string };
-  readonly metaIn: { readonly caption?: string };
-  readonly result: { readonly ticketId: string };
-}
-
-export interface TestRouter {
-  readonly $types?: {
-    readonly routes: { readonly attachments: AttachmentsRoute };
-  };
-}
-
-export const upload = createClient<TestRouter>();
-
-export const config = {
-  accept: [
-    { maxSize: 1_000_000, pattern: "application/pdf" },
-    { maxSize: 1_000_000, pattern: "image/png" },
-  ],
-  inputRequired: true,
+export const attachments = httpUpload<
+  unknown,
+  { readonly caption?: string },
+  { readonly ticketId: string }
+>({
+  accept: ["application/pdf", "image/png"],
+  fields: ({ input, meta }) => ({
+    caption: meta.caption ?? "",
+    ticketId: input.ticketId,
+  }),
   maxFiles: 10,
-};
+  maxSize: "1MB",
+  url: "/api/upload",
+});
 
 export const Attachments = defineComponent({
   props: {
     attempts: { default: 3, type: Number },
-    config: {
-      default: undefined,
-      // SAFETY: Vue checks at runtime that the prop is an object, and PropType only names which object the test passes.
-      type: Object as PropType<typeof config | undefined>,
-    },
     ticketId: { required: true, type: String },
   },
   setup: (props) => {
-    const uploader = useUploader(upload.attachments, {
-      config: props.config,
+    const uploader = useUploader(attachments, {
       input: () => ({ ticketId: props.ticketId }),
       retry: { attempts: props.attempts },
     });
@@ -73,7 +57,6 @@ export const Attachments = defineComponent({
     </ul>
 
     <p v-for="r in uploader.rejections" :key="r.id" role="alert">{{ r.message }}</p>
-    <input v-for="ref in uploader.refs" :key="ref" type="hidden" name="attachments" :value="ref" />
     <button :disabled="uploader.status === 'busy'" @click="uploader.upload()">Upload</button>
   `,
 });

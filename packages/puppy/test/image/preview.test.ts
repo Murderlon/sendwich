@@ -6,7 +6,7 @@ import { afterEach, vi } from "vitest";
 import type { PhotoUploader } from "./fixtures.js";
 import {
   bytesOf,
-  config,
+  limits,
   imageOf,
   rotatedJpeg,
   settled,
@@ -44,7 +44,7 @@ const revoked = (url: string) => fetched(url).pipe(Effect.map(Option.isNone));
 
 const gallery = (maxFiles = 10) =>
   uploaderOf({
-    config: config(maxFiles, ["image/png", "application/pdf"]),
+    ...limits(maxFiles, ["image/png", "application/pdf"]),
     preview: true,
   });
 
@@ -133,7 +133,7 @@ describe("previews", () => {
     () =>
       Effect.gen(function* thumbnails() {
         const uploader = uploaderOf({
-          config: config(10, ["image/jpeg"]),
+          ...limits(10, ["image/jpeg"]),
           preview: { size: 10 },
         });
 
@@ -195,7 +195,7 @@ describe("previews", () => {
       vi.stubGlobal("Worker", refused);
 
       const uploader = uploaderOf({
-        config: config(10, ["image/jpeg"]),
+        ...limits(10, ["image/jpeg"]),
         preview: { size: 10 },
       });
 

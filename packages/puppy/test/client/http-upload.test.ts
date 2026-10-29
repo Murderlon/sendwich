@@ -5,10 +5,9 @@ import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { httpUpload } from "puppy/client";
-import type { Uploader, UploaderSnapshot, UploadProof } from "puppy/client";
 import { vi } from "vitest";
 
-import type { Json } from "#protocol";
+import { endpoint, run, textFile, until } from "./fixtures.js";
 
 interface Part {
   readonly name: string;
@@ -24,8 +23,6 @@ interface Seen {
   readonly body: string | null;
   readonly credentials: string;
 }
-
-const endpoint = "https://api.example.com/photos";
 
 // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the part reader only chains the file's text Promise
 const partOf = ([name, value]: [string, string | File]): Promise<Part> =>
@@ -64,7 +61,8 @@ const seenOf = (request: Request): Promise<Seen> => {
 
 type Answer = (seen: Seen, index: number) => Response | Promise<Response>;
 
-const json = (status: number, body: Json) => Response.json(body, { status });
+const json = (status: number, body: Schema.Json) =>
+  Response.json(body, { status });
 
 const serve = (answer: Answer) => {
   const seen: Seen[] = [];
@@ -86,41 +84,6 @@ const serve = (answer: Answer) => {
 
   return { fetch, seen, types };
 };
-
-const run = <Args extends readonly unknown[], A>(
-  call: (...args: Args) => Promise<A>,
-  ...args: Args
-): Effect.Effect<A> =>
-  Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the client's Promise to Effect
-    () => call(...args)
-  );
-
-const until = <Result, Meta, Proof extends UploadProof>(
-  uploader: Uploader<Result, Meta, Proof>,
-  ready: (snapshot: UploaderSnapshot<Result, Meta, Proof>) => boolean
-) =>
-  Effect.gen(function* waitForSnapshot() {
-    const reached =
-      yield* Deferred.make<UploaderSnapshot<Result, Meta, Proof>>();
-
-    const check = (snapshot: UploaderSnapshot<Result, Meta, Proof>) => {
-      if (ready(snapshot)) {
-        Deferred.doneUnsafe(reached, Effect.succeed(snapshot));
-      }
-    };
-
-    const stop = uploader.subscribe(check);
-
-    check(uploader.getSnapshot());
-
-    return yield* Deferred.await(reached).pipe(
-      Effect.ensuring(Effect.sync(stop))
-    );
-  });
-
-const textFile = (name: string, type: string, size = 4) =>
-  new File(["x".repeat(size)], name, { type });
 
 const PhotoBody = Schema.Struct({ id: Schema.String });
 
@@ -317,6 +280,43 @@ describe("httpUpload(...).upload", () => {
           },
         ]);
         expect(seen).toHaveLength(1);
+      })
+  );
+
+  it.effect(
+    "fails the file with server, not retryable, and sends nothing when headers throws",
+    () =>
+      Effect.gen(function* uploadWithoutHeaders() {
+        const { seen } = serve(() => json(201, {}));
+
+        const signedOut = httpUpload({
+          headers: () => {
+            throw new Error("the token store is down");
+          },
+          url: endpoint,
+        });
+
+        const outcome = yield* run(signedOut.upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
+
+        expect([
+          outcome.failed.map(({ attempts, error }) => ({ attempts, error })),
+          seen,
+        ]).toStrictEqual([
+          [
+            {
+              attempts: 1,
+              error: {
+                code: "server",
+                message:
+                  "puppy/client could not build request headers from the headers option of httpUpload: the token store is down. Return an object of header names to string values.",
+                retryable: false,
+              },
+            },
+          ],
+          [],
+        ]);
       })
   );
 });

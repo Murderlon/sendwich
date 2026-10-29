@@ -1,28 +1,25 @@
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { createClient } from "puppy/client";
-import type { UploaderOptions } from "puppy/client";
-import type { RouteContract } from "puppy/server";
+import { httpUpload } from "puppy/client";
 
-interface PhotoRoute extends RouteContract {
-  readonly inputIn: undefined;
-  readonly metaIn: undefined;
-}
-
-interface PhotoRouter {
-  readonly $types?: {
-    readonly routes: { readonly photos: PhotoRoute };
-  };
-}
-
-export const config = (maxFiles: number, patterns: readonly string[]) => ({
-  accept: patterns.map((pattern) => ({ maxSize: 50_000_000, pattern })),
-  inputRequired: false,
+export const limits = (maxFiles: number, accept: readonly string[]) => ({
+  accept,
   maxFiles,
 });
 
-export const uploaderOf = (options: UploaderOptions<PhotoRoute>) =>
-  createClient<PhotoRouter>().photos.uploader(options);
+const photos = ({ accept, maxFiles }: ReturnType<typeof limits>) =>
+  httpUpload({ accept, maxFiles, maxSize: 50_000_000, url: "/api/photos" });
+
+type UploaderOptions = NonNullable<
+  Parameters<ReturnType<typeof photos>["uploader"]>[0]
+>;
+
+export const uploaderOf = ({
+  accept,
+  maxFiles,
+  ...options
+}: UploaderOptions & ReturnType<typeof limits>) =>
+  photos({ accept, maxFiles }).uploader(options);
 
 export type PhotoUploader = ReturnType<typeof uploaderOf>;
 

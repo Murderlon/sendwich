@@ -10,7 +10,7 @@ import { createApp, createSSRApp, h, nextTick, reactive } from "vue";
 import type { App } from "vue";
 import { renderToString } from "vue/server-renderer";
 
-import { Attachments, config, png, text, until, upload } from "./fixtures.js";
+import { attachments, Attachments, png, text, until } from "./fixtures.js";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -146,8 +146,7 @@ const typeInto = (target: Element, value: string) => {
 
 const ClickRoot = {
   setup: () => {
-    const uploader = useUploader(upload.attachments, {
-      config,
+    const uploader = useUploader(attachments, {
       input: { ticketId: "T-1" },
     });
 
@@ -166,8 +165,7 @@ const ClickRoot = {
 
 const Disabled = {
   setup: () => {
-    const uploader = useUploader(upload.attachments, {
-      config,
+    const uploader = useUploader(attachments, {
       input: { ticketId: "T-7" },
     });
 
@@ -213,7 +211,7 @@ describe("the documented attachments example", () => {
     "uploads dropped files with their captions and the input read at upload time",
     () =>
       Effect.gen(function* uploadAttachments() {
-        const props = reactive({ config, ticketId: "T-1" });
+        const props = reactive({ ticketId: "T-1" });
         const { warnings } = mounted(() => h(Attachments, props));
 
         const root = found("[data-state]");
@@ -250,11 +248,6 @@ describe("the documented attachments example", () => {
           "uploaded one.png ticket=T-2 caption=Invoice",
           "uploaded two.png ticket=T-2 caption=none",
         ]);
-        expect(
-          all("input[type=hidden][name=attachments]").map(
-            (input) => input.getAttribute("value")?.length !== 0
-          )
-        ).toStrictEqual([true, true]);
         expect(warnings).toStrictEqual([]);
       })
   );
@@ -267,7 +260,7 @@ describe("useDropzone", () => {
 
   it.live("opens the picker once from the inner button of a noClick root", () =>
     Effect.gen(function* noClickRoot() {
-      mounted(() => h(Attachments, { config, ticketId: "T-1" }));
+      mounted(() => h(Attachments, { ticketId: "T-1" }));
 
       const missed = yield* choosing(["root.png"], 300);
 
@@ -291,9 +284,7 @@ describe("useDropzone", () => {
 
   it.live("ends the picker that open started when the component unmounts", () =>
     Effect.gen(function* unmountWithPickerOpen() {
-      const { unmount } = mounted(() =>
-        h(Attachments, { config, ticketId: "T-6" })
-      );
+      const { unmount } = mounted(() => h(Attachments, { ticketId: "T-6" }));
 
       const chooser = yield* choosing([], 300);
 
@@ -330,7 +321,7 @@ describe("useDropzone", () => {
 
   it.live("adds pasted files while the dropzone is enabled", () =>
     Effect.gen(function* enabledPaste() {
-      mounted(() => h(Attachments, { config, ticketId: "T-8" }));
+      mounted(() => h(Attachments, { ticketId: "T-8" }));
 
       const event = pasted([png("pasted.png")]);
 
@@ -386,8 +377,7 @@ describe("useDropzone", () => {
 describe("useDropzone over a shared uploader", () => {
   it.live("drops into an uploader created outside the component", () =>
     Effect.gen(function* sharedUploader() {
-      const shared = upload.attachments.uploader({
-        config,
+      const shared = attachments.uploader({
         input: { ticketId: "T-9" },
       });
 
@@ -412,7 +402,7 @@ describe("useDropzone over a shared uploader", () => {
 describe("useUploader", () => {
   it.live("retries a failed file from its Retry button", () =>
     Effect.gen(function* retryFailed() {
-      mounted(() => h(Attachments, { attempts: 1, config, ticketId: "T-3" }));
+      mounted(() => h(Attachments, { attempts: 1, ticketId: "T-3" }));
 
       dropOn(found("[data-state]"), [png("flaky.png")]);
       yield* until(() => all("li").length === 1);
@@ -438,8 +428,7 @@ describe("useUploader", () => {
           h({
             render: () => h("p"),
             setup: () => {
-              uploader = useUploader(upload.attachments, {
-                config,
+              uploader = useUploader(attachments, {
                 input: { ticketId: "T-10" },
               });
             },
@@ -468,8 +457,7 @@ describe("useUploader", () => {
         h({
           render: () => h("p"),
           setup: () => {
-            uploader = useUploader(upload.attachments, {
-              config,
+            uploader = useUploader(attachments, {
               input: () => {
                 throw new Error("input getter failed");
               },
@@ -503,7 +491,7 @@ describe("useUploader", () => {
   it.live("aborts the upload in flight when the component unmounts", () =>
     Effect.gen(function* unmountMidUpload() {
       const { errors, unmount, warnings } = mounted(() =>
-        h(Attachments, { config, ticketId: "T-4" })
+        h(Attachments, { ticketId: "T-4" })
       );
 
       dropOn(found("[data-state]"), [png("hold.png")]);
@@ -518,12 +506,12 @@ describe("useUploader", () => {
       unmount();
 
       const events = yield* Effect.repeat(browser.events, {
-        until: (seen) => seen.includes("closed PUT before the response"),
+        until: (seen) => seen.includes("closed POST before the response"),
       }).pipe(Effect.timeout("5 seconds"), Effect.orDie);
 
       expect(events.slice(holding.length - 1)).toStrictEqual([
         holding.at(-1),
-        "closed PUT before the response",
+        "closed POST before the response",
       ]);
       yield* Effect.sleep("100 millis");
       expect([errors, warnings]).toStrictEqual([[], []]);
@@ -533,7 +521,7 @@ describe("useUploader", () => {
   it.live("hydrates the server HTML without a mismatch warning", () =>
     Effect.gen(function* hydrate() {
       const html = yield* browser.render(
-        createSSRApp(Attachments, { config, ticketId: "T-5" })
+        createSSRApp(Attachments, { ticketId: "T-5" })
       );
 
       const element = container();
@@ -541,7 +529,7 @@ describe("useUploader", () => {
       element.innerHTML = html;
 
       const warnings: string[] = [];
-      const app = createSSRApp(Attachments, { config, ticketId: "T-5" });
+      const app = createSSRApp(Attachments, { ticketId: "T-5" });
 
       app.config.warnHandler = (message) => {
         warnings.push(message);
