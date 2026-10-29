@@ -1,0 +1,65 @@
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { parseArgs } from "node:util";
+
+import { s3Upload, signWithCredentials } from "puppy/client";
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    "access-key-id": { type: "string" },
+    endpoint: { type: "string" },
+    multipart: { default: false, type: "boolean" },
+    region: { default: "us-east-1", type: "string" },
+    "secret-access-key": { type: "string" },
+  },
+});
+
+if (
+  !values.endpoint ||
+  !values["access-key-id"] ||
+  !values["secret-access-key"] ||
+  positionals.length === 0
+) {
+  throw new Error(
+    "Usage: s3.mts --endpoint <bucket-url> --access-key-id <key> --secret-access-key <secret> [--region <region>] [--multipart] <files...>"
+  );
+}
+
+const credentials = {
+  accessKeyId: values["access-key-id"],
+  expiration: "2100-01-01T00:00:00Z",
+  secretAccessKey: values["secret-access-key"],
+};
+
+const files = positionals.map(
+  (path) =>
+    new File([readFileSync(path)], basename(path), {
+      type: "application/octet-stream",
+    })
+);
+
+const handle = s3Upload({
+  key: ({ file }) => `verify/${file.name}`,
+  multipart: values.multipart,
+  sign: signWithCredentials({
+    credentials: () => credentials,
+    endpoint: values.endpoint,
+    region: values.region,
+  }),
+});
+
+const result = await handle.upload(files, {
+  onProgress: ({ percent }) => console.log(`progress ${percent}%`),
+});
+
+console.log(JSON.stringify(result, null, 2));
+
+if (
+  result.completed.length !== files.length ||
+  result.failed.length > 0 ||
+  result.rejections.length > 0 ||
+  result.error !== null
+) {
+  process.exitCode = 1;
+}
