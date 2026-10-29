@@ -24,6 +24,8 @@ jobs:
         run: corepack enable && corepack prepare pnpm@11.3.0 --activate
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Install the Chromium the browser tests drive
+        run: pnpm --filter puppy exec playwright install --with-deps chromium
       - name: Check
         run: pnpm check
       - name: Test and build
