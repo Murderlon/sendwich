@@ -360,7 +360,7 @@ Accepted by the consistency-round owner on 2026-10-27 under the program's autono
 
 ## Next implementation step
 
-P01 to P16 are built and on `main`, so the MVP in `research/02-mvp-scope.md` is complete. The next design step is direct-to-bucket uploads (D6): a storage `presign` and the `complete` action, which also settle open questions 3 and 8.
+P01 to P16 are built and on `main`, so the MVP is complete. The next design step is direct-to-bucket uploads (D6): a storage `presign` and the `complete` action, which also settle open questions 3 and 8.
 
 ## Verification
 

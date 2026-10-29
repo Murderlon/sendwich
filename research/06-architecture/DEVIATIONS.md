@@ -65,7 +65,7 @@ The open question is whether imported files should be servable or verifiable lik
 
 **Needs owner sign-off.** The research lets `accept` name any MIME type. The design requires every exact type to be a row in `protocol/mime.ts`, and every wildcard to match at least one row. Otherwise `p.route` throws at startup with a message that names the type and the fix.
 
-The server cannot sniff, or derive a safe extension for, a type it does not know. Accepting it would either skip the magic-byte check that `research/02-mvp-scope.md` promises or invent an extension from client input.
+The server cannot sniff, or derive a safe extension for, a type it does not know. Accepting it would either skip the magic-byte check the MVP scope promised or invent an extension from client input.
 
 `"image/*"` resolves to rows of class `raster`, matching the research rule that SVG must be listed by its exact type.
 
@@ -77,7 +77,7 @@ Without it, a retry on another worker can miss a complete witness, rerun the hoo
 
 ## D6. Direct uploads move after the MVP
 
-**Owner decision, 2026-10-26.** The MVP ships one uploader, the handler PUT, closest to Uppy's XHR uploader. `research/02-mvp-scope.md` listed `presign` and `complete` in the MVP. Both move after it.
+**Owner decision, 2026-10-26.** The MVP ships one uploader, the handler PUT, closest to Uppy's XHR uploader. The MVP scope listed `presign` and `complete`. Both move after it.
 
 The design keeps the seam so a direct, multipart or tus uploader adds code rather than reshaping it.
 
