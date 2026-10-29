@@ -57,12 +57,28 @@ const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     accept: Schema.optionalKey(acceptList),
+    body: Schema.optionalKey(Schema.Literals(["multipart", "raw"])),
+    credentials: Schema.optionalKey(
+      Schema.Literals(["include", "omit", "same-origin"])
+    ),
     field: Schema.optionalKey(Schema.NonEmptyString),
+    fields: Schema.optionalKey(Schema.Unknown),
     maxFiles: Schema.optionalKey(atLeastOne),
     maxSize: Schema.optionalKey(sizeBytes),
+    method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
     timeout: Schema.optionalKey(atLeastOne),
     url: Schema.NonEmptyString,
-  })
+  }).check(
+    Schema.makeFilter(
+      (options) =>
+        options.body !== "raw" ||
+        (options.field === undefined && options.fields === undefined) || {
+          issue:
+            "A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.",
+          path: [options.field === undefined ? "fields" : "field"],
+        }
+    )
+  )
 );
 
 const matches = (pattern: string, file: File) => {
@@ -263,7 +279,7 @@ export const httpUpload = <
     )
   );
 
-  const raw = options.body === "raw";
+  const raw = parsed.body === "raw";
   const maxSize = parsed.maxSize ?? Number.POSITIVE_INFINITY;
   const patterns = parsed.accept?.map(normalized);
   const transport = transportFor();
@@ -409,9 +425,9 @@ export const httpUpload = <
             const reply = yield* transport
               .upload({
                 body,
-                credentials: options.credentials ?? "same-origin",
+                credentials: parsed.credentials ?? "same-origin",
                 headers: yield* headersFor(context),
-                method: options.method ?? "POST",
+                method: parsed.method ?? "POST",
                 onLoaded: (loaded) => {
                   onLoaded(Math.min(loaded, file.size));
                 },

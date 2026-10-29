@@ -736,6 +736,14 @@ describe("httpUpload options", () => {
       'puppy httpUpload options are not valid: accept lists no types. Leave accept out to take files of any type.\n  at ["accept"]',
     ],
     [
+      { body: "raw", fields: () => ({}), url: endpoint },
+      'puppy httpUpload options are not valid: A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.\n  at ["fields"]',
+    ],
+    [
+      { method: "DELETE", url: endpoint },
+      'puppy httpUpload options are not valid: Expected "PATCH" | "POST" | "PUT"\n  at ["method"]',
+    ],
+    [
       { maxSize: "4 MB", url: endpoint },
       'puppy httpUpload options are not valid: "4 MB" is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).\n  at ["maxSize"]',
     ],
