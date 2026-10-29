@@ -91,10 +91,10 @@ const videos = (options: { readonly timeout?: number } = {}) =>
 
 describe("s3Upload multipart", () => {
   it.effect(
-    "creates the upload, PUTs each 5 MiB slice, and completes it with every part's ETag, signing each step with its own operation",
+    "creates the upload, PUTs each 5 MiB slice, and completes it with every part's ETag, signing each step with its own operation and the UploadId S3 escaped",
     () =>
       Effect.gen(function* uploadInParts() {
-        const seen = serve((entry) => s3Answer("up-1", entry));
+        const seen = serve((entry) => s3Answer("u&#x70;&#45;1", entry));
         const signed: S3Request[] = [];
 
         const outcome = yield* run(
@@ -310,19 +310,32 @@ describe("s3Upload multipart", () => {
     10_000
   );
 
-  it.live(
-    "reads an error document S3 sends with 200 on complete, and the retry resends only the complete",
-    () =>
+  it.live.each([
+    {
+      answer: "an error document",
+      body: `<?xml version="1.0" encoding="UTF-8"?>\n<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Code>InternalError</Code><Message>We encountered an internal error. Please try again.</Message></Error>`,
+      error: {
+        code: "server",
+        message: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200 InternalError. We encountered an internal error. Please try again. Try again later.`,
+        retryable: true,
+      },
+    },
+    {
+      answer: "no CompleteMultipartUploadResult",
+      body: "",
+      error: {
+        code: "server",
+        message: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200. Check that the sign option signs completeMultipartUpload (a POST of the key with uploadId in the query) in an existing bucket.`,
+        retryable: false,
+      },
+    },
+  ])(
+    "fails a complete that S3 answers with 200 and $answer, and the retry resends only the complete",
+    ({ body, error }) =>
       Effect.gen(function* retryComplete() {
         const seen = serve((entry, index) =>
           index === 3
-            ? new Response(
-                s3Error(
-                  "InternalError",
-                  "We encountered an internal error. Please try again."
-                ),
-                { status: 200 }
-              )
+            ? new Response(body, { status: 200 })
             : s3Answer("up-1", entry)
         );
 
@@ -332,28 +345,66 @@ describe("s3Upload multipart", () => {
 
         const first = yield* run(uploader.upload);
 
-        uploader.retry();
+        uploader.retry(first.failed[0]?.id);
 
         const second = yield* run(uploader.upload);
 
         expect([
-          first.failed.map(({ error }) => error),
+          first.failed.map((file) => file.error),
           second.completed.map(({ result }) => result),
           seen.map(lineOf),
         ]).toStrictEqual([
-          [
-            {
-              code: "server",
-              message: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200 InternalError. We encountered an internal error. Please try again. Try again later.`,
-              retryable: true,
-            },
-          ],
+          [error],
           [{ key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` }],
           [
             "POST /videos/big.mp4?uploads",
             "PUT /videos/big.mp4?partNumber=1&uploadId=up-1",
             "PUT /videos/big.mp4?partNumber=2&uploadId=up-1",
             "POST /videos/big.mp4?uploadId=up-1",
+            "POST /videos/big.mp4?uploadId=up-1",
+          ],
+        ]);
+      })
+  );
+
+  it.live(
+    "keeps uploading in parts when a retry finds the upload open, even if the multipart function now answers false",
+    () =>
+      Effect.gen(function* retryOpenUpload() {
+        let inParts = true;
+
+        const seen = serve((entry, index) =>
+          index === 1
+            ? new Response(s3Error("AccessDenied", "Access Denied"), {
+                status: 403,
+              })
+            : s3Answer("up-1", entry)
+        );
+
+        const uploader = s3Upload({
+          key: ({ file }) => `videos/${file.name}`,
+          multipart: () => inParts,
+          sign: presignedFor,
+        }).uploader();
+
+        uploader.add([video()]);
+        const first = yield* run(uploader.upload);
+
+        inParts = false;
+        uploader.retry(first.failed[0]?.id);
+
+        const retried = yield* run(uploader.upload);
+
+        expect([
+          retried.completed.map(({ result }) => result),
+          seen.map(lineOf),
+        ]).toStrictEqual([
+          [{ key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` }],
+          [
+            "POST /videos/big.mp4?uploads",
+            "PUT /videos/big.mp4?partNumber=1&uploadId=up-1",
+            "PUT /videos/big.mp4?partNumber=1&uploadId=up-1",
+            "PUT /videos/big.mp4?partNumber=2&uploadId=up-1",
             "POST /videos/big.mp4?uploadId=up-1",
           ],
         ]);

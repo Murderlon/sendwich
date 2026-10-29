@@ -164,23 +164,36 @@ const xmlEntities = new Map([
   ["&quot;", '"'],
 ]);
 
+const unescapeXml = (entity: string) => {
+  const code = Number(`0${entity.slice(2, -1)}`);
+
+  return entity[1] === "#" && code <= 0x10_ff_ff
+    ? String.fromCodePoint(code)
+    : (xmlEntities.get(entity) ?? entity);
+};
+
 const tagOf = (tag: RegExp, xml: string) =>
   Option.fromNullishOr(tag.exec(xml)?.groups?.text).pipe(
     Option.map((text) =>
       text.replaceAll(
-        /&(?:amp|apos|gt|lt|quot);/gu,
-        (entity) => xmlEntities.get(entity) ?? entity
+        /&(?:amp|apos|gt|lt|quot|#\d+|#x[\da-f]+);/giu,
+        unescapeXml
       )
     )
   );
 
-const errorDocument = /^\s*(?:<\?xml[^>]*\?>\s*)?<Error>/u;
+const errorDocument = /^\s*(?:<\?xml[^>]*\?>\s*)?<Error[\s>]/u;
 
-const isRefused = ({ status, text }: Reply) =>
-  status < 200 || status > 299 || errorDocument.test(text);
+const completeResult = /<CompleteMultipartUploadResult[\s>/]/u;
 
-const isGone = (reply: Reply) =>
-  isRefused(reply) &&
+const isRefused = ({ status, text }: Reply, operation: Operation) =>
+  status < 200 ||
+  status > 299 ||
+  errorDocument.test(text) ||
+  (operation === "completeMultipartUpload" && !completeResult.test(text));
+
+const isGone = (reply: Reply, operation: Operation) =>
+  isRefused(reply, operation) &&
   Option.getOrUndefined(tagOf(codeTag, reply.text)) === "NoSuchUpload";
 
 type Said = (hint: string) => string;
@@ -253,7 +266,7 @@ const refusalOf = (
 const accepted =
   (request: S3Request) =>
   ({ reply, url }: { readonly reply: Reply; readonly url: URL }) =>
-    isRefused(reply)
+    isRefused(reply, request.operation)
       ? Effect.fail(failure(refusalOf(reply, url, request.operation)))
       : Effect.succeed({ reply, url });
 
@@ -444,7 +457,9 @@ export const s3Upload = <
     const send = (request: S3Request, sending: Sending) =>
       exchange(request, context, sending).pipe(
         Effect.tap(({ reply }) =>
-          isGone(reply) ? Ref.set(opened, Option.none()) : Effect.void
+          isGone(reply, request.operation)
+            ? Ref.set(opened, Option.none())
+            : Effect.void
         ),
         Effect.flatMap(accepted(request))
       );
@@ -528,7 +543,7 @@ export const s3Upload = <
     const contentType =
       file.type === "" ? "application/octet-stream" : file.type;
 
-    if (yield* inParts(file)) {
+    if (Option.isSome(yield* Ref.get(held.opened)) || (yield* inParts(file))) {
       return yield* uploadInParts(held, context, contentType, onLoaded);
     }
 

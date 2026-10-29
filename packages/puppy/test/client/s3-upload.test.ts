@@ -228,7 +228,10 @@ const refusals = [
     status: 413,
   },
   {
-    body: s3Error("SlowDown", "Please reduce your request rate."),
+    body: s3Error("SlowDown", "Please reduce your request rate.").replace(
+      "<Error>",
+      '<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+    ),
     error: {
       code: "server",
       message: `S3 refused the upload to ${bucket}/notes/a.txt with 200 SlowDown. Please reduce your request rate. Try again later.`,
