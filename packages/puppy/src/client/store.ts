@@ -17,6 +17,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { messageOf, retrying, UploadFailure } from "./failure.js";
 import type {
   Added,
+  Declared,
   Incoming,
   Snapshot,
   Started,
@@ -29,14 +30,9 @@ import {
   asFile,
   cancel,
   complete,
-  configured,
   dismissRejection,
   fail,
-  failAdd,
-  failBatch,
-  forget,
   initial,
-  pend,
   planned,
   prepared,
   previewed,
@@ -53,25 +49,18 @@ import {
   snapshotOf,
   unqueue,
 } from "./lifecycle.js";
-import type { Completion, Policy, Strategy } from "./strategy.js";
+import type { Strategy } from "./strategy.js";
 import type {
   CompletedFile,
   Messages,
   PreviewOption,
   Transform,
-  UploadProof,
   UploadResult,
   Uploader,
 } from "./types.js";
 
-export type Outcome<Done, Meta, Proof extends UploadProof> = UploadResult<
-  Done,
-  Meta,
-  Proof
->;
-
-export interface StoreOptions<Done, Meta, Input, Proof extends UploadProof> {
-  readonly strategy: Strategy<Done, Meta, Input, Proof>;
+export interface StoreOptions<Done, Meta, Input> {
+  readonly strategy: Strategy<Done, Meta, Input>;
   readonly ids: Ref.Ref<number>;
   readonly messages: Messages;
   readonly input: () => Input;
@@ -85,13 +74,13 @@ export interface StoreOptions<Done, Meta, Input, Proof extends UploadProof> {
   readonly onBeforeAdd?: ((file: File) => File | false) | undefined;
   readonly onBeforeUpload?:
     | ((batch: {
-        readonly files: readonly View<Done, Meta, Proof>[];
+        readonly files: readonly View<Done, Meta>[];
         readonly input: Input;
         readonly signal: AbortSignal;
       }) => false | undefined | Promise<false | undefined>)
     | undefined;
   readonly onFileComplete?:
-    | ((file: CompletedFile<Done, Meta, Proof>) => void)
+    | ((file: CompletedFile<Done, Meta>) => void)
     | undefined;
 }
 
@@ -99,18 +88,16 @@ class HookFailure extends Data.TaggedError("HookFailure")<{
   readonly cause: unknown;
 }> {}
 
-interface Held<Done, Meta, Proof extends UploadProof> {
-  readonly state: State<Done, Meta, Proof>;
-  readonly snapshot: Snapshot<Done, Meta, Proof>;
+interface Held<Done, Meta> {
+  readonly state: State<Done, Meta>;
+  readonly snapshot: Snapshot<Done, Meta>;
 }
 
-type Listener<Done, Meta, Proof extends UploadProof> = (
-  snapshot: Snapshot<Done, Meta, Proof>
-) => void;
+type Listener<Done, Meta> = (snapshot: Snapshot<Done, Meta>) => void;
 
-interface Change<Done, Meta, Proof extends UploadProof> {
-  readonly before: State<Done, Meta, Proof>;
-  readonly started: readonly Started<Done, Proof>[];
+interface Change<Done, Meta> {
+  readonly before: State<Done, Meta>;
+  readonly started: readonly Started<Done>[];
   readonly stopped: readonly string[];
   readonly dropped: readonly string[];
 }
@@ -120,19 +107,13 @@ interface Previewing {
   readonly file: File;
 }
 
-interface Sent<Done, Proof extends UploadProof> {
-  readonly outcome: Result.Result<
-    Completion<Done, Proof>,
-    UploadFailure<Proof>
-  >;
+interface Sent<Done> {
+  readonly outcome: Result.Result<Done, UploadFailure>;
   readonly tries: number;
 }
 
-const transformFailure = <Proof extends UploadProof>(
-  file: File,
-  cause: unknown
-) =>
-  new UploadFailure<Proof>({
+const transformFailure = (file: File, cause: unknown) =>
+  new UploadFailure({
     error: {
       code: "transform",
       message: `${file.name} could not be prepared for upload: ${messageOf(cause)}`,
@@ -140,26 +121,23 @@ const transformFailure = <Proof extends UploadProof>(
     },
   });
 
-const stoppedBy = <Done, Meta, Proof extends UploadProof>(
-  before: State<Done, Meta, Proof>,
-  next: State<Done, Meta, Proof>
+const stoppedBy = <Done, Meta>(
+  before: State<Done, Meta>,
+  next: State<Done, Meta>
 ) => {
   const after = new Map(next.files.map(({ view }) => [view.id, view.status]));
 
-  return [
-    ...before.files.flatMap(({ view }) =>
-      (view.status === "preparing" || view.status === "uploading") &&
-      after.get(view.id) !== view.status
-        ? [view.id]
-        : []
-    ),
-    ...before.admitting.filter((token) => !next.admitting.includes(token)),
-  ];
+  return before.files.flatMap(({ view }) =>
+    (view.status === "preparing" || view.status === "uploading") &&
+    after.get(view.id) !== view.status
+      ? [view.id]
+      : []
+  );
 };
 
-const droppedBy = <Done, Meta, Proof extends UploadProof>(
-  before: State<Done, Meta, Proof>,
-  next: State<Done, Meta, Proof>
+const droppedBy = <Done, Meta>(
+  before: State<Done, Meta>,
+  next: State<Done, Meta>
 ) => {
   const kept = previewsOf(next);
 
@@ -185,9 +163,9 @@ const previewOf = (file: File, preview: Exclude<PreviewOption, false>) =>
         Effect.option
       );
 
-const outcomeOf = <Done, Meta, Proof extends UploadProof>(
-  snapshot: Snapshot<Done, Meta, Proof>
-): Outcome<Done, Meta, Proof> => ({
+const outcomeOf = <Done, Meta>(
+  snapshot: Snapshot<Done, Meta>
+): UploadResult<Done, Meta> => ({
   completed: snapshot.files.filter((view) => view.status === "complete"),
   error: snapshot.error,
   failed: snapshot.files.filter((view) => view.status === "failed"),
@@ -198,20 +176,20 @@ export const openStore = Effect.fnUntraced(function* openStore<
   Done,
   Meta,
   Input,
-  Proof extends UploadProof,
->(options: StoreOptions<Done, Meta, Input, Proof>) {
-  const { strategy } = options;
-  const sourceAccept = options.sourceAccept ?? null;
-  const listeners = new Set<Listener<Done, Meta, Proof>>();
+>(options: StoreOptions<Done, Meta, Input>) {
+  const { restrictions } = options.strategy;
+  const listeners = new Set<Listener<Done, Meta>>();
   const loaded = new Map<string, number>();
-  const adds = yield* Ref.make(0);
-  const policyLock = yield* Semaphore.make(1);
   const admission = yield* Semaphore.make(1);
+  const start = initial<Done, Meta>();
 
-  const start = initial<Done, Meta, Proof>(Option.getOrNull(strategy.known));
+  const declared: Declared = {
+    accept: options.sourceAccept ?? restrictions.accept,
+    maxFiles: restrictions.maxFiles,
+  };
 
-  const held = yield* SubscriptionRef.make<Held<Done, Meta, Proof>>({
-    snapshot: snapshotOf(start, null, sourceAccept),
+  const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
+    snapshot: snapshotOf(start, null, declared),
     state: start,
   });
 
@@ -227,7 +205,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const jobs = yield* FiberMap.make<string>();
   const tasks = yield* FiberSet.make();
-  const starts = yield* Queue.unbounded<Started<Done, Proof>>();
+  const starts = yield* Queue.unbounded<Started<Done>>();
   const previews = yield* Queue.unbounded<Previewing>();
 
   let notified = current().snapshot;
@@ -237,8 +215,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
   let notifying = false;
 
   const deliver = (
-    listener: Listener<Done, Meta, Proof>,
-    snapshot: Snapshot<Done, Meta, Proof>
+    listener: Listener<Done, Meta>,
+    snapshot: Snapshot<Done, Meta>
   ) => {
     const delivered = Result.try(() => {
       listener(snapshot);
@@ -276,20 +254,15 @@ export const openStore = Effect.fnUntraced(function* openStore<
   });
 
   const commit = (
-    transition: (
-      state: State<Done, Meta, Proof>,
-      now: number
-    ) => State<Done, Meta, Proof>,
+    transition: (state: State<Done, Meta>, now: number) => State<Done, Meta>,
     owner: string | null = null
-  ): Effect.Effect<State<Done, Meta, Proof>> =>
+  ): Effect.Effect<State<Done, Meta>> =>
     Effect.gen(function* commitTransition() {
       const now = yield* Clock.currentTimeMillis;
 
       const change = yield* SubscriptionRef.modify(
         held,
-        (
-          before
-        ): readonly [Change<Done, Meta, Proof>, Held<Done, Meta, Proof>] => {
+        (before): readonly [Change<Done, Meta>, Held<Done, Meta>] => {
           const changed = transition(before.state, now);
 
           if (changed === before.state) {
@@ -313,7 +286,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
             {
               snapshot: sameView(next, before.state)
                 ? before.snapshot
-                : snapshotOf(next, before.snapshot, sourceAccept),
+                : snapshotOf(next, before.snapshot, declared),
               state: next,
             },
           ];
@@ -337,7 +310,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     Effect.forever
   );
 
-  const runPlan = ({ id, plan }: Started<Done, Proof>) =>
+  const runPlan = ({ id, plan }: Started<Done>) =>
     Effect.gen(function* runFilePlan() {
       const attempts = yield* Ref.make(0);
 
@@ -353,7 +326,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
       loaded.delete(id);
 
-      const sent: Sent<Done, Proof> = {
+      const sent: Sent<Done> = {
         outcome,
         tries: yield* Ref.get(attempts),
       };
@@ -361,7 +334,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       return sent;
     });
 
-  const settle = (id: string, { outcome, tries }: Sent<Done, Proof>) =>
+  const settle = (id: string, { outcome, tries }: Sent<Done>) =>
     Result.match(outcome, {
       onFailure: ({ error }) =>
         commit((state) => fail(state, id, error, tries), id),
@@ -381,7 +354,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         ),
     });
 
-  const send = (started: Started<Done, Proof>) =>
+  const send = (started: Started<Done>) =>
     Effect.suspend(() =>
       current().state.files.some(
         ({ plan, view }) =>
@@ -406,20 +379,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
     )
   );
 
-  const loadPolicy = policyLock.withPermits(1)(
-    Effect.suspend(() => {
-      const { policy } = current().state;
-
-      return policy === null
-        ? strategy.loadPolicy.pipe(
-            Effect.tap((loadedPolicy) =>
-              commit((state) => configured(state, loadedPolicy))
-            )
-          )
-        : Effect.succeed(policy);
-    })
-  );
-
   const transformed = (source: File) =>
     Effect.gen(function* runTransforms() {
       let file = source;
@@ -428,7 +387,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         const input = file;
 
         const output = yield* Effect.tryPromise({
-          catch: (cause) => transformFailure<Proof>(source, cause),
+          catch: (cause) => transformFailure(source, cause),
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and a transform may return a File, a Blob or a Promise of either
           try: (signal) => Promise.resolve(transform(input, { signal })),
         });
@@ -439,14 +398,15 @@ export const openStore = Effect.fnUntraced(function* openStore<
       return file;
     });
 
-  const prepare = (id: string, source: File, policy: Policy) =>
+  const prepare = (id: string, source: File) =>
     transformed(source).pipe(
       Effect.matchEffect({
         onFailure: ({ error }) =>
           commit((state) => fail(state, id, error, 0), id),
         onSuccess: (file) =>
           commit(
-            (state) => prepared(state, policy, options.messages, id, file),
+            (state) =>
+              prepared(state, restrictions, options.messages, id, file),
             id
           ),
       })
@@ -543,14 +503,16 @@ export const openStore = Effect.fnUntraced(function* openStore<
                 file,
                 id: view.id,
                 meta: view.meta,
-                relativePath: view.relativePath,
               },
             ]
           : []
       );
 
       if (sending.length > 0) {
-        const plans = yield* strategy.prepare({ files: sending, input });
+        const plans = yield* options.strategy.prepare({
+          files: sending,
+          input,
+        });
 
         yield* commit((state) => planned(state, plans));
       }
@@ -560,7 +522,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       )
     );
 
-  const waitFor = (ready: (now: Held<Done, Meta, Proof>) => boolean) =>
+  const waitFor = (ready: (now: Held<Done, Meta>) => boolean) =>
     SubscriptionRef.changes(held).pipe(
       Stream.filter(ready),
       Stream.runHead,
@@ -596,10 +558,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
       })
     );
 
-  const admitFiles = (token: string, files: readonly Added[]) =>
+  const admitFiles = (files: readonly Added[]) =>
     Effect.gen(function* admitIncoming() {
-      const policy = yield* loadPolicy;
-
       const picked = yield* Effect.sync(() =>
         files.flatMap(({ file, relativePath }) => {
           const kept = options.onBeforeAdd?.(file) ?? file;
@@ -624,44 +584,22 @@ export const openStore = Effect.fnUntraced(function* openStore<
         })
       );
 
-      yield* commit(
-        (state) =>
-          admit(
-            state,
-            token,
-            policy,
-            options.messages,
-            incoming,
-            options.transforms.length === 0
-          ),
-        token
+      yield* commit((state) =>
+        admit(
+          state,
+          restrictions,
+          options.messages,
+          incoming,
+          options.transforms.length === 0
+        )
       );
 
-      return { added: new Set(incoming.map(({ id }) => id)), policy };
-    }).pipe(
-      Effect.tapError(({ error }) =>
-        commit((state) => failAdd(state, token, error), token)
-      ),
-      Effect.ensuring(commit((state) => forget(state, token), token))
-    );
+      return new Set(incoming.map(({ id }) => id));
+    });
 
   const add = (files: readonly Added[]) =>
     Effect.gen(function* addFiles() {
-      const token = `add-${yield* Ref.getAndUpdate(adds, (count) => count + 1)}`;
-
-      yield* commit((state) => pend(state, token));
-
-      const admitted = yield* FiberMap.run(
-        jobs,
-        token,
-        admission.withPermits(1)(admitFiles(token, files))
-      ).pipe(Effect.flatMap(Fiber.await));
-
-      if (Exit.isFailure(admitted)) {
-        return;
-      }
-
-      const { added, policy } = admitted.value;
+      const added = yield* admission.withPermits(1)(admitFiles(files));
 
       if (preview !== false) {
         yield* Queue.offerAll(
@@ -680,7 +618,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         );
 
         if (target !== undefined) {
-          yield* FiberMap.run(jobs, id, prepare(id, target.file, policy)).pipe(
+          yield* FiberMap.run(jobs, id, prepare(id, target.file)).pipe(
             Effect.flatMap(Fiber.await)
           );
         }
@@ -694,7 +632,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const upload = Effect.gen(function* uploadAll() {
     yield* waitFor(
       ({ state }) =>
-        state.admitting.length === 0 &&
         !state.files.some(({ view }) => view.status === "preparing")
     );
 
@@ -729,16 +666,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   return {
     add,
-    command: (
-      transition: (state: State<Done, Meta, Proof>) => State<Done, Meta, Proof>
-    ) => commit(transition),
+    command: (transition: (state: State<Done, Meta>) => State<Done, Meta>) =>
+      commit(transition),
     listeners,
-    prefetch: loadPolicy.pipe(
-      Effect.catchTag("UploadFailure", ({ error }) =>
-        commit((state) => failBatch(state, error))
-      ),
-      Effect.asVoid
-    ),
     retry,
     snapshot: () => current().snapshot,
     upload,
@@ -749,8 +679,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
   Done,
   Meta,
   Input,
-  Proof extends UploadProof,
->(options: StoreOptions<Done, Meta, Input, Proof>) {
+>(options: StoreOptions<Done, Meta, Input>) {
   const scope = yield* Scope.make();
   const store = yield* openStore(options).pipe(Scope.provide(scope));
   const commands = yield* FiberSet.make().pipe(Scope.provide(scope));
@@ -764,21 +693,12 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
   };
 
   const command = (
-    transition: (state: State<Done, Meta, Proof>) => State<Done, Meta, Proof>
+    transition: (state: State<Done, Meta>) => State<Done, Meta>
   ) => {
     run(store.command(transition));
   };
 
-  let primed = false;
-
-  const prime = () => {
-    if (!primed) {
-      primed = true;
-      run(store.prefetch);
-    }
-  };
-
-  const uploader: Uploader<Done, Meta, Proof> = {
+  const uploader: Uploader<Done, Meta> = {
     add: (files) => {
       run(store.add(Array.from(files, addedOf)));
     },
@@ -814,7 +734,6 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
     },
     subscribe: (listener) => {
       store.listeners.add(listener);
-      prime();
 
       return () => {
         store.listeners.delete(listener);

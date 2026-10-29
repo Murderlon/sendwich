@@ -2,7 +2,7 @@
   "name": "puppy-workspace",
   "version": "0.0.0",
   "private": true,
-  "description": "File uploads for your own server: typed file router, storage adapters, and headless clients for vanilla, React, Vue, and Svelte.",
+  "description": "Headless file uploads to your own backend over HTTP, with bindings for vanilla, React, Vue, and Svelte.",
   "license": "MIT",
   "type": "module",
   "scripts": {

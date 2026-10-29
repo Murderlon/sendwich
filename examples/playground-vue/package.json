@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@puppy/vue": "workspace:*",
-    "effect": "catalog:",
     "nuxt": "catalog:",
     "puppy": "workspace:*",
     "vue": "catalog:"

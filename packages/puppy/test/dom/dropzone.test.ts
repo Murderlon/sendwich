@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { createClient } from "puppy/client";
+import { httpUpload } from "puppy/client";
 import {
   createDropzone,
   dropzone,
@@ -9,7 +9,6 @@ import {
   openPicker,
   paste,
 } from "puppy/dom";
-import type { RouteContract } from "puppy/server";
 import { afterEach, vi } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
@@ -24,30 +23,15 @@ declare module "vitest/browser" {
   }
 }
 
-interface GalleryRouter {
-  readonly $types?: {
-    readonly routes: {
-      readonly gallery: RouteContract & {
-        readonly inputIn: undefined;
-        readonly metaIn: undefined;
-      };
-    };
-  };
-}
-
-const config = {
-  accept: [
-    { maxSize: 10_000, pattern: "image/png" },
-    { maxSize: 10_000, pattern: "application/pdf" },
-  ],
-  inputRequired: false,
+const gallery = httpUpload({
+  accept: ["image/png", "application/pdf"],
   maxFiles: 10,
-};
+  maxSize: 10_000,
+  url: "/api/upload",
+});
 
 const uploaderOf = (sourceAccept?: readonly string[]) =>
-  createClient<GalleryRouter>().gallery.uploader(
-    sourceAccept === undefined ? { config } : { config, sourceAccept }
-  );
+  gallery.uploader(sourceAccept === undefined ? {} : { sourceAccept });
 
 type Uploader = ReturnType<typeof uploaderOf>;
 
@@ -793,35 +777,20 @@ describe("fileInput", () => {
     expect([submitted, input.required]).toStrictEqual([["submit"], false]);
   });
 
-  it.live(
-    "renders the input's accept from the snapshot, sourceAccept first, else the route config once it loads",
-    () =>
-      Effect.gen(function* inputAccept() {
-        mount(`<input id="loading" /><input id="source" />`);
+  it("renders the input's accept from the snapshot, sourceAccept first, else the handle's accept", () => {
+    mount(`<input id="declared" /><input id="source" />`);
 
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the fake fetch answers with a Promise like fetch
-        vi.stubGlobal("fetch", () =>
-          Promise.resolve(Response.json({ gallery: config }))
-        );
+    const declared = element("#declared", HTMLInputElement);
+    const source = element("#source", HTMLInputElement);
 
-        const loading = element("#loading", HTMLInputElement);
-        const source = element("#source", HTMLInputElement);
+    fileInput(declared, uploaderOf());
+    fileInput(source, uploaderOf(["image/png", "image/heic"]));
 
-        fileInput(loading, createClient<GalleryRouter>().gallery.uploader());
-        fileInput(source, uploaderOf(["image/png", "image/heic"]));
-        const before = loading.accept;
-
-        yield* Effect.repeat(Effect.sleep("10 millis"), {
-          until: () => loading.accept !== "",
-        }).pipe(Effect.timeout("3 seconds"), Effect.orDie);
-
-        expect([before, loading.accept, source.accept]).toStrictEqual([
-          "",
-          "image/png,application/pdf",
-          "image/png,image/heic",
-        ]);
-      })
-  );
+    expect([declared.accept, source.accept]).toStrictEqual([
+      "image/png,application/pdf",
+      "image/png,image/heic",
+    ]);
+  });
 
   it("ignores a change while disabled and renders the input disabled", () => {
     mount(`<input id="input" />`);

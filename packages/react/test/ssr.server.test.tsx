@@ -1,24 +1,20 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { httpUpload } from "puppy/client";
-import { routeConfig } from "puppy/server";
 import { renderToString } from "react-dom/server";
 import { vi } from "vitest";
 
 import { useDropzone, useUploader } from "../src/index.js";
 import { AvatarField } from "./examples.js";
-import { testServer } from "./router.js";
 
 describe("server render", () => {
-  it.effect("renders the route config's attributes and sends no request", () =>
+  it.effect("renders the handle's attributes and sends no request", () =>
     Effect.sync(() => {
       const fetch = vi.fn<typeof globalThis.fetch>();
 
       vi.stubGlobal("fetch", fetch);
 
-      const { avatar } = routeConfig(testServer().router);
-
-      const html = renderToString(<AvatarField config={avatar} />);
+      const html = renderToString(<AvatarField />);
 
       vi.unstubAllGlobals();
 

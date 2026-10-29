@@ -1,97 +1,124 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test receiver reads the client's request from Vite's node:http middleware
+import type { IncomingMessage } from "node:http";
+
 import * as Effect from "effect/Effect";
-import { toNodeHandler } from "puppy/node";
-import { routeConfig } from "puppy/server";
+import * as Predicate from "effect/Predicate";
 import type { Plugin } from "vite";
 import type { BrowserCommand } from "vitest/node";
 
-import type { ServerLog } from "./router.ts";
-import { testServer } from "./router.ts";
+import type { Received, ServerLog } from "./log.ts";
 
-export const puppyServer = (): Plugin => {
-  const { faults, log, router } = testServer();
-  const handle = toNodeHandler(router, { context: () => ({}) });
+const bodyOf = (incoming: IncomingMessage) =>
+  Effect.callback<Uint8Array>((resume) => {
+    const chunks: Uint8Array[] = [];
+
+    incoming.on("data", (chunk: Uint8Array) => {
+      chunks.push(chunk);
+    });
+    incoming.on("end", () => {
+      resume(Effect.succeed(Buffer.concat(chunks)));
+    });
+  });
+
+const formOf = (incoming: IncomingMessage) =>
+  bodyOf(incoming).pipe(
+    Effect.flatMap((body) =>
+      Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
+        () =>
+          new Response(new Uint8Array(body), {
+            headers: { "content-type": incoming.headers["content-type"] ?? "" },
+          }).formData()
+      )
+    )
+  );
+
+export const receiver = (): Plugin => {
+  const received: Received[] = [];
+  const counts = { abortedPosts: 0, posts: 0 };
+  const faults = { failPosts: 0, holdPosts: false };
 
   const resetServer: BrowserCommand = () => {
-    log.inputs.length = 0;
-    log.captions.length = 0;
-    log.abortedPuts = 0;
-    log.puts = 0;
-    faults.failPuts = 0;
-    faults.holdPuts = false;
+    received.length = 0;
+    counts.abortedPosts = 0;
+    counts.posts = 0;
+    faults.failPosts = 0;
+    faults.holdPosts = false;
   };
 
-  const faultServer: BrowserCommand<[failPuts: number, holdPuts: boolean]> = (
+  const faultServer: BrowserCommand<[failPosts: number, holdPosts: boolean]> = (
     _context,
-    failPuts,
-    holdPuts
+    failPosts,
+    holdPosts
   ) => {
-    faults.failPuts = failPuts;
-    faults.holdPuts = holdPuts;
+    faults.failPosts = failPosts;
+    faults.holdPosts = holdPosts;
   };
 
   const serverLog: BrowserCommand = (): ServerLog => ({
-    abortedPuts: log.abortedPuts,
-    captions: [...log.captions],
-    inputs: [...log.inputs],
-    puts: log.puts,
+    ...counts,
+    received: [...received],
   });
-
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the command only hands the files API's Promise to Vitest
-  const verifyAvatars: BrowserCommand<[refs: string[]]> = (_context, refs) =>
-    Effect.runPromise(
-      Effect.promise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the files API's Promise to Effect
-        () => router.files.avatar.verifyAll(refs, { max: 10 })
-      ).pipe(Effect.map((files) => files.map(({ claims }) => claims)))
-    );
-
-  const avatarConfig: BrowserCommand = () => routeConfig(router).avatar;
 
   return {
     config: () => ({
-      test: {
-        browser: {
-          commands: {
-            avatarConfig,
-            faultServer,
-            resetServer,
-            serverLog,
-            verifyAvatars,
-          },
-        },
-      },
+      test: { browser: { commands: { faultServer, resetServer, serverLog } } },
     }),
     configureServer: (server) => {
       server.middlewares.use((incoming, outgoing, next) => {
-        if (incoming.url?.startsWith("/api/upload") !== true) {
+        const route = /^\/api\/upload\/(?<route>\w+)$/u.exec(incoming.url ?? "")
+          ?.groups?.route;
+
+        if (route === undefined || incoming.method !== "POST") {
           next();
 
           return;
         }
 
-        if (incoming.method === "PUT") {
-          log.puts += 1;
+        counts.posts += 1;
 
-          if (faults.failPuts > 0) {
-            faults.failPuts -= 1;
-            outgoing.statusCode = 418;
-            outgoing.end("planted fault");
+        if (faults.failPosts > 0) {
+          faults.failPosts -= 1;
+          outgoing.statusCode = 418;
+          outgoing.end("planted fault");
 
-            return;
-          }
-
-          if (faults.holdPuts) {
-            incoming.on("close", () => {
-              log.abortedPuts += 1;
-            });
-
-            return;
-          }
+          return;
         }
 
-        void handle(incoming, outgoing);
+        if (faults.holdPosts) {
+          incoming.on("close", () => {
+            counts.abortedPosts += 1;
+          });
+
+          return;
+        }
+
+        Effect.runFork(
+          formOf(incoming).pipe(
+            Effect.flatMap((form) =>
+              Effect.sync(() => {
+                const file = form.get("file");
+                const name = file instanceof File ? file.name : "";
+
+                received.push({
+                  fields: Object.fromEntries(
+                    [...form.entries()].flatMap(([field, value]) =>
+                      Predicate.isString(value) ? [[field, value]] : []
+                    )
+                  ),
+                  name,
+                  route,
+                });
+                outgoing.setHeader("content-type", "application/json");
+                outgoing.end(
+                  JSON.stringify({ id: `${route}-${received.length}`, name })
+                );
+              })
+            )
+          )
+        );
       });
     },
-    name: "puppy-test-server",
+    name: "puppy-test-receiver",
   };
 };

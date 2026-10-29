@@ -1,39 +1,13 @@
-import { createClient, httpUpload } from "puppy/client";
-import type { UploadFile, Uploader, UploadProof } from "puppy/client";
+import { httpUpload } from "puppy/client";
+import type { UploadFile, Uploader } from "puppy/client";
 import { dropzone, fileInput, openPicker } from "puppy/dom";
 import { resizeImage } from "puppy/image";
-import type { RouteContract } from "puppy/server";
 
-interface HarnessRoute extends RouteContract {
-  readonly inputIn: undefined;
-  readonly metaIn: undefined;
-  readonly result: { readonly route: string; readonly savedKey: string };
-}
+type NoMeta = Readonly<Record<string, never>>;
 
-interface HarnessRouter {
-  readonly $types?: {
-    readonly routes: {
-      readonly attachments: HarnessRoute;
-      readonly avatar: HarnessRoute;
-      readonly gallery: HarnessRoute;
-      readonly profile: HarnessRoute;
-    };
-  };
-}
+type PlaygroundUploader<Result> = Uploader<Result, NoMeta>;
 
-const upload = createClient<HarnessRouter>();
-
-type PlaygroundUploader<Result, Proof extends UploadProof> = Uploader<
-  Result,
-  Readonly<Record<string, never>>,
-  Proof
->;
-
-type Listed<Result, Proof extends UploadProof> = UploadFile<
-  Result,
-  Readonly<Record<string, never>>,
-  Proof
->;
+type Listed<Result> = UploadFile<Result, NoMeta>;
 
 const byId = <E extends HTMLElement>(
   id: string,
@@ -66,14 +40,12 @@ const button = (text: string, onClick: () => void) => {
   return created;
 };
 
-const statusOf = <Result, Proof extends UploadProof>(
-  file: Listed<Result, Proof>
-) => {
+const statusOf = <Result>(file: Listed<Result>) => {
   if (file.status === "uploading") {
     return `uploading ${file.progress.percent}%`;
   }
 
-  if (file.status === "complete" && file.ref === null) {
+  if (file.status === "complete") {
     return `complete ${JSON.stringify(file.result)}`;
   }
 
@@ -92,9 +64,9 @@ const previewOf = (url: string) => {
   return image;
 };
 
-const itemOf = <Result, Proof extends UploadProof>(
-  uploader: PlaygroundUploader<Result, Proof>,
-  file: Listed<Result, Proof>
+const itemOf = <Result>(
+  uploader: PlaygroundUploader<Result>,
+  file: Listed<Result>
 ) => {
   const item = document.createElement("li");
 
@@ -129,10 +101,7 @@ const itemOf = <Result, Proof extends UploadProof>(
   return item;
 };
 
-const render = <Result, Proof extends UploadProof>(
-  uploader: PlaygroundUploader<Result, Proof>,
-  name: string
-) => {
+const render = <Result>(uploader: PlaygroundUploader<Result>, name: string) => {
   const list = byId(`${name}-files`, HTMLElement);
   const alerts = byId(`${name}-rejections`, HTMLElement);
 
@@ -152,32 +121,34 @@ const render = <Result, Proof extends UploadProof>(
   });
 };
 
-const attachments = upload.attachments.uploader({ autoUpload: true });
+const plain = (accept: readonly string[], maxFiles: number) =>
+  httpUpload({
+    accept,
+    fields: ({ file }) => ({ label: file.name }),
+    maxFiles,
+    maxSize: "25MB",
+    url: "/api/plain",
+  });
 
-const avatar = upload.avatar.uploader({ autoUpload: true });
+const attachments = plain(["application/pdf", "image/*"], 10).uploader({
+  autoUpload: true,
+});
 
-const profile = upload.profile.uploader({
+const avatar = plain(["image/png"], 1).uploader({ autoUpload: true });
+
+const profile = plain(["image/webp"], 1).uploader({
   autoUpload: true,
   preview: true,
   sourceAccept: ["image/*"],
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 
-const gallery = upload.gallery.uploader({
+const gallery = plain(["image/*"], 50).uploader({
   autoUpload: true,
   preview: { size: 320 },
 });
 
-const standalone = httpUpload({
-  accept: ["image/*", ".heic"],
-  fields: ({ file }) => ({ label: file.name }),
-  maxFiles: 5,
-  url: "/api/plain",
-}).uploader({ autoUpload: true });
-
 render(attachments, "attachments");
-
-render(standalone, "standalone");
 
 render(avatar, "avatar");
 
@@ -199,7 +170,6 @@ const cleanups = [
   dropzone(byId("avatar-drop", HTMLElement), avatar, { noClick: true }),
   dropzone(byId("profile-drop", HTMLElement), profile),
   dropzone(byId("gallery-drop", HTMLElement), gallery),
-  dropzone(byId("standalone-drop", HTMLElement), standalone),
   () => {
     browsing.abort();
   },
@@ -222,5 +192,5 @@ byId("detach", HTMLElement).addEventListener("click", () => {
 byId("attachments-form", HTMLElement).addEventListener("submit", (event) => {
   event.preventDefault();
   byId("attachments-saved", HTMLElement).textContent =
-    `Saved ${attachments.getSnapshot().refs.length} refs`;
+    `Saved ${attachments.getSnapshot().files.filter(({ status }) => status === "complete").length} files`;
 });

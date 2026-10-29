@@ -2,15 +2,17 @@ import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 
-import { createClient } from "puppy/client";
-
-import type { HarnessRouter } from "./router.mts";
+import { httpUpload } from "puppy/client";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     "abort-ms": { type: "string" },
-    route: { default: "avatar", type: "string" },
+    accept: { multiple: true, type: "string" },
+    body: { default: "multipart", type: "string" },
+    "max-files": { type: "string" },
+    "max-size": { type: "string" },
+    timeout: { type: "string" },
     url: { type: "string" },
   },
 });
@@ -19,6 +21,7 @@ const types: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".pdf": "application/pdf",
   ".png": "image/png",
+  ".txt": "text/plain",
 };
 
 const files = positionals.map(
@@ -28,18 +31,30 @@ const files = positionals.map(
     })
 );
 
-const upload = createClient<HarnessRouter>({ url: values.url });
+const common = {
+  ...(values.accept === undefined ? {} : { accept: values.accept }),
+  ...(values["max-files"] === undefined ? {} : { maxFiles: Number(values["max-files"]) }),
+  ...(values["max-size"] === undefined ? {} : { maxSize: Number(values["max-size"]) }),
+  ...(values.timeout === undefined ? {} : { timeout: Number(values.timeout) }),
+  headers: ({ idempotencyKey }: { readonly idempotencyKey: string }) => ({
+    authorization: "Bearer verify",
+    "idempotency-key": idempotencyKey,
+  }),
+  url: values.url ?? "",
+};
+
+const photos =
+  values.body === "raw"
+    ? httpUpload({ ...common, body: "raw", method: "PUT" })
+    : httpUpload({ ...common, fields: ({ file }) => ({ label: file.name }) });
+
 const controller = new AbortController();
 
 if (values["abort-ms"] !== undefined) {
   setTimeout(() => controller.abort(), Number(values["abort-ms"]));
 }
 
-type RouteName = keyof NonNullable<HarnessRouter["$types"]>["routes"];
-
-const route = values.route as RouteName;
-
-const result = await upload[route].upload(files, {
+const result = await photos.upload(files, {
   onProgress: ({ percent }) => console.log(`progress ${percent}%`),
   signal: controller.signal,
 });
@@ -51,9 +66,3 @@ console.log(
     2
   )
 );
-
-if (result.error !== null && "data" in result.error) {
-  const { code, field, message } = result.error.data;
-
-  console.log(`error.data code=${code} field=${field ?? "none"} message=${message}`);
-}

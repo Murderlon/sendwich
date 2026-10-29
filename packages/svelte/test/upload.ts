@@ -1,16 +1,27 @@
 import type { BoundUploader, Uploader } from "puppy/client";
-import { createClient } from "puppy/client";
+import { httpUpload } from "puppy/client";
 
-import type { UploadRouter } from "./router.js";
+export interface FixtureProps {
+  readonly ticketId: string;
+  readonly disabled?: boolean;
+}
 
-export const upload = createClient<UploadRouter>({
-  url:
-    typeof location === "undefined"
-      ? "http://127.0.0.1:9/api/upload"
-      : "/api/upload",
+export const attachments = httpUpload<
+  unknown,
+  { readonly caption?: string },
+  { readonly ticketId: string }
+>({
+  accept: ["image/*", "application/pdf"],
+  fields: ({ input, meta }) => ({
+    caption: meta.caption ?? "",
+    ticketId: input.ticketId,
+  }),
+  maxFiles: 10,
+  maxSize: "32MB",
+  url: "/api/upload",
 });
 
-type Store = ReturnType<typeof upload.attachments.uploader>;
+type Store = ReturnType<typeof attachments.uploader>;
 
 export type AttachmentsUploader =
   Store extends Uploader<infer Result, infer Meta>

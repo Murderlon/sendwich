@@ -6,29 +6,7 @@
     "dist"
   ],
   "type": "module",
-  "imports": {
-    "#protocol": {
-      "@puppy/source": "./src/protocol/index.ts",
-      "types": "./dist/protocol/index.d.ts",
-      "default": "./dist/protocol/index.js"
-    }
-  },
   "exports": {
-    "./server": {
-      "@puppy/source": "./src/server/index.ts",
-      "types": "./dist/server/index.d.ts",
-      "default": "./dist/server/index.js"
-    },
-    "./storage/fs": {
-      "@puppy/source": "./src/storage/fs/index.ts",
-      "types": "./dist/storage/fs/index.d.ts",
-      "default": "./dist/storage/fs/index.js"
-    },
-    "./storage/memory": {
-      "@puppy/source": "./src/storage/memory/index.ts",
-      "types": "./dist/storage/memory/index.d.ts",
-      "default": "./dist/storage/memory/index.js"
-    },
     "./client": {
       "@puppy/source": "./src/client/index.ts",
       "types": "./dist/client/index.d.ts",
@@ -43,21 +21,6 @@
       "@puppy/source": "./src/image/index.ts",
       "types": "./dist/image/index.d.ts",
       "default": "./dist/image/index.js"
-    },
-    "./next": {
-      "@puppy/source": "./src/next/index.ts",
-      "types": "./dist/next/index.d.ts",
-      "default": "./dist/next/index.js"
-    },
-    "./node": {
-      "@puppy/source": "./src/node/index.ts",
-      "types": "./dist/node/index.d.ts",
-      "default": "./dist/node/index.js"
-    },
-    "./fastify": {
-      "@puppy/source": "./src/fastify/index.ts",
-      "types": "./dist/fastify/index.d.ts",
-      "default": "./dist/fastify/index.js"
     }
   },
   "scripts": {
@@ -70,22 +33,9 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@standard-schema/spec": "catalog:",
     "@vitest/browser-playwright": "catalog:",
-    "express": "catalog:",
     "fast-check": "catalog:",
-    "fastify": "catalog:",
-    "hono": "catalog:",
-    "next": "catalog:",
     "playwright": "catalog:",
     "vitest": "catalog:"
-  },
-  "peerDependencies": {
-    "fastify": "catalog:"
-  },
-  "peerDependenciesMeta": {
-    "fastify": {
-      "optional": true
-    }
   }
 }

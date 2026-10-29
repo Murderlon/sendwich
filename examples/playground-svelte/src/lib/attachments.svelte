@@ -1,14 +1,11 @@
 <script lang="ts">
   import { createUploader, dropzone, fileInput } from "@puppy/svelte"
   import { resizeImage } from "puppy/image"
-  import type { RouterConfig } from "puppy/server"
-  import { upload } from "#lib/upload.js"
-  import type { UploadRouter } from "#lib/server/uploads.js"
+  import { attachments } from "#lib/upload.js"
 
-  let { ticketId, config }: { ticketId: string; config?: RouterConfig<UploadRouter>["attachments"] } = $props()
+  let { ticketId }: { ticketId: string } = $props()
 
-  const uploader = createUploader(upload.attachments, {
-    config,
+  const uploader = createUploader(attachments, {
     input: () => ({ ticketId }),
     preview: true,
     transform: resizeImage({ maxWidth: 2048 }),
@@ -30,14 +27,13 @@
       {#if f.status === "failed"}<button onclick={() => uploader.retry(f.id)}>Retry</button>{/if}
       {#if f.status === "uploading" || f.status === "queued"}<button onclick={() => uploader.cancel(f.id)}>Cancel</button>{/if}
       <button onclick={() => uploader.remove(f.id)}>Remove</button>
-      <span class="status">{f.status}{#if f.status === "failed"}: {f.error.code}{#if "hint" in f.error && f.error.hint}{` (${f.error.hint})`}{/if}, {f.error.message}{/if}</span>
+      <span class="status">{f.status}{#if f.status === "failed"}: {f.error.code}, {f.error.message}{/if}{#if f.status === "complete"}: {JSON.stringify(f.result)}{/if}</span>
     </li>
   {/each}
 </ul>
 
 {#each uploader.rejections as r (r.id)}<p role="alert">{r.message}</p>{/each}
 {#if uploader.error}<p role="alert">{uploader.error.code}: {uploader.error.message}</p>{/if}
-{#each uploader.refs as ref (ref)}<input type="hidden" name="attachments" value={ref} />{/each}
 <button disabled={uploader.status === "busy"} onclick={() => uploader.upload()}>Upload</button>
 
 <style>

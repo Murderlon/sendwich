@@ -1,17 +1,16 @@
-import type { BoundUploader, Uploader, UploadProof } from "puppy/client";
+import type { BoundUploader, Uploader } from "puppy/client";
 
 export const createUploader = <
   Options extends readonly unknown[],
   Result,
   Meta,
-  Proof extends UploadProof,
 >(
-  route: {
-    readonly uploader: (...options: Options) => Uploader<Result, Meta, Proof>;
+  handle: {
+    readonly uploader: (...options: Options) => Uploader<Result, Meta>;
   },
   ...options: NoInfer<Options>
-): BoundUploader<Result, Meta, Proof> => {
-  const store = route.uploader(...options);
+): BoundUploader<Result, Meta> => {
+  const store = handle.uploader(...options);
   let snapshot = $state.raw(store.getSnapshot());
 
   $effect(() => {
@@ -33,9 +32,6 @@ export const createUploader = <
     },
     add: store.add,
     cancel: store.cancel,
-    get config() {
-      return snapshot.config;
-    },
     dismissRejection: store.dismissRejection,
     get error() {
       return snapshot.error;
@@ -44,11 +40,11 @@ export const createUploader = <
       return snapshot.files;
     },
     getSnapshot: store.getSnapshot,
+    get maxFiles() {
+      return snapshot.maxFiles;
+    },
     get progress() {
       return snapshot.progress;
-    },
-    get refs() {
-      return snapshot.refs;
     },
     get rejections() {
       return snapshot.rejections;

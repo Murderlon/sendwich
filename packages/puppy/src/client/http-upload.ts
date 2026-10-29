@@ -1,18 +1,14 @@
-import * as Array from "effect/Array";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-
-import type { FileRejection, Json } from "#protocol";
-import { decodeJson, sizeBytes } from "#protocol";
 
 import { messageOf, serverFailure, UploadFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
+import { acceptList, restrictionsOf, sizeBytes } from "./restrictions.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
 import { placeOf, resolveUrl, transportFor } from "./transport.js";
@@ -23,34 +19,9 @@ import type {
   UploadHandle,
 } from "./types.js";
 
-type Unverified = UploadFailure<"unverified">;
-
 type Fields = Readonly<Record<string, string>>;
 
 type Context<Meta, Input> = Omit<HttpUploadContext<Meta, Input>, "signal">;
-
-const acceptPattern =
-  /^(?:\*\/\*|[a-z0-9!#$&^_.+-]+\/(?:\*|[a-z0-9!#$&^_.+-]+)|\.[^\s/\\]+)$/u;
-
-const normalized = (pattern: string) =>
-  (pattern.startsWith(".") ? pattern : (pattern.split(";", 1)[0] ?? ""))
-    .trim()
-    .toLowerCase();
-
-const acceptList = Schema.Array(Schema.String).check(
-  Schema.makeFilter((list: readonly string[]) =>
-    list.length === 0
-      ? "accept lists no types. Leave accept out to take files of any type."
-      : Array.findFirst(list, (pattern, index) =>
-          acceptPattern.test(normalized(pattern))
-            ? Option.none()
-            : Option.some({
-                issue: `"${pattern}" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".`,
-                path: [index],
-              })
-        ).pipe(Option.getOrUndefined)
-  )
-);
 
 const hook = Schema.declare(Predicate.isFunction, { expected: "a function" });
 
@@ -88,23 +59,7 @@ const decodeOptions = Schema.decodeUnknownResult(
   )
 );
 
-const matches = (pattern: string, file: File) => {
-  if (pattern === "*/*") {
-    return true;
-  }
-
-  if (pattern.startsWith(".")) {
-    return file.name.toLowerCase().endsWith(pattern);
-  }
-
-  const type = normalized(file.type);
-
-  return pattern.endsWith("/*")
-    ? type.startsWith(pattern.slice(0, -1))
-    : type === pattern;
-};
-
-const failure = (error: UploadError<"unverified">): Unverified =>
+const failure = (error: UploadError): UploadFailure =>
   new UploadFailure({ error });
 
 const textRecord = Schema.decodeUnknownEffect(
@@ -113,7 +68,7 @@ const textRecord = Schema.decodeUnknownEffect(
 
 const called = <A>(
   run: (signal: AbortSignal) => A | Promise<A>,
-  problem: (detail: string) => Unverified
+  problem: (detail: string) => UploadFailure
 ) =>
   Effect.tryPromise({
     catch: (cause) => problem(messageOf(cause)),
@@ -124,7 +79,7 @@ const called = <A>(
 const recordFrom = <Meta, Input>(
   run: (context: HttpUploadContext<Meta, Input>) => Fields | Promise<Fields>,
   context: Context<Meta, Input>,
-  problem: (detail: string) => Unverified
+  problem: (detail: string) => UploadFailure
 ) =>
   called(
     // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the option may answer with a value or a Promise
@@ -141,12 +96,12 @@ const recordFrom = <Meta, Input>(
   );
 
 const fieldsProblem = (detail: string) =>
-  serverFailure<"unverified">(
+  serverFailure(
     `puppy/client could not build the form fields from the fields option of httpUpload: ${detail}. Return an object of field names to string values.`
   );
 
 const headersProblem = (detail: string) =>
-  serverFailure<"unverified">(
+  serverFailure(
     `puppy/client could not build request headers from the headers option of httpUpload: ${detail}. Return an object of header names to string values.`
   );
 
@@ -167,12 +122,14 @@ const nullBody = new Set([204, 205, 304]);
 const responseOf = ({ headers, status, text }: Reply) =>
   new Response(nullBody.has(status) ? null : text, { headers, status });
 
-const decodeBody = decodeJson(Schema.Json);
+const decodeBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Json)
+);
 
-const jsonOf = (text: string): Option.Option<Json> =>
-  text === "" ? Option.none() : Result.getSuccess(decodeBody(text));
+const jsonOf = (text: string): Option.Option<Schema.Json> =>
+  text === "" ? Option.none() : decodeBody(text);
 
-const named = (data: Json): Option.Option<string> => {
+const named = (data: Schema.Json): Option.Option<string> => {
   if (
     Predicate.hasProperty(data, "message") &&
     Predicate.isString(data.message)
@@ -187,9 +144,9 @@ const named = (data: Json): Option.Option<string> => {
 
 const refusalOf = (
   status: number,
-  data: Json,
+  data: Schema.Json,
   place: string
-): UploadError<"unverified"> => {
+): UploadError => {
   const said = (sentence: string) => `The upload endpoint ${place} ${sentence}`;
 
   switch (status) {
@@ -276,7 +233,7 @@ export const httpUpload = <
   Input = undefined,
 >(
   options: HttpUploadOptions<Result, Meta, Input>
-): UploadHandle<Result, Meta, Input, "unverified"> => {
+): UploadHandle<Result, Meta, Input> => {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -287,34 +244,15 @@ export const httpUpload = <
   );
 
   const raw = parsed.body === "raw";
-  const maxSize = parsed.maxSize ?? Number.POSITIVE_INFINITY;
-  const patterns = parsed.accept?.map(normalized);
   const transport = transportFor();
   const keys = new WeakMap<File, Map<string, string>>();
 
-  const policy = {
-    check: (file: File) => {
-      if (
-        patterns !== undefined &&
-        !patterns.some((pattern) => matches(pattern, file))
-      ) {
-        return Result.fail<FileRejection>({ reason: "type" });
-      }
-
-      return file.size > maxSize
-        ? Result.fail<FileRejection>({ maxSize, reason: "size" })
-        : Result.void;
-    },
-    config: {
-      accept: (patterns ?? []).map((pattern) => ({ maxSize, pattern })),
-      inputRequired: false,
-      maxFiles: parsed.maxFiles ?? Number.POSITIVE_INFINITY,
-    },
-  };
-
   const { errorMessage, result } = options;
 
-  const read = (reply: Reply, url: URL): Effect.Effect<Result, Unverified> =>
+  const read = (
+    reply: Reply,
+    url: URL
+  ): Effect.Effect<Result, UploadFailure> =>
     result === undefined
       ? Effect.succeed(
           // SAFETY: HttpUploadOptions requires result whenever Result is not unknown, so without result any body value is a Result.
@@ -327,7 +265,7 @@ export const httpUpload = <
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and result may answer with a value or a Promise
           () => result(responseOf(reply)),
           (detail) =>
-            serverFailure<"unverified">(
+            serverFailure(
               `The upload endpoint ${placeOf(url)} answered ${reply.status}, and the result option of httpUpload threw: ${detail}. Make result return the value for this response.`
             )
         );
@@ -426,56 +364,46 @@ export const httpUpload = <
             file
           );
 
-      const plan: Plan<Result, "unverified"> = {
+      const plan: Plan<Result> = {
         run: (onLoaded) =>
           Effect.gen(function* send() {
-            const reply = yield* transport
-              .upload({
-                body,
-                credentials: parsed.credentials ?? "same-origin",
-                headers: yield* headersFor(context),
-                method: parsed.method ?? "POST",
-                onLoaded: (loaded) => {
-                  onLoaded(Math.min(loaded, file.size));
-                },
-                stall: Option.fromUndefinedOr(parsed.timeout),
-                stream: false,
-                url,
-              })
-              .pipe(
-                Effect.mapError(({ error }) =>
-                  error.code === "network"
-                    ? failure({
-                        code: "network",
-                        message: `The upload endpoint ${placeOf(url)} could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.`,
-                        retryable: true,
-                      })
-                    : failure(error)
-                )
-              );
+            const reply = yield* transport({
+              body,
+              credentials: parsed.credentials ?? "same-origin",
+              headers: yield* headersFor(context),
+              method: parsed.method ?? "POST",
+              onLoaded: (loaded) => {
+                onLoaded(Math.min(loaded, file.size));
+              },
+              stall: Option.fromUndefinedOr(parsed.timeout),
+              url,
+            }).pipe(
+              Effect.mapError(({ error }) =>
+                error.code === "network"
+                  ? failure({
+                      code: "network",
+                      message: `The upload endpoint ${placeOf(url)} could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.`,
+                      retryable: true,
+                    })
+                  : failure(error)
+              )
+            );
 
             if (reply.status < 200 || reply.status > 299) {
               return yield* refused(reply, url);
             }
 
-            return {
-              key: null,
-              ref: null,
-              result: yield* read(reply, url),
-              url: null,
-            };
+            return yield* read(reply, url);
           }),
       };
 
       return [prepared.id, plan] as const;
     });
 
-  const strategy: Strategy<Result, Meta, Input, "unverified"> = {
-    known: Option.some(policy),
-    loadPolicy: Effect.succeed(policy),
+  const strategy: Strategy<Result, Meta, Input> = {
     prepare: ({ files, input }) =>
       resolveUrl(options.url, () =>
-        serverFailure<"unverified">(
+        serverFailure(
           `puppy/client cannot resolve the url "${options.url}" of httpUpload. Outside the browser, pass an absolute url such as "https://api.example.com/photos".`
         )
       ).pipe(
@@ -484,14 +412,12 @@ export const httpUpload = <
         ),
         Effect.map((plans) => new Map(plans))
       ),
+    restrictions: restrictionsOf(parsed),
   };
 
-  const { upload, uploader } = looseHandle({
+  return looseHandle({
     attempts: 1,
-    ids: Ref.makeUnsafe(0),
     messages: { ...defaultMessages, ...options.messages },
-    strategy: () => strategy,
+    strategy,
   });
-
-  return { config: policy.config, upload, uploader };
 };

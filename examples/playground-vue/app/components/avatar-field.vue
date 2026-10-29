@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import { useDropzone, useUploader } from "@puppy/vue";
 import { resizeImage } from "puppy/image";
-import type { RouterConfig } from "puppy/server";
 
-import { upload } from "~/lib/upload";
+import { avatar as handle } from "~/lib/upload";
 
-import type { UploadRouter } from "../../server/upload";
-
-const props = defineProps<{ config?: RouterConfig<UploadRouter>["avatar"] }>();
-
-const avatar = useUploader(upload.avatar, {
+const avatar = useUploader(handle, {
   autoUpload: true,
-  config: props.config,
   preview: true,
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });

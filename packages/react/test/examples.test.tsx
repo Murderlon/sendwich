@@ -1,8 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { createClient } from "puppy/client";
-import type { RouterConfig } from "puppy/server";
 import { Activity, StrictMode, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -11,31 +9,34 @@ import { renderToString } from "react-dom/server";
 import { commands, userEvent } from "vitest/browser";
 
 import { useDropzone, useUploader } from "../src/index.js";
-import { AvatarField, ProfileForm, TicketAttachments } from "./examples.js";
-import type { ServerLog, UploadRouter } from "./router.js";
+import {
+  attachments,
+  avatar,
+  AvatarField,
+  ProfileForm,
+  TicketAttachments,
+} from "./examples.js";
+import type { ServerLog } from "./log.js";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    readonly avatarConfig: () => Promise<RouterConfig<UploadRouter>["avatar"]>;
     readonly chooseFiles: (
       names: string[],
       timeout: number
     ) => Promise<{ multiple: boolean } | null>;
     readonly faultServer: (
-      failPuts: number,
-      holdPuts: boolean
+      failPosts: number,
+      holdPosts: boolean
     ) => Promise<void>;
     readonly resetServer: () => Promise<void>;
     readonly serverLog: () => Promise<ServerLog>;
-    readonly verifyAvatars: (refs: string[]) => Promise<unknown[]>;
   }
 }
 
 // oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 const server = {
-  avatarConfig: Effect.promise(() => commands.avatarConfig()),
-  fault: (failPuts: number, holdPuts: boolean) =>
-    Effect.promise(() => commands.faultServer(failPuts, holdPuts)),
+  fault: (failPosts: number, holdPosts: boolean) =>
+    Effect.promise(() => commands.faultServer(failPosts, holdPosts)),
   log: Effect.promise(() => commands.serverLog()),
   logUntil: (done: (log: ServerLog) => boolean) =>
     Effect.repeat(
@@ -43,8 +44,6 @@ const server = {
       { until: done }
     ).pipe(Effect.timeout("5 seconds"), Effect.orDie),
   reset: Effect.promise(() => commands.resetServer()),
-  verifyAvatars: (refs: string[]) =>
-    Effect.promise(() => commands.verifyAvatars(refs)),
 };
 
 const browser = {
@@ -168,7 +167,7 @@ const pickFile = (name: string) => {
   picker.dispatchEvent(new Event("change"));
 };
 
-const avatarRefs = (container: Element) =>
+const avatarIds = (container: Element) =>
   Array.from(
     container.querySelectorAll<HTMLInputElement>('input[name="avatar"]'),
     (input) => input.value
@@ -176,16 +175,14 @@ const avatarRefs = (container: Element) =>
 
 describe("avatar", () => {
   it.live(
-    "uploads a picked photo under StrictMode and posts its ref with the form",
+    "uploads a picked photo under StrictMode and posts the endpoint's id with the form",
     () =>
       Effect.gen(function* avatarForm() {
         yield* server.reset;
-        const config = yield* server.avatarConfig;
         const saved: FormData[] = [];
 
         const { container } = yield* mount(
           <ProfileForm
-            config={config}
             saveProfile={(form) => {
               saved.push(form);
             }}
@@ -226,8 +223,8 @@ describe("avatar", () => {
         yield* browser.keyboard("{Enter}");
         expect(yield* Fiber.join(chooser)).toStrictEqual({ multiple: false });
 
-        const refs = yield* eventually(
-          () => avatarRefs(container),
+        const ids = yield* eventually(
+          () => avatarIds(container),
           (found) => found.length === 1
         );
 
@@ -241,10 +238,13 @@ describe("avatar", () => {
           (count) => count === 1
         );
 
-        expect(saved[0]?.getAll("avatar")).toStrictEqual(refs);
-        expect(yield* server.verifyAvatars(refs)).toStrictEqual([
-          { userId: "test-user" },
-        ]);
+        const log = yield* server.log;
+
+        expect([
+          ids,
+          saved[0]?.getAll("avatar"),
+          log.received.map(({ name, route }) => [route, name]),
+        ]).toStrictEqual([["avatar-1"], ["avatar-1"], [["avatar", "me.png"]]]);
       })
   );
 
@@ -252,12 +252,10 @@ describe("avatar", () => {
     "opens the picker on Space and ends an open picker on unmount under StrictMode",
     () =>
       Effect.gen(function* pickerLifecycle() {
-        const config = yield* server.avatarConfig;
         const forms: FormData[] = [];
 
         const { container, unmount } = yield* mount(
           <ProfileForm
-            config={config}
             saveProfile={(form) => {
               forms.push(form);
             }}
@@ -295,9 +293,8 @@ describe("avatar", () => {
 
   it.live("hydrates the server HTML without a warning", () =>
     Effect.gen(function* hydrate() {
-      const config = yield* server.avatarConfig;
       const errors: unknown[] = [];
-      const html = renderToString(<AvatarField config={config} />);
+      const html = renderToString(<AvatarField />);
       const container = document.createElement("div");
 
       container.innerHTML = html;
@@ -309,7 +306,7 @@ describe("avatar", () => {
         errors.push(args);
       };
 
-      const root = hydrateRoot(container, <AvatarField config={config} />, {
+      const root = hydrateRoot(container, <AvatarField />, {
         onRecoverableError: (error) => {
           errors.push(error);
         },
@@ -327,15 +324,15 @@ describe("avatar", () => {
 
 describe("attachments", () => {
   it.live(
-    "keeps the list when one file fails, then saves every ref after a retry",
+    "keeps the list when one file fails, then saves every id after a retry",
     () =>
-      Effect.gen(function* attachments() {
+      Effect.gen(function* ticketAttachments() {
         yield* server.reset;
         const saves: (readonly [string, readonly string[]])[] = [];
 
         // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stand-in server action only resolves
-        const saveAttachments = (ticketId: string, refs: readonly string[]) => {
-          saves.push([ticketId, refs]);
+        const saveAttachments = (ticketId: string, ids: readonly string[]) => {
+          saves.push([ticketId, ids]);
 
           return Promise.resolve();
         };
@@ -375,7 +372,7 @@ describe("attachments", () => {
         yield* Effect.sleep("100 millis");
         expect(saves).toStrictEqual([]);
         expect(container.querySelector('li [role="alert"]')?.textContent).toBe(
-          "The upload endpoint answered 418 without a puppy error body. Check that the url points at the puppy router."
+          `The upload endpoint ${location.origin}/api/upload/attachments answered 418. Check that the url, method and body options match what the endpoint expects.`
         );
 
         yield* browser.click(
@@ -400,14 +397,14 @@ describe("attachments", () => {
         const log = yield* server.log;
 
         expect([saves[0]?.[0], saves[0]?.[1].length]).toStrictEqual(["t-2", 2]);
-        expect(log.inputs).toStrictEqual([
-          { ticketId: "t-2" },
-          { ticketId: "t-2" },
-        ]);
-        expect(log.captions.map(String).toSorted()).toStrictEqual([
-          "first caption",
-          "null",
-        ]);
+        expect(log.received.map(({ fields }) => fields.ticketId)).toStrictEqual(
+          ["t-2", "t-2"]
+        );
+        expect(
+          log.received
+            .map(({ fields }) => fields.caption ?? "")
+            .toSorted((left, right) => left.localeCompare(right))
+        ).toStrictEqual(["", "first caption"]);
       })
   );
 
@@ -438,14 +435,14 @@ describe("attachments", () => {
         () => states(container),
         (listed) => listed[0]?.[1] === "uploading"
       );
-      yield* server.logUntil((current) => current.puts === 1);
+      yield* server.logUntil((current) => current.posts === 1);
       unmount();
 
       const log = yield* server.logUntil(
-        (current) => current.abortedPuts === 1
+        (current) => current.abortedPosts === 1
       );
 
-      expect([log.puts, log.abortedPuts]).toStrictEqual([1, 1]);
+      expect([log.posts, log.abortedPosts]).toStrictEqual([1, 1]);
     })
   );
 });
@@ -453,13 +450,12 @@ describe("attachments", () => {
 describe("useUploader", () => {
   it.live("keeps command identities across renders", () =>
     Effect.gen(function* stableCommands() {
-      const upload = createClient<UploadRouter>();
       const renders: (readonly unknown[])[] = [];
       const counts: number[] = [];
       const adds: ((files: Iterable<File>) => void)[] = [];
 
       const Probe = () => {
-        const uploader = useUploader(upload.avatar);
+        const uploader = useUploader(avatar);
 
         counts.push(uploader.files.length);
         adds.push(uploader.add);
@@ -504,16 +500,13 @@ describe("the bound uploader", () => {
     "exposes the picker's accept and clears every rejection on dismissRejection()",
     () =>
       Effect.gen(function* dismissAll() {
-        const config = yield* server.avatarConfig;
-        const upload = createClient<UploadRouter>();
-
         const seen: Pick<
           ReturnType<typeof useUploader>,
           "accept" | "add" | "dismissRejection" | "rejections"
         >[] = [];
 
         const Probe = () => {
-          const uploader = useUploader(upload.avatar, { config });
+          const uploader = useUploader(avatar);
 
           seen.push(uploader);
 
@@ -552,13 +545,12 @@ type Handle = Pick<
 >;
 
 const countedAvatar = () => {
-  const upload = createClient<UploadRouter>();
   const tally = { built: 0, destroyed: 0 };
 
   return {
     route: {
-      uploader: (...options: Parameters<typeof upload.avatar.uploader>) => {
-        const built = upload.avatar.uploader(...options);
+      uploader: (...options: Parameters<typeof avatar.uploader>) => {
+        const built = avatar.uploader(...options);
 
         tally.built += 1;
 
@@ -593,12 +585,11 @@ describe("lifecycle", () => {
     () =>
       Effect.gen(function* afterUnmount() {
         yield* server.reset;
-        const config = yield* server.avatarConfig;
         const { route, tally } = countedAvatar();
         const handles: Handle[] = [];
 
         const Probe = () => {
-          const uploader = useUploader(route, { autoUpload: true, config });
+          const uploader = useUploader(route, { autoUpload: true });
 
           handles.push(uploader);
 
@@ -619,7 +610,7 @@ describe("lifecycle", () => {
         expect([
           tally,
           handle?.getSnapshot().files.map((file) => file.name),
-          log.puts,
+          log.posts,
         ]).toStrictEqual([{ built: 1, destroyed: 1 }, [], 0]);
       })
   );
@@ -630,7 +621,6 @@ describe("lifecycle", () => {
       Effect.gen(function* pendingAcrossUnmount() {
         yield* server.reset;
         yield* server.fault(0, true);
-        const upload = createClient<UploadRouter>();
         const handles: Handle[] = [];
         const outcomes: string[] = [];
         const escaped: string[] = [];
@@ -640,7 +630,7 @@ describe("lifecycle", () => {
         };
 
         const Probe = () => {
-          const uploader = useUploader(upload.attachments, {
+          const uploader = useUploader(attachments, {
             input: { ticketId: "t-4" },
           });
 
@@ -666,28 +656,31 @@ describe("lifecycle", () => {
           .catch(() => {
             outcomes.push("rejected");
           });
-        yield* server.logUntil((current) => current.puts === 1);
+        yield* server.logUntil((current) => current.posts === 1);
         unmount();
 
         const log = yield* server.logUntil(
-          (current) => current.abortedPuts === 1
+          (current) => current.abortedPosts === 1
         );
 
         yield* Effect.sleep("200 millis");
         window.removeEventListener("unhandledrejection", record);
 
-        expect([log.abortedPuts, outcomes, escaped]).toStrictEqual([1, [], []]);
+        expect([log.abortedPosts, outcomes, escaped]).toStrictEqual([
+          1,
+          [],
+          [],
+        ]);
       })
   );
 
   it.live("builds a fresh uploader when a hidden Activity shows again", () =>
     Effect.gen(function* activity() {
-      const config = yield* server.avatarConfig;
       const { route, tally } = countedAvatar();
       const handles: Handle[] = [];
 
       const Probe = () => {
-        const uploader = useUploader(route, { config });
+        const uploader = useUploader(route);
 
         handles.push(uploader);
 
@@ -725,7 +718,6 @@ describe("lifecycle", () => {
   it.live("reads the new input in a child's layout effect", () =>
     Effect.gen(function* childLayoutUpload() {
       yield* server.reset;
-      const upload = createClient<UploadRouter>();
       const handles: Handle[] = [];
 
       const Child = ({
@@ -745,7 +737,7 @@ describe("lifecycle", () => {
       };
 
       const Tickets = ({ tick }: { readonly tick: number }) => {
-        const uploader = useUploader(upload.attachments, {
+        const uploader = useUploader(attachments, {
           input: { ticketId: `t-${tick}` },
         });
 
@@ -769,16 +761,17 @@ describe("lifecycle", () => {
       rerender(<Tickets tick={1} />);
 
       const log = yield* server.logUntil(
-        (current) => current.inputs.length > 0
+        (current) => current.received.length > 0
       );
 
-      expect(log.inputs).toStrictEqual([{ ticketId: "t-1" }]);
+      expect(log.received.map(({ fields }) => fields.ticketId)).toStrictEqual([
+        "t-1",
+      ]);
     })
   );
 
   it.live("keeps an open picker's selection when the options change", () =>
     Effect.gen(function* optionsChange() {
-      const config = yield* server.avatarConfig;
       const opens: (() => void)[] = [];
 
       interface Flags {
@@ -788,9 +781,7 @@ describe("lifecycle", () => {
       }
 
       const Zone = (flags: Flags) => {
-        const uploader = useUploader(createClient<UploadRouter>().avatar, {
-          config,
-        });
+        const uploader = useUploader(avatar);
 
         const dz = useDropzone(uploader, flags);
 
@@ -834,13 +825,10 @@ describe("lifecycle", () => {
 
   it.live("keeps paste and open() off while the dropzone is disabled", () =>
     Effect.gen(function* disabledZone() {
-      const config = yield* server.avatarConfig;
       const opens: (() => void)[] = [];
 
       const Zone = ({ disabled }: { readonly disabled: boolean }) => {
-        const uploader = useUploader(createClient<UploadRouter>().avatar, {
-          config,
-        });
+        const uploader = useUploader(avatar);
 
         const dz = useDropzone(uploader, { disabled, paste: true });
 

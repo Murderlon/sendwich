@@ -4,22 +4,9 @@ import path from "node:path";
 import { definePlugin, defineRule } from "@oxlint/plugins";
 import type { ESTree, Scope } from "@oxlint/plugins";
 
-type ZoneName =
-  | "client"
-  | "dom"
-  | "fastify"
-  | "image"
-  | "next"
-  | "node"
-  | "protocol"
-  | "react"
-  | "server"
-  | "storage/fs"
-  | "storage/memory"
-  | "svelte"
-  | "vue";
+type ZoneName = "client" | "dom" | "image" | "react" | "svelte" | "vue";
 
-type GlobalsPolicy = "anywhere" | "inside-functions" | "never";
+type GlobalsPolicy = "anywhere" | "inside-functions";
 
 interface Zone {
   readonly name: ZoneName;
@@ -35,76 +22,13 @@ const puppySource = "packages/puppy/src";
 
 const zones: readonly Zone[] = [
   {
-    browserGlobals: "never",
-    directory: `${puppySource}/protocol`,
-    frameworks: [],
-    imports: [],
-    name: "protocol",
-    specifier: "#protocol",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/server`,
-    frameworks: [],
-    imports: ["protocol"],
-    name: "server",
-    specifier: "puppy/server",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/storage/fs`,
-    frameworks: [],
-    imports: ["server"],
-    name: "storage/fs",
-    specifier: "puppy/storage/fs",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/storage/memory`,
-    frameworks: [],
-    imports: ["server"],
-    name: "storage/memory",
-    specifier: "puppy/storage/memory",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/next`,
-    frameworks: ["next"],
-    imports: ["server"],
-    name: "next",
-    specifier: "puppy/next",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/node`,
-    frameworks: [],
-    imports: ["server"],
-    name: "node",
-    specifier: "puppy/node",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/fastify`,
-    frameworks: ["fastify"],
-    imports: ["server"],
-    name: "fastify",
-    specifier: "puppy/fastify",
-    typeImports: [],
-  },
-  {
     browserGlobals: "inside-functions",
     directory: `${puppySource}/client`,
     frameworks: [],
-    imports: ["protocol"],
+    imports: [],
     name: "client",
     specifier: "puppy/client",
-    typeImports: ["server"],
+    typeImports: [],
   },
   {
     browserGlobals: "anywhere",
@@ -377,9 +301,9 @@ const zoneImports = defineRule({
     },
     messages: {
       forbidden:
-        "{{zone}} cannot import {{target}}. It may import {{allowed}}. Wire rules both ends share belong in #protocol; anything else stays in the entry that uses it.",
+        "{{zone}} cannot import {{target}}. It may import {{allowed}}. Code only one entry needs stays in that entry.",
       framework:
-        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its adapter (puppy/next, puppy/fastify) or binding (@puppy/react, @puppy/vue, @puppy/svelte).",
+        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (@puppy/react, @puppy/vue, @puppy/svelte).",
       relativeEscape:
         "{{specifier}} reaches into another entry's files. Import {{entry}} instead, so only its public surface is used.",
       selfImport:
@@ -458,16 +382,6 @@ const browserGlobalsRule = defineRule({
     }
 
     const report = (node: ESTree.Node, name: string) => {
-      if (zone.browserGlobals === "never") {
-        context.report({
-          data: { name, zone: zone.specifier },
-          messageId: "server",
-          node,
-        });
-
-        return;
-      }
-
       if (!isInsideFunction(node)) {
         context.report({
           data: { name, zone: zone.specifier },
@@ -504,13 +418,11 @@ const browserGlobalsRule = defineRule({
   meta: {
     docs: {
       description:
-        "Keep browser globals out of server entries, and out of module scope in SSR-imported entries.",
+        "Keep browser globals out of module scope in SSR-imported entries.",
     },
     messages: {
       moduleScope:
         "{{zone}} must stay importable during SSR. Read {{name}} inside the function that needs it, not while the module loads.",
-      server:
-        "{{name}} exists only in browsers, and {{zone}} runs on the server. Browser code belongs in puppy/client, puppy/dom, puppy/image, or a framework binding.",
     },
     type: "problem",
   },
@@ -553,7 +465,7 @@ const knownZone = defineRule({
     },
     messages: {
       unzoned:
-        "This file belongs to no puppy entry. Move it into one entry directory under packages/puppy/src ({{entries}}). Wire rules both ends share go in protocol; anything else goes beside the one entry that uses it.",
+        "This file belongs to no puppy entry. Move it into one entry directory under packages/puppy/src ({{entries}}), beside the one entry that uses it.",
     },
     type: "problem",
   },

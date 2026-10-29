@@ -7,7 +7,7 @@ import type { ResizeOptions } from "puppy/image";
 import { afterEach, vi } from "vitest";
 
 import {
-  config,
+  limits,
   imageOf,
   rotatedJpeg,
   settled,
@@ -75,7 +75,7 @@ describe("resizeImage", () => {
   it.live("uploads the produced type under a matching name", () =>
     Effect.gen(function* namesTheOutput() {
       const uploader = uploaderOf({
-        config: config(1, ["image/webp"]),
+        ...limits(1, ["image/webp"]),
         transform: resizeImage({ format: "webp", maxWidth: 100 }),
       });
 
@@ -212,7 +212,7 @@ describe("resizeImage", () => {
   it.live("fails a corrupt JPEG with code transform", () =>
     Effect.gen(function* failsCorrupt() {
       const uploader = uploaderOf({
-        config: config(1, ["image/jpeg"]),
+        ...limits(1, ["image/jpeg"]),
         transform: resizeImage({ maxWidth: 100 }),
       });
 

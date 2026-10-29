@@ -1,6 +1,4 @@
-import type { ErrorData, RouteContract } from "puppy/server";
-
-import type { ErrorHint, RouteConfig, Size } from "#protocol";
+import type { Size } from "./restrictions.js";
 
 export interface Progress {
   readonly loaded: number;
@@ -10,37 +8,25 @@ export interface Progress {
   readonly eta: number | null;
 }
 
-export type UploadProof = "verified" | "unverified";
-
-type ErrorDataOf<Proof extends UploadProof> = Proof extends "verified"
-  ? ErrorData
-  : unknown;
-
-export type UploadError<Proof extends UploadProof = "verified"> =
+export type UploadError =
   | {
       readonly code: "network" | "timeout";
       readonly message: string;
       readonly retryable: true;
     }
   | {
-      readonly code: "too_large" | "invalid_type";
+      readonly code: "too_large" | "invalid_type" | "transform";
       readonly message: string;
       readonly retryable: false;
-      readonly hint?: ErrorHint;
     }
   | {
       readonly code: "forbidden" | "bad_input";
       readonly message: string;
       readonly retryable: false;
-      readonly data: ErrorDataOf<Proof>;
+      readonly data: unknown;
     }
   | {
-      readonly code: "transform";
-      readonly message: string;
-      readonly retryable: false;
-    }
-  | {
-      readonly code: "expired" | "server";
+      readonly code: "server";
       readonly message: string;
       readonly retryable: boolean;
     };
@@ -68,34 +54,14 @@ export interface UploadingFile<Meta> extends FileBase<Meta> {
   readonly progress: Progress;
 }
 
-export type Identity<Proof extends UploadProof> = Proof extends "verified"
-  ? {
-      readonly key: string;
-      readonly ref: string;
-      readonly url: string | null;
-    }
-  : {
-      readonly key: null;
-      readonly ref: null;
-      readonly url: null;
-    };
+export interface CompletedFile<Result, Meta> extends FileBase<Meta> {
+  readonly status: "complete";
+  readonly result: Result;
+}
 
-export type CompletedFile<
-  Result,
-  Meta,
-  Proof extends UploadProof = "verified",
-> = FileBase<Meta> &
-  Identity<Proof> & {
-    readonly status: "complete";
-    readonly result: Result;
-  };
-
-export interface FailedFile<
-  Meta,
-  Proof extends UploadProof = "verified",
-> extends FileBase<Meta> {
+export interface FailedFile<Meta> extends FileBase<Meta> {
   readonly status: "failed";
-  readonly error: UploadError<Proof>;
+  readonly error: UploadError;
   readonly attempts: number;
 }
 
@@ -123,12 +89,12 @@ export type Rejection =
       readonly message: string;
     };
 
-export type UploadFile<Result, Meta, Proof extends UploadProof = "verified"> =
+export type UploadFile<Result, Meta> =
   | WaitingFile<Meta>
   | CanceledFile<Meta>
   | UploadingFile<Meta>
-  | CompletedFile<Result, Meta, Proof>
-  | FailedFile<Meta, Proof>;
+  | CompletedFile<Result, Meta>
+  | FailedFile<Meta>;
 
 export type Messages = {
   readonly [Reason in Rejection["reason"]]: (
@@ -136,35 +102,22 @@ export type Messages = {
   ) => string;
 };
 
-export interface UploaderSnapshot<
-  Result,
-  Meta,
-  Proof extends UploadProof = "verified",
-> {
-  readonly config: RouteConfig | null;
+export interface UploaderSnapshot<Result, Meta> {
   readonly accept: readonly string[];
-  readonly files: readonly UploadFile<Result, Meta, Proof>[];
+  readonly maxFiles: number | null;
+  readonly files: readonly UploadFile<Result, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError<Proof> | null;
+  readonly error: UploadError | null;
   readonly status: "idle" | "busy" | "complete";
   readonly progress: Progress;
-  readonly refs: readonly string[];
 }
 
-export interface UploadResult<
-  Result,
-  Meta,
-  Proof extends UploadProof = "verified",
-> {
-  readonly completed: readonly CompletedFile<Result, Meta, Proof>[];
-  readonly failed: readonly FailedFile<Meta, Proof>[];
+export interface UploadResult<Result, Meta> {
+  readonly completed: readonly CompletedFile<Result, Meta>[];
+  readonly failed: readonly FailedFile<Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError<Proof> | null;
+  readonly error: UploadError | null;
 }
-
-export type MetaOf<T extends RouteContract> = T["metaIn"] extends undefined
-  ? Readonly<Record<string, never>>
-  : T["metaIn"];
 
 interface BatchOptions<Meta> {
   readonly meta?: (file: File) => Meta;
@@ -179,11 +132,6 @@ type InputField<Input, Value> = undefined extends Input
 type BatchUploadOptions<Meta, Input> = BatchOptions<Meta> &
   InputField<Input, Input>;
 
-export type UploadOptions<T extends RouteContract> = BatchUploadOptions<
-  MetaOf<T>,
-  T["inputIn"]
->;
-
 export interface DroppedFile {
   readonly file: File;
   readonly relativePath: string;
@@ -196,115 +144,56 @@ export type Transform = (
 
 export type PreviewOption = boolean | { readonly size: number };
 
-type ConfigField<Proof extends UploadProof> = Proof extends "verified"
-  ? { readonly config?: RouteConfig }
-  : unknown;
-
-type HandleUploaderOptions<
-  Result,
-  Meta,
+type UploaderOptions<Result, Meta, Input> = InputField<
   Input,
-  Proof extends UploadProof,
-> = InputField<Input, Input | (() => Input)> &
-  ConfigField<Proof> & {
-    readonly autoUpload?: boolean;
-    readonly concurrency?: number;
-    readonly retry?: { readonly attempts?: number };
-    readonly transform?: Transform | readonly Transform[];
-    readonly preview?: PreviewOption;
-    readonly sourceAccept?: readonly string[];
-    readonly onBeforeAdd?: (file: File) => File | false;
-    readonly onBeforeUpload?: (batch: {
-      readonly files: readonly UploadFile<Result, Meta, Proof>[];
-      readonly input: Input;
-      readonly signal: AbortSignal;
-    }) => false | undefined | Promise<false | undefined>;
-    readonly onFileComplete?: (
-      file: CompletedFile<Result, Meta, Proof>
-    ) => void;
-  };
+  Input | (() => Input)
+> & {
+  readonly autoUpload?: boolean;
+  readonly concurrency?: number;
+  readonly retry?: { readonly attempts?: number };
+  readonly transform?: Transform | readonly Transform[];
+  readonly preview?: PreviewOption;
+  readonly sourceAccept?: readonly string[];
+  readonly onBeforeAdd?: (file: File) => File | false;
+  readonly onBeforeUpload?: (batch: {
+    readonly files: readonly UploadFile<Result, Meta>[];
+    readonly input: Input;
+    readonly signal: AbortSignal;
+  }) => false | undefined | Promise<false | undefined>;
+  readonly onFileComplete?: (file: CompletedFile<Result, Meta>) => void;
+};
 
-export type UploaderOptions<T extends RouteContract> = HandleUploaderOptions<
-  T["result"],
-  MetaOf<T>,
-  T["inputIn"],
-  "verified"
->;
-
-export interface Uploader<
-  Result,
-  Meta,
-  Proof extends UploadProof = "verified",
-> {
+export interface Uploader<Result, Meta> {
   readonly subscribe: (
-    listener: (snapshot: UploaderSnapshot<Result, Meta, Proof>) => void
+    listener: (snapshot: UploaderSnapshot<Result, Meta>) => void
   ) => () => void;
-  readonly getSnapshot: () => UploaderSnapshot<Result, Meta, Proof>;
+  readonly getSnapshot: () => UploaderSnapshot<Result, Meta>;
   readonly add: (files: Iterable<File | DroppedFile>) => void;
   readonly setMeta: (id: string, meta: Partial<Meta>) => void;
   readonly remove: (id: string) => void;
   readonly retry: (id?: string) => void;
   readonly cancel: (id?: string) => void;
   readonly dismissRejection: (id?: string) => void;
-  readonly upload: () => Promise<UploadResult<Result, Meta, Proof>>;
+  readonly upload: () => Promise<UploadResult<Result, Meta>>;
   readonly reset: () => void;
   readonly destroy: () => void;
 }
 
-export type BoundUploader<
-  Result,
-  Meta,
-  Proof extends UploadProof = "verified",
-> = UploaderSnapshot<Result, Meta, Proof> &
-  Omit<Uploader<Result, Meta, Proof>, "destroy">;
+export type BoundUploader<Result, Meta> = UploaderSnapshot<Result, Meta> &
+  Omit<Uploader<Result, Meta>, "destroy">;
 
 type OptionsTuple<Input, Options> = undefined extends Input
   ? [options?: Options]
   : [options: Options];
 
-export interface UploadHandle<Result, Meta, Input, Proof extends UploadProof> {
+export interface UploadHandle<Result, Meta, Input> {
   readonly upload: (
     files: Iterable<File | DroppedFile>,
     ...options: OptionsTuple<Input, BatchUploadOptions<Meta, Input>>
-  ) => Promise<UploadResult<Result, Meta, Proof>>;
+  ) => Promise<UploadResult<Result, Meta>>;
   readonly uploader: (
-    ...options: OptionsTuple<
-      Input,
-      HandleUploaderOptions<Result, Meta, Input, Proof>
-    >
-  ) => Uploader<Result, Meta, Proof>;
-  readonly config?: RouteConfig;
-}
-
-export type RouteClient<T extends RouteContract> = UploadHandle<
-  T["result"],
-  MetaOf<T>,
-  T["inputIn"],
-  "verified"
->;
-
-export interface RouterTypes {
-  readonly $types?: {
-    readonly routes: Readonly<Record<string, RouteContract>>;
-  };
-}
-
-type TypesOf<R extends RouterTypes> = NonNullable<R["$types"]>;
-
-export type Client<R extends RouterTypes> = {
-  readonly [K in keyof TypesOf<R>["routes"]]: RouteClient<
-    TypesOf<R>["routes"][K]
-  >;
-};
-
-export interface ClientOptions {
-  readonly url?: string;
-  readonly messages?: Partial<Messages>;
-  readonly headers?:
-    | Readonly<Record<string, string>>
-    | (() =>
-        | Readonly<Record<string, string>>
-        | Promise<Readonly<Record<string, string>>>);
+    ...options: OptionsTuple<Input, UploaderOptions<Result, Meta, Input>>
+  ) => Uploader<Result, Meta>;
 }
 
 type MaybePromise<T> = T | Promise<T>;

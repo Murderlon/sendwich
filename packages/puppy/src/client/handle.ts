@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import type * as Ref from "effect/Ref";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { addedOf } from "./lifecycle.js";
@@ -16,7 +16,6 @@ import type {
   Transform,
   UploadFile,
   UploadHandle,
-  UploadProof,
 } from "./types.js";
 
 interface BatchSettings<Meta, Input> {
@@ -26,8 +25,7 @@ interface BatchSettings<Meta, Input> {
   readonly signal?: AbortSignal;
 }
 
-interface UploaderSettings<Done, Meta, Input, Proof extends UploadProof> {
-  readonly config?: unknown;
+interface UploaderSettings<Done, Meta, Input> {
   readonly input?: Input | (() => Input);
   readonly autoUpload?: boolean;
   readonly concurrency?: number;
@@ -37,25 +35,17 @@ interface UploaderSettings<Done, Meta, Input, Proof extends UploadProof> {
   readonly sourceAccept?: readonly string[];
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
-    readonly files: readonly UploadFile<Done, Meta, Proof>[];
+    readonly files: readonly UploadFile<Done, Meta>[];
     readonly input: Input;
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
-  readonly onFileComplete?: (file: CompletedFile<Done, Meta, Proof>) => void;
+  readonly onFileComplete?: (file: CompletedFile<Done, Meta>) => void;
 }
 
-export interface StrategySettings {
-  readonly attempts: number;
-  readonly config: unknown;
-}
-
-export interface HandleSpec<Done, Meta, Input, Proof extends UploadProof> {
-  readonly ids: Ref.Ref<number>;
+export interface HandleSpec<Done, Meta, Input> {
   readonly messages: Messages;
   readonly attempts: number;
-  readonly strategy: (
-    settings: StrategySettings
-  ) => Strategy<Done, Meta, Input, Proof>;
+  readonly strategy: Strategy<Done, Meta, Input>;
 }
 
 const readerOf = <Input>(
@@ -119,73 +109,73 @@ const withSignal = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   signal === undefined ? program : Effect.raceFirst(abortedBy(signal), program);
 
-export const looseHandle = <Done, Meta, Input, Proof extends UploadProof>({
+export const looseHandle = <Done, Meta, Input>({
   attempts: defaultAttempts,
-  ids,
   messages,
   strategy,
-}: HandleSpec<Done, Meta, Input, Proof>): Pick<
-  UploadHandle<Done, Meta, Input, Proof>,
-  "upload" | "uploader"
-> => ({
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromise's Promise to the caller
-  upload: (
-    files: Iterable<File | DroppedFile>,
-    batch: BatchSettings<Meta, Input> = {}
-  ) =>
-    Effect.runPromise(
-      withSignal(
-        Effect.scoped(
-          Effect.gen(function* uploadOnce() {
-            const store = yield* openStore({
-              attempts: 1,
-              autoUpload: false,
-              concurrency: 3,
-              ids,
-              input: readerOf(batch.input),
-              messages,
-              metaOf: batch.meta ?? noMeta,
-              strategy: strategy({ attempts: 1, config: undefined }),
-              transforms: [],
-            });
+}: HandleSpec<Done, Meta, Input>): UploadHandle<Done, Meta, Input> => {
+  const ids = Ref.makeUnsafe(0);
 
-            if (batch.onProgress !== undefined) {
-              store.listeners.add(progressReporter(batch.onProgress));
-            }
+  return {
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromise's Promise to the caller
+    upload: (
+      files: Iterable<File | DroppedFile>,
+      batch: BatchSettings<Meta, Input> = {}
+    ) =>
+      Effect.runPromise(
+        withSignal(
+          Effect.scoped(
+            Effect.gen(function* uploadOnce() {
+              const store = yield* openStore({
+                attempts: 1,
+                autoUpload: false,
+                concurrency: 3,
+                ids,
+                input: readerOf(batch.input),
+                messages,
+                metaOf: batch.meta ?? noMeta,
+                strategy,
+                transforms: [],
+              });
 
-            yield* store.add(Array.from(files, addedOf));
+              if (batch.onProgress !== undefined) {
+                store.listeners.add(progressReporter(batch.onProgress));
+              }
 
-            return yield* store.upload;
-          })
-        ).pipe(Effect.orDie),
-        batch.signal
-      )
-    ),
-  uploader: (uploader: UploaderSettings<Done, Meta, Input, Proof> = {}) => {
-    const { attempts, concurrency, preview } = limits({
-      attempts: uploader.retry?.attempts ?? defaultAttempts,
-      concurrency: uploader.concurrency ?? 3,
-      preview: uploader.preview ?? false,
-    });
+              yield* store.add(Array.from(files, addedOf));
 
-    const store: StoreOptions<Done, Meta, Input, Proof> = {
-      attempts,
-      autoUpload: uploader.autoUpload ?? false,
-      concurrency,
-      ids,
-      input: readerOf(uploader.input),
-      messages,
-      metaOf: noMeta,
-      onBeforeAdd: uploader.onBeforeAdd,
-      onBeforeUpload: uploader.onBeforeUpload,
-      onFileComplete: uploader.onFileComplete,
-      preview,
-      sourceAccept: uploader.sourceAccept,
-      strategy: strategy({ attempts, config: uploader.config }),
-      transforms:
-        uploader.transform === undefined ? [] : [uploader.transform].flat(),
-    };
+              return yield* store.upload;
+            })
+          ).pipe(Effect.orDie),
+          batch.signal
+        )
+      ),
+    uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
+      const { attempts, concurrency, preview } = limits({
+        attempts: uploader.retry?.attempts ?? defaultAttempts,
+        concurrency: uploader.concurrency ?? 3,
+        preview: uploader.preview ?? false,
+      });
 
-    return Effect.runSync(openUploader(store));
-  },
-});
+      const store: StoreOptions<Done, Meta, Input> = {
+        attempts,
+        autoUpload: uploader.autoUpload ?? false,
+        concurrency,
+        ids,
+        input: readerOf(uploader.input),
+        messages,
+        metaOf: noMeta,
+        onBeforeAdd: uploader.onBeforeAdd,
+        onBeforeUpload: uploader.onBeforeUpload,
+        onFileComplete: uploader.onFileComplete,
+        preview,
+        sourceAccept: uploader.sourceAccept,
+        strategy,
+        transforms:
+          uploader.transform === undefined ? [] : [uploader.transform].flat(),
+      };
+
+      return Effect.runSync(openUploader(store));
+    },
+  };
+};

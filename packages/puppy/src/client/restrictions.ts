@@ -1,0 +1,131 @@
+import * as Array from "effect/Array";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+
+export type SizeUnit = "B" | "KB" | "MB" | "GB" | "KiB" | "MiB" | "GiB";
+
+export type Size = number | `${number}${SizeUnit}`;
+
+export type FileRejection =
+  | { readonly reason: "type" }
+  | { readonly reason: "size"; readonly maxSize: number };
+
+export interface Restrictions {
+  readonly accept: readonly string[];
+  readonly maxFiles: number | null;
+  readonly check: (file: File) => Result.Result<void, FileRejection>;
+}
+
+const sizeText = /^\d+(?:\.\d+)?(?:B|KB|MB|GB|KiB|MiB|GiB)$/u;
+
+const byteSizeOf = (
+  size: number | string
+): Option.Option<ByteSize.ByteSize> => {
+  if (Predicate.isNumber(size)) {
+    return ByteSize.fromInput(size);
+  }
+
+  return sizeText.test(size)
+    ? ByteSize.fromString(size.replace("KB", "kB"))
+    : Option.none();
+};
+
+const sizeHelp = (size: number | string): string =>
+  `${Predicate.isNumber(size) ? size : `"${size}"`} is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).`;
+
+export const sizeBytes = Schema.Union([Schema.Finite, Schema.String]).pipe(
+  Schema.decodeTo(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    SchemaTransformation.transformEffect({
+      decode: (size, options) =>
+        Effect.fromOption(
+          Option.flatMap(byteSizeOf(size), ByteSize.toNumber)
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new SchemaIssue.InvalidValue(
+                { message: sizeHelp(size) },
+                size,
+                options
+              )
+          )
+        ),
+      encode: Effect.succeed,
+    })
+  )
+);
+
+const acceptPattern =
+  /^(?:\*\/\*|[a-z0-9!#$&^_.+-]+\/(?:\*|[a-z0-9!#$&^_.+-]+)|\.[^\s/\\]+)$/u;
+
+const normalized = (pattern: string) =>
+  (pattern.startsWith(".") ? pattern : (pattern.split(";", 1)[0] ?? ""))
+    .trim()
+    .toLowerCase();
+
+export const acceptList = Schema.Array(Schema.String).check(
+  Schema.makeFilter((list: readonly string[]) =>
+    list.length === 0
+      ? "accept lists no types. Leave accept out to take files of any type."
+      : Array.findFirst(list, (pattern, index) =>
+          acceptPattern.test(normalized(pattern))
+            ? Option.none()
+            : Option.some({
+                issue: `"${pattern}" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".`,
+                path: [index],
+              })
+        ).pipe(Option.getOrUndefined)
+  )
+);
+
+const matches = (pattern: string, file: File) => {
+  if (pattern === "*/*") {
+    return true;
+  }
+
+  if (pattern.startsWith(".")) {
+    return file.name.toLowerCase().endsWith(pattern);
+  }
+
+  const type = normalized(file.type);
+
+  return pattern.endsWith("/*")
+    ? type.startsWith(pattern.slice(0, -1))
+    : type === pattern;
+};
+
+export const restrictionsOf = ({
+  accept,
+  maxFiles,
+  maxSize,
+}: {
+  readonly accept?: readonly string[];
+  readonly maxFiles?: number;
+  readonly maxSize?: number;
+}): Restrictions => {
+  const patterns = accept?.map(normalized) ?? [];
+  const limit = maxSize ?? Number.POSITIVE_INFINITY;
+
+  return {
+    accept: patterns,
+    check: (file) => {
+      if (
+        patterns.length > 0 &&
+        !patterns.some((pattern) => matches(pattern, file))
+      ) {
+        return Result.fail({ reason: "type" });
+      }
+
+      return file.size > limit
+        ? Result.fail({ maxSize: limit, reason: "size" })
+        : Result.void;
+    },
+    maxFiles: maxFiles ?? null,
+  };
+};

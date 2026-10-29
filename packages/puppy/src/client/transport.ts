@@ -22,17 +22,11 @@ export interface Upload {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: File | FormData;
   readonly credentials: Credentials;
-  readonly stream: boolean;
   readonly stall: Option.Option<number>;
   readonly onLoaded: (loaded: number) => void;
 }
 
-export interface TransportPort {
-  readonly send: (request: Request) => Effect.Effect<Reply, UploadFailure>;
-  readonly upload: (upload: Upload) => Effect.Effect<Reply, UploadFailure>;
-}
-
-type Fetch = (request: Request) => Promise<Response>;
+export type Transport = (upload: Upload) => Effect.Effect<Reply, UploadFailure>;
 
 interface XhrLike {
   readonly status: number;
@@ -57,63 +51,35 @@ interface XhrLike {
 
 type XhrConstructor = new () => XhrLike;
 
-const send =
-  (fetcher: Fetch) =>
-  (request: Request): Effect.Effect<Reply, UploadFailure> =>
-    Effect.tryPromise({
-      catch: () => networkFailure,
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fetch's Promise to tryPromise
-      try: (signal) => fetcher(new Request(request, { signal })),
-    }).pipe(
-      Effect.flatMap(({ body, headers, status }) =>
-        (body === null
-          ? Stream.empty
-          : Stream.fromReadableStream({
-              evaluate: () => body,
-              onError: () => networkFailure,
-            })
-        ).pipe(
-          Stream.decodeText,
-          Stream.mkString,
-          Effect.map((text): Reply => ({ headers, status, text }))
-        )
-      )
-    );
-
-const countedBody = (body: File, onLoaded: (loaded: number) => void) => {
-  let loaded = 0;
-
-  return Stream.fromReadableStream({
-    evaluate: (): ReadableStream<Uint8Array> => body.stream(),
-    onError: () => networkFailure,
+const send = (request: Request): Effect.Effect<Reply, UploadFailure> =>
+  Effect.tryPromise({
+    catch: () => networkFailure,
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fetch's Promise to tryPromise
+    try: (signal) =>
+      // @effect-diagnostics-next-line globalFetchInEffect:off -- the transport is the platform fetch, read when an upload starts so SSR imports touch no global
+      fetch(new Request(request, { signal })),
   }).pipe(
-    Stream.tap((chunk) =>
-      Effect.sync(() => {
-        loaded += chunk.byteLength;
-        onLoaded(loaded);
-      })
-    ),
-    Stream.toReadableStream()
+    Effect.flatMap(({ body, headers, status }) =>
+      (body === null
+        ? Stream.empty
+        : Stream.fromReadableStream({
+            evaluate: () => body,
+            onError: () => networkFailure,
+          })
+      ).pipe(
+        Stream.decodeText,
+        Stream.mkString,
+        Effect.map((text): Reply => ({ headers, status, text }))
+      )
+    )
   );
-};
 
-type StreamingInit = RequestInit & { readonly duplex: "half" };
+const fetchUpload: Transport = ({ body, credentials, headers, method, url }) =>
+  Effect.suspend(() => {
+    const init: RequestInit = { body, credentials, headers, method };
 
-const fetchUpload =
-  (fetcher: Fetch) =>
-  ({ body, credentials, headers, method, onLoaded, stream, url }: Upload) =>
-    Effect.suspend(() => {
-      const init: StreamingInit = {
-        body:
-          stream && body instanceof File ? countedBody(body, onLoaded) : body,
-        credentials,
-        duplex: "half",
-        headers,
-        method,
-      };
-
-      return send(fetcher)(new Request(url, init));
-    });
+    return send(new Request(url, init));
+  });
 
 const headersOf = (raw: string) =>
   new Headers(
@@ -185,11 +151,6 @@ const browserXhr = (): Option.Option<XhrConstructor> => {
     : Option.none();
 };
 
-// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the platform fetch already returns a Promise
-const platformFetch: Fetch = (request) =>
-  // @effect-diagnostics-next-line globalFetch:off -- the default transport is the platform fetch, read when an upload starts so SSR imports touch no global
-  fetch(request);
-
 const stalled = (millis: number) =>
   new UploadFailure({
     error: {
@@ -200,8 +161,8 @@ const stalled = (millis: number) =>
   });
 
 const watched =
-  (upload: (upload: Upload) => Effect.Effect<Reply, UploadFailure>) =>
-  (request: Upload): Effect.Effect<Reply, UploadFailure> =>
+  (upload: Transport): Transport =>
+  (request) =>
     Option.match(request.stall, {
       onNone: () => upload(request),
       onSome: (millis) =>
@@ -244,20 +205,16 @@ export const resolveUrl = <E>(url: string, unresolved: () => E) =>
 
 export const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
 
-export const transportFor = (
-  fetcher: Fetch = platformFetch
-): TransportPort => ({
-  send: send(fetcher),
-  upload: watched(
+export const transportFor = (): Transport =>
+  watched(
     Option.match(browserXhr(), {
-      onNone: () => fetchUpload(fetcher),
+      onNone: () => fetchUpload,
       onSome:
-        (Xhr) =>
-        (request: Upload): Effect.Effect<Reply, UploadFailure> =>
+        (Xhr): Transport =>
+        (request) =>
           request.credentials === "omit" &&
           pageLocation("origin") === request.url.origin
-            ? fetchUpload(fetcher)(request)
+            ? fetchUpload(request)
             : xhrUpload(Xhr)(request),
     })
-  ),
-});
+  );

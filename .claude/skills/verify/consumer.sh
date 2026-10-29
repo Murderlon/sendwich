@@ -15,5 +15,5 @@ for template in "$root/.claude/skills/verify/consumer/"*.mts.tmpl; do
 done
 "$root/node_modules/.bin/tsc" --noEmit --strict --module nodenext --target es2023 --lib es2023 \
   --types node --typeRoots "$root/node_modules/@types" --allowImportingTsExtensions --skipLibCheck \
-  router.mts upload.mts uploader.mts
-node -e "import('puppy/server').then(() => import('puppy/client')).then(() => console.log('consumer ready in $dir/consumer'))"
+  upload.mts uploader.mts
+node -e "import('puppy/client').then(() => console.log('consumer ready in $dir/consumer'))"

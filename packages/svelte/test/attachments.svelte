@@ -1,15 +1,13 @@
 <script lang="ts">
   import { createUploader, dropzone, fileInput } from "@puppy/svelte"
-  import type { FixtureProps } from "./router.js"
-  import { upload } from "./upload.js"
-  import type { AttachmentsUploader } from "./upload.js"
+  import { attachments } from "./upload.js"
+  import type { AttachmentsUploader, FixtureProps } from "./upload.js"
 
-  let { ticketId, config, disabled = false, expose }: FixtureProps & {
+  let { ticketId, disabled = false, expose }: FixtureProps & {
     expose?: (uploader: AttachmentsUploader) => void
   } = $props()
 
-  const uploader = createUploader(upload.attachments, {
-    config,
+  const uploader = createUploader(attachments, {
     input: () => ({ ticketId }),
   })
 
@@ -35,5 +33,4 @@
 </ul>
 
 {#each uploader.rejections as r (r.id)}<p role="alert">{r.message}</p>{/each}
-{#each uploader.refs as ref (ref)}<input type="hidden" name="attachments" value={ref} />{/each}
 <button disabled={uploader.status === "busy"} onclick={() => uploader.upload()}>Upload</button>

@@ -1,11 +1,5 @@
 import * as Predicate from "effect/Predicate";
-import type {
-  BoundUploader,
-  RouteConfig,
-  Uploader,
-  UploaderSnapshot,
-  UploadProof,
-} from "puppy/client";
+import type { BoundUploader, Uploader } from "puppy/client";
 import { createDropzone } from "puppy/dom";
 import type {
   DropHandlers,
@@ -24,14 +18,8 @@ import {
   useSyncExternalStore,
 } from "react";
 
-interface RouteHandle<
-  Result,
-  Meta,
-  Proof extends UploadProof,
-  Options extends readonly unknown[],
-> {
-  readonly uploader: (...options: Options) => Uploader<Result, Meta, Proof>;
-  readonly config?: RouteConfig;
+interface UploaderSource<Result, Meta, Options extends readonly unknown[]> {
+  readonly uploader: (...options: Options) => Uploader<Result, Meta>;
 }
 
 type InputValue =
@@ -46,50 +34,27 @@ type InputValue =
 type InputGetter = () => InputValue;
 
 interface LiveOptions {
-  readonly config?: RouteConfig;
   readonly input?: InputValue | InputGetter;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (
     batch: never
   ) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: never) => void;
-  readonly sourceAccept?: readonly string[];
 }
 
 const isGetter = (input: InputValue | InputGetter): input is InputGetter =>
   Predicate.isFunction(input);
 
 const liveOf = ([given]: readonly unknown[]) =>
-  // SAFETY: every route's uploader options object has the LiveOptions fields with these types, and the binding reads nothing else from it.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime check can name it
+  // SAFETY: every handle's uploader options object has the LiveOptions fields with these types, and the binding reads nothing else from it.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime check can name it
   given as LiveOptions | undefined;
 
-const lazyUploader = <
-  Result,
-  Meta,
-  Proof extends UploadProof,
-  Options extends readonly unknown[],
->(
-  route: RouteHandle<Result, Meta, Proof, Options>,
+const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
+  handle: UploaderSource<Result, Meta, Options>,
   latest: { readonly current: LiveOptions | undefined }
-): Omit<Uploader<Result, Meta, Proof>, "destroy"> => {
-  const config = latest.current?.config ?? route.config ?? null;
-
-  const blank: UploaderSnapshot<Result, Meta, Proof> = {
-    accept:
-      latest.current?.sourceAccept ??
-      config?.accept.map(({ pattern }) => pattern) ??
-      [],
-    config,
-    error: null,
-    files: [],
-    progress: { bytesPerSecond: 0, eta: null, loaded: 0, percent: 0, total: 0 },
-    refs: [],
-    rejections: [],
-    status: "idle",
-  };
-
-  let uploader: Uploader<Result, Meta, Proof> | null = null;
+): Omit<Uploader<Result, Meta>, "destroy"> => {
+  let uploader: Uploader<Result, Meta> | null = null;
   let destroyed = false;
   let unmounted = false;
   let subscribers = 0;
@@ -115,9 +80,9 @@ const lazyUploader = <
     const args: readonly unknown[] = [options];
 
     destroyed = false;
-    // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every route's uploader accepts.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime value can carry it
-    uploader = route.uploader(...(args as Options));
+    // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every handle's uploader accepts.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime value can carry it
+    uploader = handle.uploader(...(args as Options));
 
     return uploader;
   };
@@ -145,7 +110,7 @@ const lazyUploader = <
     dismissRejection: (id) => {
       live().dismissRejection(id);
     },
-    getSnapshot: () => uploader?.getSnapshot() ?? blank,
+    getSnapshot: () => (uploader ?? build()).getSnapshot(),
     remove: (id) => {
       live().remove(id);
     },
@@ -182,17 +147,12 @@ const lazyUploader = <
   };
 };
 
-export const useUploader = <
-  Result,
-  Meta,
-  Proof extends UploadProof,
-  Options extends readonly unknown[],
->(
-  route: RouteHandle<Result, Meta, Proof, Options>,
+export const useUploader = <Result, Meta, Options extends readonly unknown[]>(
+  handle: UploaderSource<Result, Meta, Options>,
   ...options: Options
-): BoundUploader<Result, Meta, Proof> => {
+): BoundUploader<Result, Meta> => {
   const latest = useRef(liveOf(options));
-  const [uploader] = useState(() => lazyUploader(route, latest));
+  const [uploader] = useState(() => lazyUploader(handle, latest));
 
   useInsertionEffect(() => {
     latest.current = liveOf(options);
