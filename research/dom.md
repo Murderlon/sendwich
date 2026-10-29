@@ -1,6 +1,6 @@
-# Architecture: the DOM layer (P12)
+# The DOM layer
 
-`puppy/dom` turns drag and drop, the file picker and paste into `uploader.add` calls. It keeps no upload state. Every framework binding (P13 to P15) and the vanilla functions read the same controller, so the dropzone contract in `research/03-api/04-client-vanilla.md` holds once.
+`puppy/dom` turns drag and drop, the file picker and paste into `uploader.add` calls. It keeps no upload state. Every framework binding and the vanilla functions read the same controller, so the dropzone behavior is written once.
 
 ## Shape
 
@@ -35,7 +35,7 @@ interface Dropzone {
 
 The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots. The `pick` handlers do nothing while `noClick` or `disabled` is set, and the bindings and `dropzone()` attach them only to a click root. With `noClick` the root is a drop target with `data-state`, nothing more. `input.disabled` is the `disabled` option. The snapshot is the same object until one of its values changes, including an option.
 
-The input attributes come from the uploader: `accept` is `uploader.sourceAccept`, else the route config's patterns, joined with commas; `multiple` is `maxFiles !== 1`; `required` is the `required` option while the uploader lists no file. Before the config loads, `accept` is empty and `multiple` is true.
+The input attributes come from the uploader's snapshot: `accept` is the uploader's `sourceAccept` option, else the `accept` patterns declared on `httpUpload`, joined with commas; `multiple` is `maxFiles !== 1`; `required` is the `required` option while the uploader lists no file.
 
 The handlers take structural event types that a native event and a React synthetic event both satisfy. A binding passes its framework's event directly (`onDragEnter: root.dragenter` and `onClick: pick.click` in React, `toHandlers` in Vue). Svelte and vanilla call `addEventListener`. Do not pass React's `e.nativeEvent`: React listens at its mount node, so the native `currentTarget` is that node, not the root, and the keyboard check below never matches.
 
@@ -73,10 +73,10 @@ The controller's `paste` handler adds `clipboardData.files` and calls `preventDe
 
 `dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element (and `paste` to the document when `options.paste` is set), write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader, and restores each attribute it wrote to its value before the attach (`role`, `tabindex` and `data-state` on the root; `type`, `accept`, `multiple`, `required`, `disabled`, `tabindex` and `style` on the input). The `dropzone` cleanup unsubscribes the controller's last listener, which ends a picker its root opened, so a file chosen afterwards is not added. `paste` returns the same kind of cleanup.
 
-## Beyond `research/03-api/`
+## Public pieces worth knowing
 
 - `createDropzone` and `openPicker` are public, so the bindings and a vanilla `noClick` button share them.
 - `dropzone` takes an optional third argument with `paste`, `disabled` and `noClick`. `fileInput` takes `required` and `disabled`.
 - `openPicker` takes an optional `{ signal }` that ends the picker, for a standalone button. `createDropzone` takes no signal: the controller ends its own pickers when its last subscriber leaves.
 - The handlers take structural event types, the root's picker handlers sit in `pick`, and `pick` has a `keyup` handler.
-- `uploader.add` also takes `{ file, relativePath }`, and `uploader.sourceAccept` exposes the option.
+- `uploader.add` also takes `{ file, relativePath }`.
