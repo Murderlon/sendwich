@@ -232,10 +232,20 @@ const fakeServer = (held: boolean) => {
     });
 
   const port: TransportPort = {
-    put: ({ file }) =>
+    send: (request) => {
+      if (request.method === "GET") {
+        return held ? holdGet : Effect.succeed(reply(200, config));
+      }
+
+      return Effect.promise(
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
+        () => request.text()
+      ).pipe(Effect.flatMap((text) => holdPost(namesIn(text))));
+    },
+    upload: ({ body }) =>
       Effect.gen(function* holdPut() {
         const done = yield* Deferred.make<Reply, UploadFailure>();
-        const entry = { done, name: file.name };
+        const entry = { done, name: body.name };
 
         puts.push(entry);
 
@@ -247,16 +257,6 @@ const fakeServer = (held: boolean) => {
           )
         );
       }),
-    send: (request) => {
-      if (request.method === "GET") {
-        return held ? holdGet : Effect.succeed(reply(200, config));
-      }
-
-      return Effect.promise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-        () => request.text()
-      ).pipe(Effect.flatMap((text) => holdPost(namesIn(text))));
-    },
   };
 
   return {

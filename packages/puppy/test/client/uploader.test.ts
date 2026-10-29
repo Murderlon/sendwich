@@ -21,7 +21,7 @@ import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
 import type { StoreOptions } from "../../src/client/store.js";
 import { openUploader } from "../../src/client/store.js";
-import type { Put, Reply } from "../../src/client/transport.js";
+import type { Reply, Upload } from "../../src/client/transport.js";
 import { Transport, transportFor } from "../../src/client/transport.js";
 import { endpoint, jpeg, png, pngFile, secret } from "./fixtures.js";
 
@@ -697,16 +697,16 @@ describe("upload.<route>.uploader", () => {
 
   it.effect("emits progress at most once per 100 ms tick", () =>
     Effect.gen(function* throttleProgress() {
-      const puts: Put[] = [];
+      const puts: Upload[] = [];
       const done = yield* Deferred.make<Reply, UploadFailure>();
 
       const uploader = yield* openUploader(storeOptions("gallery")).pipe(
         Effect.provideService(Transport, {
-          put: (put) =>
+          send: grantOne,
+          upload: (put) =>
             Effect.sync(() => puts.push(put)).pipe(
               Effect.andThen(Deferred.await(done))
             ),
-          send: grantOne,
         })
       );
 
@@ -1527,13 +1527,14 @@ describe("upload.<route>.uploader", () => {
     () =>
       Effect.gen(function* monotoneRetry() {
         const puts: {
-          readonly put: Put;
+          readonly put: Upload;
           readonly done: Deferred.Deferred<Reply, UploadFailure>;
         }[] = [];
 
         const uploader = yield* openUploader(storeOptions("gallery")).pipe(
           Effect.provideService(Transport, {
-            put: (put) =>
+            send: grantOne,
+            upload: (put) =>
               Effect.gen(function* holdPut() {
                 const done = yield* Deferred.make<Reply, UploadFailure>();
 
@@ -1541,7 +1542,6 @@ describe("upload.<route>.uploader", () => {
 
                 return yield* Deferred.await(done);
               }),
-            send: grantOne,
           })
         );
 

@@ -4,8 +4,6 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 
-import { tokenHeader } from "#protocol";
-
 import type { UploadFailure } from "./failure.js";
 import { networkFailure } from "./failure.js";
 
@@ -15,16 +13,19 @@ export interface Reply {
   readonly text: string;
 }
 
-export interface Put {
+export type UploadMethod = "PATCH" | "POST" | "PUT";
+
+export interface Upload {
   readonly url: URL;
-  readonly token: string;
-  readonly file: File;
+  readonly method: UploadMethod;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: File;
   readonly onLoaded: (loaded: number) => void;
 }
 
 export interface TransportPort {
   readonly send: (request: Request) => Effect.Effect<Reply, UploadFailure>;
-  readonly put: (put: Put) => Effect.Effect<Reply, UploadFailure>;
+  readonly upload: (upload: Upload) => Effect.Effect<Reply, UploadFailure>;
 }
 
 export class Transport extends Context.Service<Transport, TransportPort>()(
@@ -81,11 +82,11 @@ const send =
       )
     );
 
-const countedBody = ({ file, onLoaded }: Put) => {
+const countedBody = ({ body, onLoaded }: Upload) => {
   let loaded = 0;
 
   return Stream.fromReadableStream({
-    evaluate: (): ReadableStream<Uint8Array> => file.stream(),
+    evaluate: (): ReadableStream<Uint8Array> => body.stream(),
     onError: () => networkFailure,
   }).pipe(
     Stream.tap((chunk) =>
@@ -100,21 +101,27 @@ const countedBody = ({ file, onLoaded }: Put) => {
 
 type StreamingInit = RequestInit & { readonly duplex: "half" };
 
-const fetchPut = (fetcher: Fetch) => (put: Put) =>
+const fetchUpload = (fetcher: Fetch) => (upload: Upload) =>
   Effect.suspend(() => {
     const init: StreamingInit = {
-      body: countedBody(put),
+      body: countedBody(upload),
       duplex: "half",
-      headers: { [tokenHeader]: put.token },
-      method: "PUT",
+      headers: upload.headers,
+      method: upload.method,
     };
 
-    return send(fetcher)(new Request(put.url, init));
+    return send(fetcher)(new Request(upload.url, init));
   });
 
-const xhrPut =
+const xhrUpload =
   (Xhr: XhrConstructor) =>
-  ({ file, onLoaded, token, url }: Put): Effect.Effect<Reply, UploadFailure> =>
+  ({
+    body,
+    headers,
+    method,
+    onLoaded,
+    url,
+  }: Upload): Effect.Effect<Reply, UploadFailure> =>
     Effect.callback((resume) => {
       const xhr = new Xhr();
 
@@ -136,9 +143,13 @@ const xhrPut =
         resume(Effect.fail(networkFailure));
       });
 
-      xhr.open("PUT", url.href);
-      xhr.setRequestHeader(tokenHeader, token);
-      xhr.send(file);
+      xhr.open(method, url.href);
+
+      for (const [name, value] of Object.entries(headers)) {
+        xhr.setRequestHeader(name, value);
+      }
+
+      xhr.send(body);
 
       return Effect.sync(() => {
         xhr.abort();
@@ -166,9 +177,9 @@ const platformFetch: Fetch = (request) =>
 export const transportFor = (
   fetcher: Fetch = platformFetch
 ): TransportPort => ({
-  put: Option.match(browserXhr(), {
-    onNone: () => fetchPut(fetcher),
-    onSome: xhrPut,
-  }),
   send: send(fetcher),
+  upload: Option.match(browserXhr(), {
+    onNone: () => fetchUpload(fetcher),
+    onSome: xhrUpload,
+  }),
 });

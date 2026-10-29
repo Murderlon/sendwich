@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { CompletedResponse, Json, RouteConfig } from "#protocol";
-import { completedResponse, routeConfigJson } from "#protocol";
+import { completedResponse, routeConfigJson, tokenHeader } from "#protocol";
 
 import { messageOf, serverFailure, UploadFailure } from "./failure.js";
 import type {
@@ -348,12 +348,13 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
       const outcome = yield* Ref.update(attempts, (count) => count + 1).pipe(
         Effect.andThen(
-          transport.put({
-            file,
+          transport.upload({
+            body: file,
+            headers: { [tokenHeader]: grant.token },
+            method: "PUT",
             onLoaded: (bytes) => {
               loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
             },
-            token: grant.token,
             url: grant.url,
           })
         ),
