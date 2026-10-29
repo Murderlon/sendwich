@@ -4,7 +4,7 @@ import { createHash, createHmac } from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { S3Request } from "puppy/client";
+import { signWithCredentials } from "puppy/client";
 
 import { objectUrl, presign } from "../../src/client/sigv4.js";
 
@@ -28,11 +28,15 @@ export const sign = (
     }
   );
 
-// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the backend answers s3Upload's sign with the presigner's Promise
-export const signPut = (request: S3Request) =>
-  Effect.runPromise(
-    sign("PUT", request.key).pipe(Effect.map((url) => ({ url: url.href })))
-  );
+export const signRequest = signWithCredentials({
+  credentials: () => ({
+    accessKeyId: "puppyminio",
+    expiration: "2100-01-01T00:00:00Z",
+    secretAccessKey: "puppyminiosecret",
+  }),
+  endpoint: "http://localhost:9002/puppy",
+  region: "us-east-1",
+});
 
 const decodeSts = Schema.decodeUnknownEffect(
   Schema.Struct({

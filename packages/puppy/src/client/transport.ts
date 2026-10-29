@@ -17,7 +17,7 @@ export interface Reply {
   readonly text: string;
 }
 
-export type UploadMethod = "PATCH" | "POST" | "PUT";
+export type UploadMethod = "DELETE" | "PATCH" | "POST" | "PUT";
 
 export type Credentials = "include" | "omit" | "same-origin";
 
@@ -25,7 +25,7 @@ export interface Upload {
   readonly url: URL;
   readonly method: UploadMethod;
   readonly headers: Readonly<Record<string, string>>;
-  readonly body: File | FormData;
+  readonly body: Blob | FormData | string;
   readonly credentials: Credentials;
   readonly stall: Option.Option<number>;
   readonly onLoaded: (loaded: number) => void;
@@ -50,7 +50,7 @@ interface XhrLike {
   readonly open: (method: string, url: string) => void;
   readonly setRequestHeader: (name: string, value: string) => void;
   readonly getAllResponseHeaders: () => string;
-  readonly send: (body: Blob | FormData) => void;
+  readonly send: (body: Blob | FormData | string) => void;
   readonly abort: () => void;
 }
 

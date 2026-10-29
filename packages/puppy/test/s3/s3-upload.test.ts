@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { s3Upload, signWithCredentials } from "puppy/client";
 
 import { run } from "../client/fixtures.js";
-import { assumeRole, sign, signPut } from "./backend.js";
+import { assumeRole, sign, signRequest } from "./backend.js";
 
 const minio = "http://localhost:9002/puppy";
 
@@ -59,7 +59,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
         const outcome = yield* run(
           s3Upload({
             key: ({ file }) => `u2/one-shot/${file.name}`,
-            sign: signPut,
+            sign: signRequest,
           }).upload,
           [new File(["hello puppy"], "café note.txt", { type: "text/plain" })]
         );
@@ -82,7 +82,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
     "uploader() completes a file under the default key, typed application/octet-stream when the file has no type",
     () =>
       Effect.gen(function* uploadWithUploader() {
-        const uploader = s3Upload({ sign: signPut }).uploader();
+        const uploader = s3Upload({ sign: signRequest }).uploader();
 
         uploader.add([new File(["raw bytes"], "blob.bin")]);
         const { completed } = yield* run(uploader.upload);
@@ -107,7 +107,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
           s3Upload({
             key: () => "u2/forged.txt",
             sign: (request) =>
-              signPut(request).then(({ url }) => ({
+              signRequest(request).then(({ url }) => ({
                 url: url.replace(
                   /X-Amz-Signature=[0-9a-f]+/u,
                   `X-Amz-Signature=${"0".repeat(64)}`
@@ -128,7 +128,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
           [
             1,
             "forbidden",
-            `S3 refused the upload to ${minio}/u2/forged.txt with 403 SignatureDoesNotMatch. The request signature we calculated does not match the signature you provided. Check your key and signing method. Check that the sign option signs a PUT of this key, with the headers it returns, using current credentials that may write to the bucket.`,
+            `S3 refused the upload to ${minio}/u2/forged.txt with 403 SignatureDoesNotMatch. The request signature we calculated does not match the signature you provided. Check your key and signing method. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
             false,
           ],
         ]);

@@ -1,8 +1,13 @@
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
+import * as fc from "fast-check";
+import type { S3Request, SignedRequest } from "puppy/client";
 import { vi } from "vitest";
 
 export const endpoint = "https://api.example.com/photos";
@@ -21,6 +26,37 @@ export const pngFile = (name = "me.png", bytes: Uint8Array = png) =>
 export const textFile = (name: string, type: string, size = 4) =>
   new File(["x".repeat(size)], name, { type });
 
+export const s3Bucket = "https://photos.s3.us-east-1.amazonaws.com";
+
+const queryOf = (request: S3Request) => {
+  switch (request.operation) {
+    case "putObject": {
+      return "";
+    }
+
+    case "createMultipartUpload": {
+      return "uploads&";
+    }
+
+    case "uploadPart": {
+      return `partNumber=${request.partNumber}&uploadId=${request.uploadId}&`;
+    }
+
+    case "completeMultipartUpload":
+    case "abortMultipartUpload": {
+      return `uploadId=${request.uploadId}&`;
+    }
+
+    default: {
+      return request satisfies never;
+    }
+  }
+};
+
+export const presignedFor = (request: S3Request): SignedRequest => ({
+  url: `${s3Bucket}/${request.key}?${queryOf(request)}X-Amz-Signature=s`,
+});
+
 export type Answer =
   | { readonly status: number; readonly body: Schema.Json }
   | "hold"
@@ -34,10 +70,15 @@ export interface Sent {
   readonly state: () => "open" | "aborted" | number | "dropped";
   readonly progress: (loaded: number) => void;
   readonly respond: (status: number, body: Schema.Json) => void;
+  readonly reply: (
+    status: number,
+    text: string,
+    headers: Readonly<Record<string, string>>
+  ) => void;
   readonly drop: () => void;
 }
 
-const fieldsOf = (body: Blob | FormData) =>
+const fieldsOf = (body: Blob | FormData | string) =>
   body instanceof FormData
     ? Object.fromEntries(
         [...body.entries()].flatMap(([name, value]) =>
@@ -46,7 +87,7 @@ const fieldsOf = (body: Blob | FormData) =>
       )
     : {};
 
-const nameOf = (body: Blob | FormData) => {
+const nameOf = (body: Blob | FormData | string) => {
   const file = body instanceof FormData ? body.get("file") : body;
 
   return file instanceof File ? file.name : "";
@@ -63,6 +104,7 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
   class FakeXhr {
     status = 0;
     responseText = "";
+    responseHeaders = "";
     withCredentials = false;
     method = "";
     url = "";
@@ -93,10 +135,10 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
     }
 
     getAllResponseHeaders() {
-      return this.status === 0 ? "" : "content-type: application/json";
+      return this.responseHeaders;
     }
 
-    send(body: Blob | FormData) {
+    send(body: Blob | FormData | string) {
       const settle = (next: number | "dropped", event: "load" | "error") => {
         if (this.state === "open") {
           this.state = next;
@@ -116,10 +158,18 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
             this.listeners.get("progress")?.(loaded);
           }
         },
-        respond: (status, reply) => {
+        reply: (status, text, headers) => {
           this.status = status;
-          this.responseText = JSON.stringify(reply);
+          this.responseText = text;
+          this.responseHeaders = Object.entries(headers)
+            .map(([name, value]) => `${name}: ${value}`)
+            .join("\r\n");
           settle(status, "load");
+        },
+        respond: (status, reply) => {
+          entry.reply(status, JSON.stringify(reply), {
+            "content-type": "application/json",
+          });
         },
         state: () => this.state,
         url: this.url,
@@ -258,3 +308,59 @@ export const rethrown = Effect.gen(function* captureMicrotasks() {
 
   return thrown;
 });
+
+interface Job<A> {
+  readonly value: A;
+  readonly settle: (failure: string | null) => void;
+}
+
+// oxlint-disable promise/avoid-new -- fast-check awaits each property run, and the queue worker settles the Promise from the test fiber
+const enqueue =
+  <A>(jobs: Queue.Queue<Job<A>>) =>
+  // oxlint-disable-next-line typescript/promise-function-async -- fast-check awaits each property run, and the queue worker settles it from the test fiber
+  (value: A): Promise<void> =>
+    // @effect-diagnostics-next-line newPromise:off -- fast-check awaits each property run, and the queue worker settles it from the test fiber
+    new Promise((resolve, reject) => {
+      Queue.offerUnsafe(jobs, {
+        settle: (failure) => {
+          if (failure === null) {
+            resolve();
+          } else {
+            reject(new Error(failure));
+          }
+        },
+        value,
+      });
+    });
+// oxlint-enable promise/avoid-new
+
+export const modelCheck = <A>(
+  arbitrary: fc.Arbitrary<A>,
+  check: (value: A) => Effect.Effect<void>,
+  parameters: fc.Parameters<[A]>
+) =>
+  Effect.gen(function* checkGenerated() {
+    const jobs = yield* Queue.unbounded<Job<A>>();
+
+    yield* Queue.take(jobs).pipe(
+      Effect.flatMap((job) =>
+        check(job.value).pipe(
+          Effect.exit,
+          Effect.flatMap((exit) =>
+            Effect.sync(() => {
+              job.settle(
+                Exit.isSuccess(exit) ? null : Cause.pretty(exit.cause)
+              );
+            })
+          )
+        )
+      ),
+      Effect.forever,
+      Effect.forkScoped
+    );
+
+    yield* Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fast-check's Promise to Effect
+      () => fc.assert(fc.asyncProperty(arbitrary, enqueue(jobs)), parameters)
+    );
+  });

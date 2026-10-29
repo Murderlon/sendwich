@@ -21,6 +21,7 @@ import type {
   Snapshot,
   Started,
   State,
+  Tracked,
   View,
 } from "./lifecycle.js";
 import {
@@ -99,6 +100,7 @@ interface Change<Done, Meta> {
   readonly started: readonly Started<Done>[];
   readonly stopped: readonly string[];
   readonly dropped: readonly string[];
+  readonly released: readonly Tracked<Done, Meta>[];
 }
 
 interface Previewing {
@@ -131,6 +133,20 @@ const stoppedBy = <Done, Meta>(
     after.get(view.id) !== view.status
       ? [view.id]
       : []
+  );
+};
+
+const releasedBy = <Done, Meta>(
+  before: State<Done, Meta>,
+  next: State<Done, Meta>
+) => {
+  const after = new Map(next.files.map(({ view }) => [view.id, view.status]));
+
+  return before.files.filter(
+    ({ view }) =>
+      view.status !== "complete" &&
+      view.status !== "canceled" &&
+      (after.get(view.id) ?? "canceled") === "canceled"
   );
 };
 
@@ -195,9 +211,31 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const current = () => SubscriptionRef.getUnsafe(held);
 
+  const { release } = options.strategy;
+
+  const releaseAfter = (
+    stopping: Effect.Effect<unknown>,
+    { file, view }: Tracked<Done, Meta>
+  ) =>
+    release === undefined
+      ? Effect.void
+      : Effect.forkDetach(
+          stopping.pipe(
+            Effect.andThen(() =>
+              release({ file, id: view.id, meta: view.meta })
+            )
+          )
+        );
+
   yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      revoke(previewsOf(current().state));
+    Effect.gen(function* closeStore() {
+      const { state } = current();
+
+      revoke(previewsOf(state));
+
+      for (const tracked of releasedBy(state, start)) {
+        yield* releaseAfter(Effect.void, tracked);
+      }
     })
   );
 
@@ -265,7 +303,13 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
           if (changed === before.state) {
             return [
-              { before: before.state, dropped: [], started: [], stopped: [] },
+              {
+                before: before.state,
+                dropped: [],
+                released: [],
+                started: [],
+                stopped: [],
+              },
               before,
             ];
           }
@@ -276,6 +320,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
             {
               before: before.state,
               dropped: droppedBy(before.state, next),
+              released: releasedBy(before.state, next),
               started,
               stopped: stoppedBy(before.state, next).filter(
                 (id) => id !== owner
@@ -292,6 +337,16 @@ export const openStore = Effect.fnUntraced(function* openStore<
       );
 
       revoke(change.dropped);
+
+      for (const tracked of change.released) {
+        yield* releaseAfter(
+          Option.match(FiberMap.getUnsafe(jobs, tracked.view.id), {
+            onNone: () => Effect.void,
+            onSome: Fiber.await,
+          }),
+          tracked
+        );
+      }
 
       for (const id of change.stopped) {
         yield* FiberSet.run(tasks, FiberMap.remove(jobs, id));

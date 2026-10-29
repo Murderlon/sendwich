@@ -225,7 +225,7 @@ export const httpUpload = <
 
   const raw = parsed.body === "raw";
   const transport = transportFor();
-  const keyOf = perFile<string>();
+  const keys = perFile<string>();
 
   const { errorMessage, result } = options;
 
@@ -313,7 +313,7 @@ export const httpUpload = <
 
       const context: Context<Meta, Input> = {
         file,
-        idempotencyKey: yield* keyOf(prepared, randomKey),
+        idempotencyKey: yield* keys.get(prepared, randomKey),
         input,
         meta,
       };

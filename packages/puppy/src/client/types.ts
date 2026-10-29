@@ -306,4 +306,5 @@ export interface S3UploadOptions<Meta, Input> extends RestrictionOptions {
   readonly key?: (
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;
+  readonly multipart?: boolean | ((file: File) => boolean);
 }

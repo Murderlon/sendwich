@@ -181,7 +181,7 @@ const forbidden = (status: number, code: string, message: string) => ({
   error: {
     code: "forbidden",
     data: s3Error(code, message),
-    message: `S3 refused the upload to ${bucket}/notes/a.txt with ${status} ${code}. ${message} Check that the sign option signs a PUT of this key, with the headers it returns, using current credentials that may write to the bucket.`,
+    message: `S3 refused the upload to ${bucket}/notes/a.txt with ${status} ${code}. ${message} Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
     retryable: false,
   },
   status,
@@ -201,7 +201,7 @@ const refusals = [
     error: {
       code: "forbidden",
       data: "",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 401. Check that the sign option signs a PUT of this key, with the headers it returns, using current credentials that may write to the bucket.`,
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 401. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
       retryable: false,
     },
     status: 401,
@@ -213,7 +213,7 @@ const refusals = [
     ),
     error: {
       code: "too_large",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 400 EntityTooLarge. Your proposed upload exceeds the maximum allowed size Send a smaller file. One PUT to S3 takes at most 5 GB.`,
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 400 EntityTooLarge. Your proposed upload exceeds the maximum allowed size Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
       retryable: false,
     },
     status: 400,
@@ -222,7 +222,7 @@ const refusals = [
     body: "",
     error: {
       code: "too_large",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 413. Send a smaller file. One PUT to S3 takes at most 5 GB.`,
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 413. Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
       retryable: false,
     },
     status: 413,
@@ -247,7 +247,7 @@ const refusals = [
         "AccessDenied",
         "&quot;notes/a&amp;b&quot; is &lt;locked&gt;."
       ),
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 403 AccessDenied. "notes/a&b" is <locked>. Check that the sign option signs a PUT of this key, with the headers it returns, using current credentials that may write to the bucket.`,
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 403 AccessDenied. "notes/a&b" is <locked>. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
       retryable: false,
     },
     status: 403,
@@ -295,7 +295,7 @@ const refusals = [
     body: s3Error("NoSuchBucket", "The specified bucket does not exist"),
     error: {
       code: "server",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs a PUT to an existing bucket.`,
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs putObject (a PUT of the key) in an existing bucket.`,
       retryable: false,
     },
     status: 404,
@@ -378,7 +378,7 @@ describe("a refused S3 upload", () => {
 });
 
 const signProblem = (detail: string) =>
-  `puppy/client could not sign the upload of "notes/a.txt" with the sign option of s3Upload: ${detail}. Return { url, headers } with the presigned PUT URL and the headers it was signed with.`;
+  `puppy/client could not sign putObject of "notes/a.txt" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for a PUT of the key, and the headers it was signed with.`;
 
 const keyProblem = (detail: string) =>
   `puppy/client could not name the S3 object for a.txt with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/a.txt".`;

@@ -44,21 +44,28 @@ export const randomKey = randomness.randomUUIDv4.pipe(Effect.orDie);
 export const perFile = <A>() => {
   const known = new WeakMap<File, Map<string, A>>();
 
-  return <E>(
-    { file, id }: PreparedFile<unknown>,
+  const find = ({ file, id }: PreparedFile<unknown>) =>
+    Option.fromUndefinedOr(known.get(file)?.get(id));
+
+  const get = <E>(
+    prepared: PreparedFile<unknown>,
     make: Effect.Effect<A, E>
   ): Effect.Effect<A, E> =>
-    Effect.suspend(() => {
-      const ids = known.get(file) ?? new Map<string, A>();
-
-      known.set(file, ids);
-
-      return Option.match(Option.fromUndefinedOr(ids.get(id)), {
+    Effect.suspend(() =>
+      Option.match(find(prepared), {
         onNone: () =>
           make.pipe(
-            Effect.tap((value) => Effect.sync(() => ids.set(id, value)))
+            Effect.tap((value) =>
+              Effect.sync(() => {
+                const ids = known.get(prepared.file) ?? new Map<string, A>();
+
+                known.set(prepared.file, ids.set(prepared.id, value));
+              })
+            )
           ),
         onSome: Effect.succeed,
-      });
-    });
+      })
+    );
+
+  return { find, get };
 };

@@ -29,19 +29,40 @@ describe("s3Upload", () => {
     expectTypeOf<keyof S3Object>().toEqualTypeOf<"key" | "location">();
   });
 
-  it("hands sign an S3 request and the typed context, and takes a value or a Promise back", () => {
+  it("hands sign one request per S3 operation and the typed context, and takes a value or a Promise back", () => {
     type Sign = S3UploadOptions<Caption, Album>["sign"];
 
     expectTypeOf<Parameters<Sign>>().toEqualTypeOf<
       [request: S3Request, context: S3UploadContext<Caption, Album>]
     >();
-    expectTypeOf<
-      Extract<S3Request, { readonly operation: "putObject" }>
-    >().toEqualTypeOf<{
-      readonly operation: "putObject";
-      readonly key: string;
-      readonly contentType: string;
-    }>();
+    expectTypeOf<S3Request>().toEqualTypeOf<
+      | {
+          readonly operation: "putObject";
+          readonly key: string;
+          readonly contentType: string;
+        }
+      | {
+          readonly operation: "createMultipartUpload";
+          readonly key: string;
+          readonly contentType: string;
+        }
+      | {
+          readonly operation: "uploadPart";
+          readonly key: string;
+          readonly uploadId: string;
+          readonly partNumber: number;
+        }
+      | {
+          readonly operation: "completeMultipartUpload";
+          readonly key: string;
+          readonly uploadId: string;
+        }
+      | {
+          readonly operation: "abortMultipartUpload";
+          readonly key: string;
+          readonly uploadId: string;
+        }
+    >();
     expectTypeOf<S3UploadContext<Caption, Album>>().toEqualTypeOf<{
       readonly file: File;
       readonly input: Album;
@@ -71,8 +92,13 @@ describe("s3Upload", () => {
       maxFiles: 10,
       maxSize: "10MB",
       messages: { size: () => "too big" },
+      multipart: (file: File) => file.size > 1_000_000,
       sign: () => ({ url }),
       timeout: 30_000,
+    });
+    expectTypeOf(s3Upload).toBeCallableWith({
+      multipart: true,
+      sign: () => ({ url }),
     });
     // @ts-expect-error -- every upload needs a signed URL.
     expectTypeOf(s3Upload).toBeCallableWith({ maxFiles: 1 });
