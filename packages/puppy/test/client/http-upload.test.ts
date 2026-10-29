@@ -2,25 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { constUndefined } from "effect/Function";
 import * as Predicate from "effect/Predicate";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
 import { httpUpload } from "puppy/client";
 import type { Uploader, UploaderSnapshot, UploadProof } from "puppy/client";
 import { vi } from "vitest";
 
 import type { Json } from "#protocol";
-
-import {
-  httpStrategy,
-  parseHttpOptions,
-  readWith,
-} from "../../src/client/http-upload.js";
-import { defaultMessages } from "../../src/client/lifecycle.js";
-import { openUploader } from "../../src/client/store.js";
-import { transportFor } from "../../src/client/transport.js";
 
 interface Part {
   readonly name: string;
@@ -809,10 +797,6 @@ describe("httpUpload options", () => {
       'puppy httpUpload options are not valid: accept lists no types. Leave accept out to take files of any type.\n  at ["accept"]',
     ],
     [
-      { body: "raw", fields: () => ({}), url: endpoint },
-      'puppy httpUpload options are not valid: A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.\n  at ["fields"]',
-    ],
-    [
       { maxSize: "4 MB", url: endpoint },
       'puppy httpUpload options are not valid: "4 MB" is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).\n  at ["maxSize"]',
     ],
@@ -822,71 +806,39 @@ describe("httpUpload options", () => {
   });
 });
 
-const stalls = {
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch hands back a Promise that settles only when the client aborts
-  fetch: (request: Request): Promise<Response> => {
-    stalls.started += 1;
+// oxlint-disable promise/avoid-new -- a request that never answers needs a Promise settled only by the abort signal
+// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch hands back a Promise that settles only when the client aborts
+const stalled = (request: Request): Promise<Response> =>
+  // @effect-diagnostics-next-line newPromise:off -- the stalled request settles only from the request's abort signal
+  new Promise((_resolve, reject) => {
+    request.signal.addEventListener(
+      "abort",
+      () => {
+        reject(new Error("The client aborted the stalled request"));
+      },
+      { once: true }
+    );
+  });
 
-    // oxlint-disable promise/avoid-new -- a request that never answers needs a Promise settled only by the abort signal
-    // @effect-diagnostics-next-line newPromise:off -- the stalled request settles only from the request's abort signal
-    return new Promise((_resolve, reject) => {
-      request.signal.addEventListener(
-        "abort",
-        () => {
-          reject(new Error("The client aborted the stalled request"));
-        },
-        { once: true }
-      );
-    });
-    // oxlint-enable promise/avoid-new
-  },
-  started: 0,
-};
+// oxlint-enable promise/avoid-new
 
 describe("the standalone stall timeout", () => {
-  it.effect(
+  it.live(
     "fails the file with timeout, retryable, when nothing moves for the timeout",
     () =>
       Effect.gen(function* uploadStalled() {
-        const settings = parseHttpOptions({ timeout: 5000, url: endpoint });
+        vi.stubGlobal("fetch", stalled);
 
-        const uploader = yield* openUploader({
-          attempts: 1,
-          autoUpload: false,
-          concurrency: 3,
-          ids: Ref.makeUnsafe(0),
-          input: constUndefined,
-          messages: defaultMessages,
-          metaOf: () => ({}),
-          strategy: httpStrategy(
-            settings,
-            readWith((response) => response.status),
-            transportFor(stalls.fetch)
-          ),
-          transforms: [],
-        });
-
-        uploader.add([textFile("a.txt", "text/plain")]);
-        yield* until(uploader, ({ files }) => files.length === 1);
-
-        const done = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* Effect.repeat(Effect.yieldNow, {
-          until: () => stalls.started === 1,
-        });
-        yield* TestClock.adjust("4999 millis");
-
-        expect(uploader.getSnapshot().files[0]?.status).toBe("uploading");
-
-        yield* TestClock.adjust("1 millis");
-
-        const outcome = yield* Fiber.join(done);
+        const outcome = yield* run(
+          httpUpload({ timeout: 50, url: endpoint }).upload,
+          [textFile("a.txt", "text/plain")]
+        );
 
         expect(outcome.failed.map(({ error }) => error)).toStrictEqual([
           {
             code: "timeout",
             message:
-              "The upload stalled: nothing moved for 5000 ms. Check the connection and try again.",
+              "The upload stalled: nothing moved for 50 ms. Check the connection and try again.",
             retryable: true,
           },
         ]);

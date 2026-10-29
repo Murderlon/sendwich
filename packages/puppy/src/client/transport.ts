@@ -103,16 +103,16 @@ const fetchUpload =
   (fetcher: Fetch) =>
   ({ body, credentials, headers, method, onLoaded, stream, url }: Upload) =>
     Effect.suspend(() => {
-      const init: RequestInit = { credentials, headers, method };
-
-      const streaming: StreamingInit = {
-        ...init,
+      const init: StreamingInit = {
         body:
           stream && body instanceof File ? countedBody(body, onLoaded) : body,
+        credentials,
         duplex: "half",
+        headers,
+        method,
       };
 
-      return send(fetcher)(new Request(url, streaming));
+      return send(fetcher)(new Request(url, init));
     });
 
 const headersOf = (raw: string) =>
@@ -226,15 +226,23 @@ const watched =
         }),
     });
 
-const sameOrigin = (url: URL) => {
+const pageLocation = (part: "href" | "origin") => {
   const host: unknown = globalThis;
 
-  return (
-    Predicate.hasProperty(host, "location") &&
-    Predicate.hasProperty(host.location, "origin") &&
-    host.location.origin === url.origin
-  );
+  return Predicate.hasProperty(host, "location") &&
+    Predicate.hasProperty(host.location, part) &&
+    Predicate.isString(host.location[part])
+    ? host.location[part]
+    : undefined;
 };
+
+export const resolveUrl = <E>(url: string, unresolved: () => E) =>
+  Effect.try({
+    catch: unresolved,
+    try: () => new URL(url, pageLocation("href")),
+  });
+
+export const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
 
 export const transportFor = (
   fetcher: Fetch = platformFetch
@@ -246,7 +254,8 @@ export const transportFor = (
       onSome:
         (Xhr) =>
         (request: Upload): Effect.Effect<Reply, UploadFailure> =>
-          request.credentials === "omit" && sameOrigin(request.url)
+          request.credentials === "omit" &&
+          pageLocation("origin") === request.url.origin
             ? fetchUpload(fetcher)(request)
             : xhrUpload(Xhr)(request),
     })

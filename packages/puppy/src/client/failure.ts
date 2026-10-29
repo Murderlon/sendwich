@@ -24,8 +24,12 @@ export const messageOf = (cause: unknown) =>
     ? cause.message
     : String(cause);
 
-export const serverFailure = (message: string) =>
-  new UploadFailure({ error: { code: "server", message, retryable: false } });
+export const serverFailure = <Proof extends UploadProof = "verified">(
+  message: string
+) =>
+  new UploadFailure<Proof>({
+    error: { code: "server", message, retryable: false },
+  });
 
 export const retrying = (attempts: number) => ({
   schedule: Schedule.exponential("1 second"),

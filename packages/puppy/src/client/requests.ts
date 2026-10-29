@@ -15,7 +15,6 @@ import type {
   Json,
   RouteConfig,
   RouteConfigJson,
-  UploadTarget,
   WireError,
 } from "#protocol";
 import {
@@ -45,6 +44,7 @@ import type {
   Strategy,
 } from "./strategy.js";
 import type { Reply, TransportPort } from "./transport.js";
+import { placeOf, resolveUrl } from "./transport.js";
 import type { ClientOptions, UploadError } from "./types.js";
 
 export type JsonMeta = Readonly<Record<string, Json>>;
@@ -181,24 +181,11 @@ const headersWith = (
   );
 
 const endpointOf = (url: string) =>
-  Effect.try({
-    catch: () =>
-      serverFailure(
-        `puppy/client cannot resolve the url "${url}". Outside the browser, pass an absolute url such as "http://localhost:3000/api/upload" to createClient.`
-      ),
-    try: () => {
-      const host: unknown = globalThis;
-
-      return new URL(
-        url,
-        Predicate.hasProperty(host, "location") &&
-          Predicate.hasProperty(host.location, "href") &&
-          Predicate.isString(host.location.href)
-          ? host.location.href
-          : undefined
-      );
-    },
-  });
+  resolveUrl(url, () =>
+    serverFailure(
+      `puppy/client cannot resolve the url "${url}". Outside the browser, pass an absolute url such as "http://localhost:3000/api/upload" to createClient.`
+    )
+  );
 
 const policyOf = (config: RouteConfig): Policy => ({
   check: (file) => Result.flatMap(checkFile(config, file), () => Result.void),
@@ -260,32 +247,6 @@ const completionOf = ({
   url,
 });
 
-const handlerPlan = (
-  transport: TransportPort,
-  file: File,
-  token: string,
-  url: URL
-): PuppyPlan => ({
-  run: (onLoaded) =>
-    transport
-      .upload({
-        body: file,
-        credentials: "same-origin",
-        headers: { [tokenHeader]: token },
-        method: "PUT",
-        onLoaded,
-        stall: Option.none(),
-        stream: true,
-        url,
-      })
-      .pipe(
-        Effect.flatMap((reply) => read(completedResponse, reply, "PUT")),
-        Effect.map(completionOf)
-      ),
-});
-
-const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
-
 const bucketUnreachable = (url: URL) =>
   new UploadFailure({
     error: {
@@ -332,20 +293,46 @@ const bucketRefused = (reply: Reply, url: URL): UploadFailure => {
 const accepted = (reply: Reply) =>
   (reply.status >= 200 && reply.status < 300) || reply.status === 412;
 
-type Checkpoint = "put" | "complete";
-
-const directPlan = (
+const planOf = (
   transport: TransportPort,
   endpoint: URL,
   route: string,
   option: HeadersOption,
   file: File,
-  token: string,
-  target: Extract<UploadTarget, { readonly kind: "direct" }>,
-  url: URL
-): Effect.Effect<PuppyPlan> =>
-  Ref.make<Checkpoint>("put").pipe(
-    Effect.map((checkpoint) => {
+  { target, token }: AuthorizedFile
+): Effect.Effect<PuppyPlan, UploadFailure> =>
+  Effect.try({
+    catch: () =>
+      serverFailure(
+        `The upload endpoint authorized an upload target puppy cannot read: "${target.url.replace(/[?#].*$/su, "")}". Check that the url points at the puppy router.`
+      ),
+    try: () => new URL(target.url, endpoint),
+  }).pipe(
+    Effect.map((url): PuppyPlan => {
+      if (target.kind === "handler") {
+        return {
+          run: (onLoaded) =>
+            transport
+              .upload({
+                body: file,
+                credentials: "same-origin",
+                headers: { [tokenHeader]: token },
+                method: "PUT",
+                onLoaded,
+                stall: Option.none(),
+                stream: true,
+                url,
+              })
+              .pipe(
+                Effect.flatMap((reply) =>
+                  read(completedResponse, reply, "PUT")
+                ),
+                Effect.map(completionOf)
+              ),
+        };
+      }
+
+      const stored = Ref.makeUnsafe(false);
       const complete = new URL(endpoint);
 
       complete.searchParams.set(routeParam, route);
@@ -370,72 +357,28 @@ const directPlan = (
                 : failure
             ),
             Effect.filterOrFail(accepted, (reply) => bucketRefused(reply, url)),
-            Effect.andThen(Ref.set(checkpoint, "complete"))
+            Effect.andThen(Ref.set(stored, true))
           );
-
-      const finish = headersWith(option, {
-        origin: endpoint.origin,
-        [tokenHeader]: token,
-      }).pipe(
-        Effect.flatMap((headers) =>
-          transport.send(new Request(complete, { headers, method: "POST" }))
-        ),
-        Effect.flatMap((reply) => read(completedResponse, reply, "POST")),
-        Effect.map(completionOf)
-      );
 
       return {
         run: (onLoaded) =>
-          Ref.get(checkpoint).pipe(
-            Effect.flatMap((reached) =>
-              reached === "put" ? put(onLoaded) : Effect.void
+          Ref.get(stored).pipe(
+            Effect.flatMap((done) => (done ? Effect.void : put(onLoaded))),
+            Effect.andThen(
+              headersWith(option, {
+                origin: endpoint.origin,
+                [tokenHeader]: token,
+              })
             ),
-            Effect.andThen(finish)
+            Effect.flatMap((headers) =>
+              transport.send(new Request(complete, { headers, method: "POST" }))
+            ),
+            Effect.flatMap((reply) => read(completedResponse, reply, "POST")),
+            Effect.map(completionOf)
           ),
       };
     })
   );
-
-const planOf = (
-  transport: TransportPort,
-  endpoint: URL,
-  route: string,
-  option: HeadersOption,
-  file: File,
-  { target, token }: AuthorizedFile
-): Effect.Effect<PuppyPlan, UploadFailure> =>
-  Effect.gen(function* planTarget() {
-    const url = yield* Effect.try({
-      catch: () =>
-        serverFailure(
-          `The upload endpoint authorized an upload target puppy cannot read: "${target.url.replace(/[?#].*$/su, "")}". Check that the url points at the puppy router.`
-        ),
-      try: () => new URL(target.url, endpoint),
-    });
-
-    switch (target.kind) {
-      case "handler": {
-        return handlerPlan(transport, file, token, url);
-      }
-
-      case "direct": {
-        return yield* directPlan(
-          transport,
-          endpoint,
-          route,
-          option,
-          file,
-          token,
-          target,
-          url
-        );
-      }
-
-      default: {
-        return absurd(target);
-      }
-    }
-  });
 
 const authorize = (
   transport: TransportPort,
