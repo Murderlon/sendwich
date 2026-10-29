@@ -13,7 +13,6 @@ export interface PreparedFile<Meta> {
   readonly id: string;
   readonly file: File;
   readonly meta: Partial<Meta>;
-  readonly relativePath: string | null;
 }
 
 export interface Batch<Meta, Input> {

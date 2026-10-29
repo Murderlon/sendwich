@@ -45,21 +45,21 @@ export interface VueDropzone {
 }
 
 export function useUploader<Arguments extends readonly unknown[], Result, Meta>(
-  route: {
+  handle: {
     readonly uploader: (...options: Arguments) => Uploader<Result, Meta>;
   },
   ...options: VueArguments<Arguments>
 ): BoundUploader<Result, Meta>;
 
 export function useUploader<Input>(
-  route: {
+  handle: {
     readonly uploader: (options: {
       readonly input: () => Input | undefined;
     }) => Uploader<unknown, unknown>;
   },
   options: { readonly input?: MaybeRefOrGetter<Input> } = {}
 ): BoundUploader<unknown, unknown> {
-  const store = route.uploader({
+  const store = handle.uploader({
     ...options,
     input: () => toValue(options.input),
   });

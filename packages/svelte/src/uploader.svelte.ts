@@ -5,12 +5,12 @@ export const createUploader = <
   Result,
   Meta,
 >(
-  route: {
+  handle: {
     readonly uploader: (...options: Options) => Uploader<Result, Meta>;
   },
   ...options: NoInfer<Options>
 ): BoundUploader<Result, Meta> => {
-  const store = route.uploader(...options);
+  const store = handle.uploader(...options);
   let snapshot = $state.raw(store.getSnapshot());
 
   $effect(() => {

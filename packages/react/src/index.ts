@@ -46,12 +46,12 @@ const isGetter = (input: InputValue | InputGetter): input is InputGetter =>
   Predicate.isFunction(input);
 
 const liveOf = ([given]: readonly unknown[]) =>
-  // SAFETY: every route's uploader options object has the LiveOptions fields with these types, and the binding reads nothing else from it.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime check can name it
+  // SAFETY: every handle's uploader options object has the LiveOptions fields with these types, and the binding reads nothing else from it.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime check can name it
   given as LiveOptions | undefined;
 
 const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
-  route: UploaderSource<Result, Meta, Options>,
+  handle: UploaderSource<Result, Meta, Options>,
   latest: { readonly current: LiveOptions | undefined }
 ): Omit<Uploader<Result, Meta>, "destroy"> => {
   let uploader: Uploader<Result, Meta> | null = null;
@@ -80,9 +80,9 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
     const args: readonly unknown[] = [options];
 
     destroyed = false;
-    // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every route's uploader accepts.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime value can carry it
-    uploader = route.uploader(...(args as Options));
+    // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every handle's uploader accepts.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime value can carry it
+    uploader = handle.uploader(...(args as Options));
 
     return uploader;
   };
@@ -148,11 +148,11 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
 };
 
 export const useUploader = <Result, Meta, Options extends readonly unknown[]>(
-  route: UploaderSource<Result, Meta, Options>,
+  handle: UploaderSource<Result, Meta, Options>,
   ...options: Options
 ): BoundUploader<Result, Meta> => {
   const latest = useRef(liveOf(options));
-  const [uploader] = useState(() => lazyUploader(route, latest));
+  const [uploader] = useState(() => lazyUploader(handle, latest));
 
   useInsertionEffect(() => {
     latest.current = liveOf(options);

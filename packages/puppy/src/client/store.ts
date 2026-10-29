@@ -503,7 +503,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
                 file,
                 id: view.id,
                 meta: view.meta,
-                relativePath: view.relativePath,
               },
             ]
           : []
