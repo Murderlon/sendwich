@@ -301,21 +301,27 @@ describe("receipt schedules", () => {
     })
   );
 
-  it.effect(
-    "2. two concurrent hooks both return the first durable result",
-    () =>
+  it.effect.each(["avatar", "direct"] as const)(
+    "2. two concurrent hooks both return the first durable result through %s",
+    (route) =>
       Effect.gen(function* concurrentHooks() {
         const h = yield* harness;
-        const grant = yield* h.grant("avatar");
+        const grant = yield* h.grant(route);
+        const finish = route === "direct" ? h.complete : h.put;
         const atComplete = (key: string) => key === completeOf(grant.id);
+
+        if (route === "direct") {
+          expect(yield* h.bucketPut(grant)).toBe(200);
+        }
+
         const first = h.probe.hold(atComplete);
         const second = h.probe.hold(atComplete);
 
-        const r1 = yield* Effect.forkChild(h.put(grant));
+        const r1 = yield* Effect.forkChild(finish(grant));
 
         yield* first.arrived;
 
-        const r2 = yield* Effect.forkChild(h.put(grant));
+        const r2 = yield* Effect.forkChild(finish(grant));
 
         yield* second.arrived;
         yield* second.release;
@@ -325,7 +331,7 @@ describe("receipt schedules", () => {
         yield* first.release;
 
         const loser = yield* Fiber.join(r1);
-        const later = yield* h.put(grant);
+        const later = yield* finish(grant);
 
         expect(winner.body).toMatchObject(call(2));
         expect(loser.body).toMatchObject(call(2));
