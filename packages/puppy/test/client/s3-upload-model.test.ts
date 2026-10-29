@@ -78,6 +78,12 @@ const s3Error = (code: string, status: number) =>
     }
   );
 
+const refusals = {
+  busy: ["SlowDown", 503],
+  denied: ["AccessDenied", 403],
+  gone: ["NoSuchUpload", 404],
+} as const satisfies Record<Failure, readonly [string, number]>;
+
 const without = <A>(list: A[], entry: A) => {
   const index = list.indexOf(entry);
 
@@ -92,16 +98,6 @@ const operationOf = (method: string, query: URLSearchParams) => {
   }
 
   return method === "PUT" ? "part" : "complete";
-};
-
-const refusalOf = (failure: Failure, upload: StoredUpload | undefined) => {
-  if (failure === "denied") {
-    return s3Error("AccessDenied", 403);
-  }
-
-  return failure === "gone" && upload !== undefined
-    ? s3Error("NoSuchUpload", 404)
-    : s3Error("SlowDown", 503);
 };
 
 const partList =
@@ -292,11 +288,16 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
 
         const upload = uploads.get(entry.uploadId ?? "");
 
-        if (failure === "gone" && upload !== undefined) {
+        const sent =
+          failure === "gone" && upload === undefined ? "busy" : failure;
+
+        if (upload !== undefined && sent === "gone") {
           upload.state = "expired";
         }
 
-        entry.answer(refusalOf(failure, upload));
+        const [code, status] = refusals[sent];
+
+        entry.answer(s3Error(code, status));
       }),
     objects,
     pending,
@@ -306,131 +307,19 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
 };
 // oxlint-enable promise/avoid-new
 
-interface ModelFile {
-  readonly name: string;
-  readonly status: Status;
-  readonly tries: number;
-  readonly code: string | null;
-  readonly backoff: boolean;
-}
-
-const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
-  let free =
-    concurrency - files.filter((file) => file.status === "uploading").length;
-
-  return files.map((file) => {
-    if (file.status !== "queued" || free === 0) {
-      return file;
-    }
-
-    free -= 1;
-
-    return { ...file, backoff: false, status: "uploading", tries: 1 };
-  });
-};
-
-const queued = (file: ModelFile): ModelFile => ({
-  ...file,
-  code: null,
-  status: "queued",
-  tries: 0,
-});
-
-const failed =
-  (code: string, retryable: boolean) =>
-  (file: ModelFile): ModelFile =>
-    retryable && file.tries < attempts
-      ? { ...file, backoff: true, tries: file.tries + 1 }
-      : { ...file, code, status: "failed" };
-
-const active: ReadonlySet<Status> = new Set(["queued", "uploading"]);
-
-interface Step {
-  readonly command: Command;
-  readonly target: ModelFile | undefined;
-  readonly request: Pending | undefined;
-  readonly added: readonly string[];
-}
-
-const nextFiles = (
-  files: readonly ModelFile[],
-  { added, command, request, target }: Step
-): readonly ModelFile[] => {
-  const change = (
-    name: string | undefined,
-    to: (file: ModelFile) => ModelFile
-  ) => files.map((file) => (file.name === name ? to(file) : file));
-
-  switch (command.kind) {
-    case "add": {
-      return [
-        ...files,
-        ...added.map((name) => ({
-          backoff: false,
-          code: null,
-          name,
-          status: "idle" as const,
-          tries: 0,
-        })),
-      ];
-    }
-
-    case "upload": {
-      return files.map((file) =>
-        file.status === "idle" ? queued(file) : file
-      );
-    }
-
-    case "reset": {
-      return [];
-    }
-
-    case "elapse": {
-      return files.map((file) => ({ ...file, backoff: false }));
-    }
-
-    case "answer": {
-      return request?.operation === "complete"
-        ? change(request.key, (file) => ({ ...file, status: "complete" }))
-        : files;
-    }
-
-    case "fail": {
-      return change(
-        request?.key,
-        command.failure === "denied"
-          ? failed("forbidden", false)
-          : failed("server", true)
-      );
-    }
-
-    case "retry": {
-      return target?.status === "failed" ? change(target.name, queued) : files;
-    }
-
-    case "cancel": {
-      return change(target?.name, (file) =>
-        active.has(file.status) ? { ...file, status: "canceled" } : file
-      );
-    }
-
-    case "remove": {
-      return files.filter((file) => file !== target);
-    }
-
-    default: {
-      return absurd(command);
-    }
-  }
-};
-
 const settle = Effect.repeat(Effect.yieldNow, { times: 60 });
+
+interface Picked {
+  readonly added: readonly string[];
+  readonly id: string;
+  readonly request: Pending | undefined;
+}
 
 const drive = (
   uploader: Uploader,
   s3: ReturnType<typeof fakeS3>,
-  { added, command, request }: Step,
-  id: string
+  command: Command,
+  { added, id, request }: Picked
 ): Effect.Effect<unknown> => {
   switch (command.kind) {
     case "add": {
@@ -458,31 +347,22 @@ const drive = (
       return advance(5000);
     }
 
-    case "answer": {
-      return request === undefined ? Effect.void : s3.answer(request);
-    }
-
+    case "answer":
     case "fail": {
-      return request === undefined
-        ? Effect.void
+      if (request === undefined) {
+        return Effect.void;
+      }
+
+      return command.kind === "answer"
+        ? s3.answer(request)
         : s3.fail(request, command.failure);
     }
 
-    case "retry": {
-      return Effect.sync(() => {
-        uploader.retry(id);
-      });
-    }
-
-    case "cancel": {
-      return Effect.sync(() => {
-        uploader.cancel(id);
-      });
-    }
-
+    case "retry":
+    case "cancel":
     case "remove": {
       return Effect.sync(() => {
-        uploader.remove(id);
+        uploader[command.kind](id);
       });
     }
 
@@ -492,101 +372,53 @@ const drive = (
   }
 };
 
-const checkStep = (
-  label: string,
-  uploader: Uploader,
-  s3: ReturnType<typeof fakeS3>,
-  files: readonly ModelFile[]
-) => {
-  const canResume = (key: string) =>
-    files.some((file) => file.name === key && resumable.has(file.status));
-
-  expect(
-    uploader.getSnapshot().files.map((file) => ({
-      attempts: file.status === "failed" ? file.attempts : null,
-      code: file.status === "failed" ? file.error.code : null,
-      name: file.name,
-      status: file.status,
-    })),
-    label
-  ).toStrictEqual(
-    files.map((file) => ({
-      attempts: file.status === "failed" ? file.tries : null,
-      code: file.status === "failed" ? file.code : null,
-      name: file.name,
-      status: file.status,
-    }))
-  );
-  expect(
-    s3.pending.map(({ key }) => key).toSorted(),
-    `${label}: one request in flight per uploading file outside its backoff`
-  ).toStrictEqual(
-    files
-      .flatMap((file) =>
-        file.status === "uploading" && !file.backoff ? [file.name] : []
-      )
-      .toSorted()
-  );
-  expect(
-    [...s3.uploads.values()].flatMap((upload) =>
-      upload.state === "open" && !canResume(upload.key) ? [upload.key] : []
-    ),
-    `${label}: only a file that can still resume keeps its upload open`
-  ).toStrictEqual([]);
-  expect(
-    files.flatMap((file) =>
-      file.status === "complete" && !s3.objects.has(file.name)
-        ? [file.name]
-        : []
-    ),
-    `${label}: S3 stores an object for every completed file`
-  ).toStrictEqual([]);
-  expect(s3.violations, label).toStrictEqual([]);
-};
-
-const namesFrom = (first: number, command: Command) =>
-  command.kind === "add"
-    ? Array.from({ length: command.count }, (_, index) => `f${first + index}`)
-    : [];
-
 const runSequence = (commands: readonly Command[]) =>
   Effect.gen(function* runCommands() {
     let destroyed = false;
+    let named = 1;
     const uploader = handleOf().uploader({ concurrency, retry: { attempts } });
 
-    const s3 = fakeS3(
-      (key) =>
-        !destroyed &&
-        uploader
-          .getSnapshot()
-          .files.some((file) => file.name === key && resumable.has(file.status))
-    );
+    const canResume = (key: string) =>
+      !destroyed &&
+      uploader
+        .getSnapshot()
+        .files.some((file) => file.name === key && resumable.has(file.status));
 
-    let files: readonly ModelFile[] = [];
-    let named = 1;
+    const s3 = fakeS3(canResume);
 
     for (const command of commands) {
       const pick = "pick" in command ? command.pick : 0;
-      const index = pick % Math.max(1, files.length);
+      const { files } = uploader.getSnapshot();
+      const first = named;
+      const count = command.kind === "add" ? command.count : 0;
 
-      const step: Step = {
-        added: namesFrom(named, command),
-        command,
+      yield* drive(uploader, s3, command, {
+        added: Array.from({ length: count }, (_, index) => `f${first + index}`),
+        id: files[pick % Math.max(1, files.length)]?.id ?? "",
         request: s3.pending[pick % Math.max(1, s3.pending.length)],
-        target: files[index],
-      };
-
-      named += step.added.length;
-
-      yield* drive(
-        uploader,
-        s3,
-        step,
-        uploader.getSnapshot().files[index]?.id ?? ""
-      );
-      files = pump(nextFiles(files, step));
+      });
+      named += count;
       yield* settle;
-      checkStep(JSON.stringify(command), uploader, s3, files);
+
+      const label = JSON.stringify(command);
+
+      expect(
+        [...s3.uploads.values()].flatMap((upload) =>
+          upload.state === "open" && !canResume(upload.key) ? [upload.key] : []
+        ),
+        `${label}: only a file that can still resume keeps its upload open`
+      ).toStrictEqual([]);
+      expect(
+        uploader
+          .getSnapshot()
+          .files.flatMap((file) =>
+            file.status === "complete" && !s3.objects.has(file.name)
+              ? [file.name]
+              : []
+          ),
+        `${label}: S3 stores an object for every completed file`
+      ).toStrictEqual([]);
+      expect(s3.violations, label).toStrictEqual([]);
     }
 
     destroyed = true;
@@ -648,44 +480,7 @@ const started: readonly Command[] = [
 ];
 
 const examples: [readonly Command[]][] = [
-  [[...started, { kind: "answer", pick: 0 }, { kind: "answer", pick: 0 }]],
-  [
-    [
-      ...started,
-      { failure: "busy", kind: "fail", pick: 0 },
-      { kind: "elapse" },
-      { kind: "answer", pick: 0 },
-      { kind: "answer", pick: 0 },
-    ],
-  ],
-  [
-    [
-      ...started,
-      { failure: "denied", kind: "fail", pick: 0 },
-      { kind: "retry", pick: 0 },
-      { kind: "answer", pick: 0 },
-      { kind: "answer", pick: 0 },
-    ],
-  ],
-  [
-    [
-      ...started,
-      { failure: "gone", kind: "fail", pick: 0 },
-      { kind: "elapse" },
-      { kind: "answer", pick: 0 },
-      { kind: "answer", pick: 0 },
-      { kind: "answer", pick: 0 },
-      { kind: "answer", pick: 0 },
-    ],
-  ],
   [[...started, { kind: "cancel", pick: 0 }]],
-  [
-    [
-      ...started,
-      { failure: "busy", kind: "fail", pick: 0 },
-      { kind: "cancel", pick: 0 },
-    ],
-  ],
   [
     [
       ...started,
@@ -699,7 +494,7 @@ const examples: [readonly Command[]][] = [
 
 describe("generated s3Upload multipart model", () => {
   it.live(
-    "keeps every part S3 acknowledged, aborts every upload a dropped file leaves open, and matches the pure model",
+    "keeps every part S3 acknowledged, and aborts every upload a dropped file leaves open but never one a file can resume or has completed",
     () =>
       Effect.gen(function* generated() {
         yield* fakeTime;

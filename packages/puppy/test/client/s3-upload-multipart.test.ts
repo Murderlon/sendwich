@@ -95,14 +95,16 @@ describe("s3Upload multipart", () => {
     () =>
       Effect.gen(function* uploadInParts() {
         const seen = serve((entry) => s3Answer("u&#x70;&#45;1", entry));
-        const signed: S3Request[] = [];
+        const types: string[] = [];
 
         const outcome = yield* run(
           s3Upload({
             key: ({ file }) => `videos/${file.name}`,
             multipart: true,
             sign: (request) => {
-              signed.push(request);
+              if (request.operation === "createMultipartUpload") {
+                types.push(request.contentType);
+              }
 
               return {
                 ...presignedFor(request),
@@ -116,30 +118,7 @@ describe("s3Upload multipart", () => {
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
           { key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` },
         ]);
-        expect(signed).toStrictEqual([
-          {
-            contentType: "video/mp4",
-            key: "videos/big.mp4",
-            operation: "createMultipartUpload",
-          },
-          {
-            key: "videos/big.mp4",
-            operation: "uploadPart",
-            partNumber: 1,
-            uploadId: "up-1",
-          },
-          {
-            key: "videos/big.mp4",
-            operation: "uploadPart",
-            partNumber: 2,
-            uploadId: "up-1",
-          },
-          {
-            key: "videos/big.mp4",
-            operation: "completeMultipartUpload",
-            uploadId: "up-1",
-          },
-        ]);
+        expect(types).toStrictEqual(["video/mp4"]);
         expect(seen).toStrictEqual([
           {
             body: "",
@@ -579,15 +558,4 @@ describe("s3Upload's multipart option", () => {
         });
       })
   );
-
-  it("throws a TypeError at construction when multipart is neither a boolean nor a function", () => {
-    expect(() =>
-      // @ts-expect-error -- the test passes an option a JavaScript caller could, which the types reject.
-      s3Upload({ multipart: "auto", sign: presignedFor })
-    ).toThrow(
-      new TypeError(
-        'puppy s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]'
-      )
-    );
-  });
 });

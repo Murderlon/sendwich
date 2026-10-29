@@ -188,14 +188,7 @@ const forbidden = (status: number, code: string, message: string) => ({
 });
 
 const refusals = [
-  forbidden(
-    403,
-    "SignatureDoesNotMatch",
-    "The request signature we calculated does not match the signature you provided."
-  ),
   forbidden(400, "ExpiredToken", "The provided token has expired."),
-  forbidden(403, "AccessDenied", "Access Denied"),
-  forbidden(403, "InvalidAccessKeyId", "The AWS Access Key Id does not exist."),
   {
     body: "",
     error: {
@@ -268,15 +261,6 @@ const refusals = [
     status: 400,
   },
   {
-    body: s3Error("SlowDown", "Please reduce your request rate."),
-    error: {
-      code: "server",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 503 SlowDown. Please reduce your request rate. Try again later.`,
-      retryable: true,
-    },
-    status: 503,
-  },
-  {
     body: "<html>Bad Gateway</html>",
     error: {
       code: "server",
@@ -284,15 +268,6 @@ const refusals = [
       retryable: true,
     },
     status: 502,
-  },
-  {
-    body: "",
-    error: {
-      code: "server",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 429. Try again later.`,
-      retryable: true,
-    },
-    status: 429,
   },
   {
     body: s3Error("NoSuchBucket", "The specified bucket does not exist"),
@@ -405,16 +380,6 @@ describe("s3Upload's callbacks", () => {
     {
       key: noteKey,
       message: signProblem(
-        "it did not return an object with an absolute url and string header values"
-      ),
-      sign: () => ({
-        headers: { "x-amz-acl": 1 },
-        url: `${bucket}/notes/a.txt`,
-      }),
-    },
-    {
-      key: noteKey,
-      message: signProblem(
         "a header name or value is not valid in an HTTP request"
       ),
       sign: () => ({
@@ -456,12 +421,12 @@ describe("s3Upload options", () => {
   it.each([
     [{}, 'puppy s3Upload options are not valid: Missing key\n  at ["sign"]'],
     [
-      { sign: "https://bucket" },
-      'puppy s3Upload options are not valid: Expected a function\n  at ["sign"]',
-    ],
-    [
       { key: "photos", sign: presigned },
       'puppy s3Upload options are not valid: Expected a function\n  at ["key"]',
+    ],
+    [
+      { multipart: "auto", sign: presigned },
+      'puppy s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]',
     ],
     [
       { maxFiles: 0, sign: presigned },

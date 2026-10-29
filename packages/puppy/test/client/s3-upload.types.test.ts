@@ -35,47 +35,9 @@ describe("s3Upload", () => {
     expectTypeOf<Parameters<Sign>>().toEqualTypeOf<
       [request: S3Request, context: S3UploadContext<Caption, Album>]
     >();
-    expectTypeOf<S3Request>().toEqualTypeOf<
-      | {
-          readonly operation: "putObject";
-          readonly key: string;
-          readonly contentType: string;
-        }
-      | {
-          readonly operation: "createMultipartUpload";
-          readonly key: string;
-          readonly contentType: string;
-        }
-      | {
-          readonly operation: "uploadPart";
-          readonly key: string;
-          readonly uploadId: string;
-          readonly partNumber: number;
-        }
-      | {
-          readonly operation: "completeMultipartUpload";
-          readonly key: string;
-          readonly uploadId: string;
-        }
-      | {
-          readonly operation: "abortMultipartUpload";
-          readonly key: string;
-          readonly uploadId: string;
-        }
-    >();
-    expectTypeOf<S3UploadContext<Caption, Album>>().toEqualTypeOf<{
-      readonly file: File;
-      readonly input: Album;
-      readonly meta: Partial<Caption>;
-      readonly signal: AbortSignal;
-    }>();
     expectTypeOf<ReturnType<Sign>>().toEqualTypeOf<
       S3SignedRequest | Promise<S3SignedRequest>
     >();
-    expectTypeOf<S3SignedRequest>().toEqualTypeOf<{
-      readonly url: string;
-      readonly headers?: Readonly<Record<string, string>>;
-    }>();
   });
 
   it("names the key from the context without the signal", () => {

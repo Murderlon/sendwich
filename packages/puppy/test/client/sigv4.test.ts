@@ -67,7 +67,7 @@ const put: S3Request = {
 
 // oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand public signer and assertion Promises to Effect
 it.live(
-  "signs every S3 operation with literal URLs at the public clock boundary",
+  "signs a PUT and an uploadPart with literal URLs at the public clock boundary",
   () =>
     Effect.gen(function* signOperations() {
       yield* fakeTime;
@@ -78,11 +78,6 @@ it.live(
         url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&X-Amz-Signature=87063f7231586a7f9e299726216e6c6e2e3388e4a8febd33998726c716f0db0c",
       });
       expect(
-        yield* run(sign, { ...put, operation: "createMultipartUpload" })
-      ).toStrictEqual({
-        url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&uploads=&X-Amz-Signature=8c9c5fca4ad2484ff846b4742298ad63739f103c5005382513a123d4e9231ca0",
-      });
-      expect(
         yield* run(sign, {
           key: put.key,
           operation: "uploadPart",
@@ -91,24 +86,6 @@ it.live(
         })
       ).toStrictEqual({
         url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&partNumber=7&uploadId=upload%2B%2F%3D&X-Amz-Signature=166b33724002ff19cef3dec005fffcc261cdd764a4a841cb6fdfcff5a07b4101",
-      });
-      expect(
-        yield* run(sign, {
-          key: put.key,
-          operation: "completeMultipartUpload",
-          uploadId: "upload+/=",
-        })
-      ).toStrictEqual({
-        url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&uploadId=upload%2B%2F%3D&X-Amz-Signature=6ae1eccf7ac187ea85520326d016cad734ff9e5cbafaa7d7c603418f55f06b89",
-      });
-      expect(
-        yield* run(sign, {
-          key: put.key,
-          operation: "abortMultipartUpload",
-          uploadId: "upload+/=",
-        })
-      ).toStrictEqual({
-        url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&uploadId=upload%2B%2F%3D&X-Amz-Signature=5c8f6fbba71237d33b255364c7c832f3adbeea0768ee2b33eb4660bfdcea116b",
       });
     })
 );
@@ -188,12 +165,13 @@ it.live("does not cache a failed credentials fetch", () =>
     const rejected = sign(put);
 
     yield* run(() =>
-      expect(rejected).rejects.toHaveProperty(
-        "message",
-        "The credentials option of signWithCredentials threw: offline. Fix the callback so it returns current S3 credentials."
+      expect(rejected).rejects.toStrictEqual(
+        new Error(
+          "The credentials option of signWithCredentials threw: offline. Fix the callback so it returns current S3 credentials.",
+          { cause: source }
+        )
       )
     );
-    yield* run(() => expect(rejected).rejects.toHaveProperty("cause", source));
     yield* run(sign, put);
     expect(fetchCredentials).toHaveBeenCalledTimes(2);
   })

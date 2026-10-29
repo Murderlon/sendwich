@@ -58,19 +58,19 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
       Effect.gen(function* uploadToMinio() {
         const outcome = yield* run(
           s3Upload({
-            key: ({ file }) => `u2/one-shot/${file.name}`,
+            key: ({ file }) => `folder/${file.name}`,
             sign: signRequest,
           }).upload,
-          [new File(["hello puppy"], "café note.txt", { type: "text/plain" })]
+          [new File(["hello puppy"], "café puppy.txt", { type: "text/plain" })]
         );
 
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
           {
-            key: "u2/one-shot/café note.txt",
-            location: `${minio}/u2/one-shot/caf%C3%A9%20note.txt`,
+            key: "folder/café puppy.txt",
+            location: `${minio}/folder/caf%C3%A9%20puppy.txt`,
           },
         ]);
-        expect(yield* stored("u2/one-shot/café note.txt")).toStrictEqual({
+        expect(yield* stored("folder/café puppy.txt")).toStrictEqual({
           body: "hello puppy",
           status: 200,
           type: "text/plain",
