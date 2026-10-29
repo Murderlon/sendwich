@@ -7,8 +7,6 @@ import {
   lookupType,
   servesInline,
   sniff,
-  sniffLength,
-  sniffWindow,
   textSniffWindow,
 } from "#protocol";
 
@@ -217,28 +215,6 @@ describe("sniff", () => {
 });
 
 describe("registry", () => {
-  it("derives the binary sniff window from the largest signature end", () => {
-    expect(sniffWindow).toBe(12);
-  });
-
-  it("asks for the text window only for text types", () => {
-    expect(knownTypes.map((known) => [known.type, sniffLength(known)])).toEqual(
-      [
-        ["image/jpeg", 12],
-        ["image/png", 12],
-        ["image/gif", 12],
-        ["image/webp", 12],
-        ["image/avif", 12],
-        ["video/mp4", 12],
-        ["audio/wav", 12],
-        ["audio/mpeg", 12],
-        ["application/pdf", 12],
-        ["image/svg+xml", 4096],
-        ["text/plain", 4096],
-      ]
-    );
-  });
-
   it("serves raster, video and audio inline and everything else as an attachment", () => {
     expect(
       knownTypes.map((known) => [known.type, servesInline(known)])

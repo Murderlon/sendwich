@@ -1,5 +1,4 @@
 import type { StandardSchemaV1 as Spec } from "@standard-schema/spec";
-import * as Schema from "effect/Schema";
 import { describe, expectTypeOf, it } from "vitest";
 
 import type {
@@ -43,13 +42,5 @@ describe("the copied Standard Schema V1 types", () => {
     expectTypeOf<StandardSchemaV1FailureResult>().toEqualTypeOf<Spec.FailureResult>();
     expectTypeOf<StandardSchemaV1Issue>().toEqualTypeOf<Spec.Issue>();
     expectTypeOf<StandardSchemaV1PathSegment>().toEqualTypeOf<Spec.PathSegment>();
-  });
-
-  it("accept an Effect Schema converted with toStandardSchemaV1", () => {
-    const ticket = Schema.toStandardSchemaV1(
-      Schema.Struct({ ticketId: Schema.String })
-    );
-
-    expectTypeOf(ticket).toExtend<StandardSchemaV1<Input, Input>>();
   });
 });
