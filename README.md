@@ -173,8 +173,8 @@ A lost connection is `network`, and a transform that throws is `transform`. Uplo
 
 Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. The playgrounds in `examples/` each pair a binding with a minimal receiver in the same framework.
 
-The `s3Upload` tests start MinIO on port 9002 with Docker Compose. `pnpm test` skips them unless you set `PUPPY_MINIO=1`, and CI sets it:
+The `s3Upload` tests start MinIO on port 9002 with Docker Compose. `pnpm test` skips them unless you set `PUPPY_MINIO=1`. CI runs them in their own step, after the other tests:
 
 ```sh
-PUPPY_MINIO=1 pnpm test
+PUPPY_MINIO=1 pnpm --filter puppy exec vitest run test/s3
 ```
