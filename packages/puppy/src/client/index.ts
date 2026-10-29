@@ -3,11 +3,24 @@ import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 
 import { looseHandle } from "./handle.js";
+import type { Read } from "./http-upload.js";
+import {
+  httpStrategy,
+  parseHttpOptions,
+  readBody,
+  readWith,
+} from "./http-upload.js";
 import { defaultMessages } from "./lifecycle.js";
 import type { CachedConfig } from "./requests.js";
 import { puppyStrategy } from "./requests.js";
 import { transportFor } from "./transport.js";
-import type { Client, ClientOptions, RouterTypes } from "./types.js";
+import type {
+  Client,
+  ClientOptions,
+  HttpUploadOptions,
+  RouterTypes,
+  UploadHandle,
+} from "./types.js";
 
 export type { ErrorHint, RouteConfig } from "#protocol";
 
@@ -20,6 +33,8 @@ export type {
   DroppedFile,
   FailedFile,
   FileBase,
+  HttpUploadContext,
+  HttpUploadOptions,
   Messages,
   PreviewOption,
   Progress,
@@ -79,4 +94,32 @@ export const createClient = <R extends RouterTypes>(
           : undefined,
     }
   ) as Client<R>;
+};
+
+export const httpUpload = <
+  Result = unknown,
+  Meta = Readonly<Record<string, never>>,
+  Input = undefined,
+>(
+  options: HttpUploadOptions<Result, Meta, Input>
+): UploadHandle<Result, Meta, Input, "unverified"> => {
+  const settings = parseHttpOptions(options);
+  const transport = transportFor();
+
+  const read = Option.getOrElse(
+    settings.result.pipe(Option.map(readWith)),
+    () =>
+      // SAFETY: HttpUploadOptions requires result whenever Result is not unknown, so without result any body value is a Result.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Result exists only in the caller's type arguments, so no runtime value can show it is unknown
+      readBody as Read<Result>
+  );
+
+  const { upload, uploader } = looseHandle({
+    attempts: Option.isSome(settings.idempotencyKey) ? 3 : 1,
+    ids: Ref.makeUnsafe(0),
+    messages: defaultMessages,
+    strategy: () => httpStrategy(settings, read, transport),
+  });
+
+  return { config: settings.policy.config, upload, uploader };
 };

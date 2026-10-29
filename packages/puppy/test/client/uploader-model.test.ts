@@ -122,7 +122,7 @@ const fileOf = (kind: Kind, name: string): File => {
 };
 
 const reply = (status: number, body: Json): Reply => ({
-  etag: null,
+  headers: new Headers(),
   status,
   text: JSON.stringify(body),
 });
@@ -246,7 +246,7 @@ const fakeServer = (held: boolean) => {
     upload: ({ body }) =>
       Effect.gen(function* holdPut() {
         const done = yield* Deferred.make<Reply, UploadFailure>();
-        const entry = { done, name: body.name };
+        const entry = { done, name: body instanceof File ? body.name : "" };
 
         puts.push(entry);
 

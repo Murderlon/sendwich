@@ -184,7 +184,7 @@ const quiet = Effect.repeat(Effect.yieldNow, { times: 20 });
 
 const grantOne = (request: Request) =>
   Effect.succeed<Reply>({
-    etag: null,
+    headers: new Headers(),
     status: 200,
     text: JSON.stringify(
       request.method === "GET"
@@ -1595,7 +1595,7 @@ describe("upload.<route>.uploader", () => {
         resent.put.onLoaded(2000);
         yield* TestClock.adjust("100 millis");
         yield* Deferred.succeed(resent.done, {
-          etag: null,
+          headers: new Headers(),
           status: 200,
           text: JSON.stringify({
             id: "server-1",

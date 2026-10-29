@@ -1,4 +1,5 @@
-import { createClient } from "puppy/client";
+import { createClient, httpUpload } from "puppy/client";
+import type { UploadFile, Uploader, UploadProof } from "puppy/client";
 import { dropzone, fileInput, openPicker } from "puppy/dom";
 import { resizeImage } from "puppy/image";
 import type { RouteContract } from "puppy/server";
@@ -22,9 +23,17 @@ interface HarnessRouter {
 
 const upload = createClient<HarnessRouter>();
 
-type PlaygroundUploader = ReturnType<typeof upload.attachments.uploader>;
+type PlaygroundUploader<Result, Proof extends UploadProof> = Uploader<
+  Result,
+  Readonly<Record<string, never>>,
+  Proof
+>;
 
-type Listed = ReturnType<PlaygroundUploader["getSnapshot"]>["files"][number];
+type Listed<Result, Proof extends UploadProof> = UploadFile<
+  Result,
+  Readonly<Record<string, never>>,
+  Proof
+>;
 
 const byId = <E extends HTMLElement>(
   id: string,
@@ -57,9 +66,15 @@ const button = (text: string, onClick: () => void) => {
   return created;
 };
 
-const statusOf = (file: Listed) => {
+const statusOf = <Result, Proof extends UploadProof>(
+  file: Listed<Result, Proof>
+) => {
   if (file.status === "uploading") {
     return `uploading ${file.progress.percent}%`;
+  }
+
+  if (file.status === "complete" && file.ref === null) {
+    return `complete ${JSON.stringify(file.result)}`;
   }
 
   return file.status === "failed"
@@ -77,7 +92,10 @@ const previewOf = (url: string) => {
   return image;
 };
 
-const itemOf = (uploader: PlaygroundUploader, file: Listed) => {
+const itemOf = <Result, Proof extends UploadProof>(
+  uploader: PlaygroundUploader<Result, Proof>,
+  file: Listed<Result, Proof>
+) => {
   const item = document.createElement("li");
 
   item.dataset.state = file.status;
@@ -111,7 +129,10 @@ const itemOf = (uploader: PlaygroundUploader, file: Listed) => {
   return item;
 };
 
-const render = (uploader: PlaygroundUploader, name: string) => {
+const render = <Result, Proof extends UploadProof>(
+  uploader: PlaygroundUploader<Result, Proof>,
+  name: string
+) => {
   const list = byId(`${name}-files`, HTMLElement);
   const alerts = byId(`${name}-rejections`, HTMLElement);
 
@@ -147,7 +168,16 @@ const gallery = upload.gallery.uploader({
   preview: { size: 320 },
 });
 
+const standalone = httpUpload({
+  accept: ["image/*", ".heic"],
+  fields: ({ file }) => ({ label: file.name }),
+  maxFiles: 5,
+  url: "/api/plain",
+}).uploader({ autoUpload: true });
+
 render(attachments, "attachments");
+
+render(standalone, "standalone");
 
 render(avatar, "avatar");
 
@@ -169,6 +199,7 @@ const cleanups = [
   dropzone(byId("avatar-drop", HTMLElement), avatar, { noClick: true }),
   dropzone(byId("profile-drop", HTMLElement), profile),
   dropzone(byId("gallery-drop", HTMLElement), gallery),
+  dropzone(byId("standalone-drop", HTMLElement), standalone),
   () => {
     browsing.abort();
   },

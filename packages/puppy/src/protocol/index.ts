@@ -45,7 +45,12 @@ export type {
   SizeUnit,
 } from "./restrictions.js";
 
-export { checkFile, normalizeRestrictions, parseSize } from "./restrictions.js";
+export {
+  checkFile,
+  normalizeRestrictions,
+  parseSize,
+  sizeBytes,
+} from "./restrictions.js";
 
 export type { RefPayload, TokenFile, TokenPayload } from "./tickets.js";
 

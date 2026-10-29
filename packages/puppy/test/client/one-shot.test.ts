@@ -385,6 +385,8 @@ describe("upload.<route>.upload", () => {
         class FakeXhr {
           status = 0;
           responseText = "";
+          withCredentials = false;
+          readonly responseHeaders = "";
           readonly listeners = new Map<string, (loaded: number) => void>();
           readonly headers = new Headers();
           readonly upload = {
@@ -409,6 +411,10 @@ describe("upload.<route>.upload", () => {
 
           setRequestHeader(name: string, value: string) {
             this.headers.set(name, value);
+          }
+
+          getAllResponseHeaders() {
+            return this.responseHeaders;
           }
 
           send(body: Blob) {

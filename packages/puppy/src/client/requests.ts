@@ -220,8 +220,10 @@ const fetchConfig = (
         ? cached.value.config
         : yield* read(routeConfigJson, reply, "GET");
 
-    if (reply.etag !== null) {
-      yield* Ref.set(cache, Option.some({ config, etag: reply.etag }));
+    const etag = reply.headers.get("etag");
+
+    if (etag !== null) {
+      yield* Ref.set(cache, Option.some({ config, etag }));
     }
 
     return yield* Record.get(config, route).pipe(
@@ -246,9 +248,12 @@ const planOf = (
     transport
       .upload({
         body: file,
+        credentials: "same-origin",
         headers: { [tokenHeader]: token },
         method: "PUT",
         onLoaded,
+        stall: Option.none(),
+        stream: true,
         url,
       })
       .pipe(

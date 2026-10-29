@@ -69,6 +69,64 @@ uploader.destroy()                 // revokes preview URLs, aborts in-flight req
 
 With `maxFiles: 1`, `add()` replaces the current file instead of rejecting with `count`. That's the avatar case.
 
+## Standalone uploads: any backend, no puppy server
+
+`httpUpload` builds a handle with the same `upload` and `uploader` as `upload.<route>`, for a backend that is not a puppy router. Each file is one request to `url`. There is no config GET and no authorize POST.
+
+```ts
+import { httpUpload } from "puppy/client"
+
+export const photos = httpUpload<Photo, { caption?: string }, { albumId: string }>({
+  url: "https://api.example.com/photos",
+  headers: async () => ({ authorization: `Bearer ${await auth.token()}` }),   // run on every attempt
+  fields: ({ input, meta }) => ({ albumId: input.albumId, caption: meta.caption ?? "" }),  // run once per batch, frozen across retries
+  accept: ["image/*", ".heic"],
+  maxSize: "20MB",
+  maxFiles: 10,
+  result: async (response) => Photo.parse(await response.json()),
+})
+
+const { completed } = await photos.upload(files, { input: { albumId } })
+completed[0].result.id                                 // typed from result
+completed[0].key                                       // null: the backend owns identity, so it belongs in result
+```
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `url` | required | Resolved against the page in the browser. Absolute outside it. |
+| `method` | `"POST"` | `"PUT"` and `"PATCH"` too. |
+| `body` | `"multipart"` | `"raw"` sends the file alone with its type as `Content-Type`. `field` and `fields` are a type error with it. |
+| `field` | `"file"` | The multipart part that carries the file. `fields` come first, then the file. |
+| `fields` | none | `({ file, input, meta, signal }) => Record<string, string>`. Input and meta are never sent unless `fields` sends them. |
+| `headers` | none | An object, or a function of the same context that may return a Promise. A refreshed token reaches retries. |
+| `accept`, `maxSize`, `maxFiles` | no limits | `p.route`'s vocabulary: exact MIME without parameters, `type/*`, `*/*`, and `.ext` matched case-insensitively against the name. A file with no type matches only `.ext` or `*/*`. |
+| `idempotencyKey` | none | A header name, such as `"Idempotency-Key"`. puppy sends one random key per file, the same on every retry of that file, and the uploader then defaults to three attempts. |
+| `credentials` | `"same-origin"` | `"include"` sends cookies cross-origin. `"omit"` on the page's own origin goes through `fetch`, which reports no upload progress. |
+| `timeout` | off | Milliseconds with nothing moving, upload progress included, before the attempt fails `timeout`. |
+| `result` | JSON, else text, else null | `(response: Response) => Result`. Required whenever `Result` is declared. If it throws, the file fails `server`, not retryable. |
+| `errorMessage` | `json.message`, `json.error`, else a sentence naming the status and URL | `(response: Response) => string \| undefined`. |
+
+Options are checked once when `httpUpload` runs. A bad option throws a `TypeError`, as `p.route` does.
+
+A refused request maps onto the error codes the bindings already render:
+
+| Reply | Code | Retryable |
+| --- | --- | --- |
+| No answer: network or CORS | `network` | yes |
+| `timeout` elapsed, 408 | `timeout` | yes |
+| 400, 422 | `bad_input`, `data` is the JSON body or null | no |
+| 401, 403 | `forbidden`, `data` as above | no |
+| 413 | `too_large`, no hint | no |
+| 415 | `invalid_type` | no |
+| 429, 5xx | `server` | yes |
+| Any other non-2xx | `server` | no |
+
+Messages name the endpoint's origin and path, never its query string or a header value.
+
+A plain POST whose answer is lost may still have stored the file, so a standalone uploader makes one attempt unless `idempotencyKey` is set. `uploader({ retry: { attempts } })` overrides either default. A cross-origin backend must allow the `idempotencyKey` header in its CORS preflight, or every upload fails `network`.
+
+Standalone files are typed `"unverified"`: `CompletedFile<Result, Meta, "unverified">` has `key`, `ref` and `url` null, `snapshot.refs` stays empty, and `forbidden` and `bad_input` carry `data: unknown`. The bindings take the handle as they take `upload.<route>`, and React's server render reads `photos.config` for `accept` and `multiple`. Restrictions on a standalone handle only give early feedback. The backend checks them again.
+
 ## Vanilla DOM bindings
 
 ```ts

@@ -372,6 +372,55 @@ const formResponse = (request: Request, action: string, route: string) =>
     );
   });
 
+let plainCount = 0;
+
+const plainPart = (value: string | File) =>
+  Predicate.isString(value)
+    ? JSON.stringify(value)
+    : `${value.name} ${value.type === "" ? "untyped" : value.type} ${value.size}`;
+
+const plainResponse = (request: Request) =>
+  Effect.gen(function* receivePlain() {
+    const url = new URL(request.url);
+    const status = Number(url.searchParams.get("status") ?? "201");
+    const type = request.headers.get("content-type") ?? "none";
+    const key = request.headers.get("idempotency-key") ?? "none";
+
+    const received = type.startsWith("multipart/form-data")
+      ? yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async, typescript/no-deprecated -- the Effect diagnostics forbid async functions, and the plain receiver reads multipart the way a small backend would, with the platform's own parser
+          () => request.formData()
+        ).pipe(
+          Effect.map((form) =>
+            [...form.entries()].map(
+              ([name, value]) => `${name}=${plainPart(value)}`
+            )
+          )
+        )
+      : yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
+          () => request.arrayBuffer()
+        ).pipe(Effect.map((body) => [`raw ${type} ${body.byteLength}`]));
+
+    say(
+      `plain ${request.method} ${received.join(" ")} idempotency=${key} auth=${request.headers.has("authorization") ? "yes" : "no"}`
+    );
+
+    if (status >= 300) {
+      return Response.json(
+        { message: `The plain receiver was asked to answer ${status}` },
+        { status }
+      );
+    }
+
+    plainCount += 1;
+
+    return Response.json(
+      { id: `plain-${plainCount}`, parts: received },
+      { status }
+    );
+  });
+
 const headersOf = (request: IncomingMessage) => {
   const headers = new Headers();
 
@@ -455,9 +504,9 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
       say(`puts in flight ${putsInFlight}`);
     }
 
-    const response =
+    const routed =
       form?.action === undefined || form.route === undefined
-        ? yield* Effect.promise(
+        ? Effect.promise(
             // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the router's Promise to Effect
             () =>
               router.fetch(request, {
@@ -468,7 +517,11 @@ const handle = (incoming: IncomingMessage, outgoing: ServerResponse) =>
                 },
               })
           )
-        : yield* formResponse(request, form.action, form.route);
+        : formResponse(request, form.action, form.route);
+
+    const response = yield* pathname === "/api/plain"
+      ? plainResponse(request)
+      : routed;
 
     const text = yield* Effect.promise(
       // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect

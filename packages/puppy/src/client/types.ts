@@ -1,6 +1,6 @@
 import type { ErrorData, RouteContract } from "puppy/server";
 
-import type { ErrorHint, RouteConfig } from "#protocol";
+import type { ErrorHint, RouteConfig, Size } from "#protocol";
 
 export interface Progress {
   readonly loaded: number;
@@ -306,3 +306,56 @@ export interface ClientOptions {
         | Readonly<Record<string, string>>
         | Promise<Readonly<Record<string, string>>>);
 }
+
+type MaybePromise<T> = T | Promise<T>;
+
+type HeaderRecord = Readonly<Record<string, string>>;
+
+export interface HttpUploadContext<Meta, Input> {
+  readonly file: File;
+  readonly input: Input;
+  readonly meta: Partial<Meta>;
+  readonly signal: AbortSignal;
+}
+
+interface HttpUploadCommon<Meta, Input> {
+  readonly url: string;
+  readonly method?: "PATCH" | "POST" | "PUT";
+  readonly headers?:
+    | HeaderRecord
+    | ((context: HttpUploadContext<Meta, Input>) => MaybePromise<HeaderRecord>);
+  readonly accept?: readonly string[];
+  readonly maxSize?: Size;
+  readonly maxFiles?: number;
+  readonly idempotencyKey?: string;
+  readonly credentials?: "include" | "omit" | "same-origin";
+  readonly timeout?: number;
+  readonly errorMessage?: (
+    response: Response
+  ) => MaybePromise<string | undefined>;
+}
+
+type ResultReader<Result> = (response: Response) => MaybePromise<Result>;
+
+type ResultOption<Result> = unknown extends Result
+  ? { readonly result?: ResultReader<Result> }
+  : { readonly result: ResultReader<Result> };
+
+interface MultipartBody<Meta, Input> {
+  readonly body?: "multipart";
+  readonly field?: string;
+  readonly fields?: (context: HttpUploadContext<Meta, Input>) => HeaderRecord;
+}
+
+interface RawBody {
+  readonly body: "raw";
+  readonly field?: never;
+  readonly fields?: never;
+}
+
+export type HttpUploadOptions<Result, Meta, Input> = HttpUploadCommon<
+  Meta,
+  Input
+> &
+  ResultOption<Result> &
+  (MultipartBody<Meta, Input> | RawBody);

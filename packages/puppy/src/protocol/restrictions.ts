@@ -68,7 +68,7 @@ const byteSizeOf = (
 const sizeHelp = (size: number | string): string =>
   `${Predicate.isNumber(size) ? size : `"${size}"`} is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).`;
 
-const sizeBytes = Schema.Union([Schema.Finite, Schema.String]).pipe(
+export const sizeBytes = Schema.Union([Schema.Finite, Schema.String]).pipe(
   Schema.decodeTo(
     nonNegativeInt,
     SchemaTransformation.transformEffect({

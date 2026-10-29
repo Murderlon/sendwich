@@ -197,11 +197,25 @@ Docs and the AGENTS.md restriction rule update land with the PR that changes the
 
 PR 1 (`07baf30`, `96a3d4d`) deviations, accepted by the parent on review:
 
-- `Completion.result` is `Json`. A generic result type arrives with `httpUpload` in PR 2.
+- `Completion.result` was `Json`. PR 2 made it generic.
 - The strategy owns its byte transport. The `Transport` Effect service is gone, so the store needs no services.
 - `State.config` is `State.policy`. The snapshot's `config` derives from it. `Started` is `{ id, plan }`.
 - The config GET retry moved into the puppy strategy with the authorize retry, through `retrying(attempts)` in `failure.ts`.
 - The plan-identity stale-start guard is kept, but no command sequence reaches the state it guards today. A planted bug that drops it fails no test. Revisit when direct plans land in PR 3.
+
+PR 2 deviations and additions:
+
+- The store, lifecycle and strategy are generic in result, meta, input and proof, as the seam above sketches. `Completion<Result, P>` is `Identity<P> & { result }`. `client/handle.ts` holds the one-shot and uploader plumbing both handle factories share. The only assertions left in it name the gap the types cannot bridge: an absent input stands for an `Input` that allows `undefined`.
+- `HttpUploadOptions` requires `result` whenever `Result` is declared, so "without `result` the result is `unknown`" is checked rather than trusted. Type parameters are `httpUpload<Result, Meta, Input>`, defaulting to `unknown`, no meta and no input.
+- `Upload` gained `credentials`, `stall` and `stream`. Standalone plans send the File or FormData with a known length (`stream: false`). Puppy's handler PUT keeps the counted stream. `Reply.etag` became `Reply.headers`, so `result(response)` sees the response headers, read from `getAllResponseHeaders` on XHR.
+- Multipart progress is clamped to `file.size` in the standalone plan's progress callback, because the transport sees a FormData with no file size.
+- `credentials: "omit"` takes the fetch path only for a same-origin URL. Cross-origin, XHR without `withCredentials` already omits cookies and keeps progress.
+- `timeout` counts the wait for the response as a stall. On the fetch path there are no progress events, so it bounds the whole request.
+- A standalone config with no limits projects `accept: []`, `maxFiles: Infinity` and rules with `maxSize: Infinity`, and `inputRequired: false`.
+- A network failure message names the endpoint's CORS headers and, with `idempotencyKey`, the header to allow.
+- Idempotency keys live in a `WeakMap` from File to file id to key, so two entries of one File get distinct keys. `crypto.randomUUID` exists only in secure contexts. Without it the batch fails `server` with a message saying so.
+- `#protocol` exports the route size codec `sizeBytes` so `maxSize` parses the same way. No wire change.
+- `puppy/dom`'s `DropzoneUploader` takes either proof.
 
 ## Decisions
 

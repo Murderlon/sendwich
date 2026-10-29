@@ -1,3 +1,4 @@
+import { httpUpload } from "puppy/client";
 import type {
   BoundUploader,
   CompletedFile,
@@ -148,5 +149,57 @@ describe("RouteClient", () => {
     expectTypeOf<RouteClient<Contract>>().toEqualTypeOf<
       UploadHandle<Photo, Caption, Album, "verified">
     >();
+  });
+});
+
+describe("httpUpload", () => {
+  type NoMeta = Readonly<Record<string, never>>;
+
+  it("infers the result from result, and is unknown without it", () => {
+    const photos = httpUpload({
+      result: (response: Response) => response.headers.get("location"),
+      url: "https://api.example.com/photos",
+    });
+
+    const untyped = httpUpload({ url: "https://api.example.com/photos" });
+
+    expectTypeOf(photos).toEqualTypeOf<
+      UploadHandle<string | null, NoMeta, undefined, "unverified">
+    >();
+    expectTypeOf(untyped).toEqualTypeOf<
+      UploadHandle<unknown, NoMeta, undefined, "unverified">
+    >();
+  });
+
+  it("types fields and headers with the declared meta and input", () => {
+    expectTypeOf(httpUpload<Photo, Caption, Album>).toBeCallableWith({
+      fields: ({ input, meta }) => ({
+        albumId: input.albumId,
+        caption: meta.caption ?? "",
+      }),
+      headers: ({ file }) => ({ "x-name": file.name }),
+      result: () => ({ id: "p1" }),
+      url: "https://api.example.com/photos",
+    });
+  });
+
+  it("requires result for a declared result, and rejects field and fields on a raw body", () => {
+    const url = "https://api.example.com/photos";
+
+    // @ts-expect-error -- a declared Result needs the result option that reads it.
+    expectTypeOf(httpUpload<Photo, Caption, Album>).toBeCallableWith({ url });
+    // @ts-expect-error -- a raw body has no form fields.
+    expectTypeOf(httpUpload).toBeCallableWith({
+      body: "raw",
+      fields: () => ({}),
+      url,
+    });
+    // @ts-expect-error -- a raw body has no file field.
+    expectTypeOf(httpUpload).toBeCallableWith({
+      body: "raw",
+      field: "upload",
+      url,
+    });
+    expectTypeOf(httpUpload).toBeCallableWith({ body: "raw", url });
   });
 });
