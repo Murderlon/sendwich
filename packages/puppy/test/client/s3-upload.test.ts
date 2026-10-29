@@ -228,6 +228,31 @@ const refusals = [
     status: 413,
   },
   {
+    body: s3Error("SlowDown", "Please reduce your request rate."),
+    error: {
+      code: "server",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 200 SlowDown. Please reduce your request rate. Try again later.`,
+      retryable: true,
+    },
+    status: 200,
+  },
+  {
+    body: s3Error(
+      "AccessDenied",
+      "&quot;notes/a&amp;b&quot; is &lt;locked&gt;."
+    ),
+    error: {
+      code: "forbidden",
+      data: s3Error(
+        "AccessDenied",
+        "&quot;notes/a&amp;b&quot; is &lt;locked&gt;."
+      ),
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 403 AccessDenied. "notes/a&b" is <locked>. Check that the sign option signs a PUT of this key, with the headers it returns, using current credentials that may write to the bucket.`,
+      retryable: false,
+    },
+    status: 403,
+  },
+  {
     body: s3Error(
       "RequestTimeout",
       "Your socket connection to the server was not read from or written to within the timeout period."
@@ -295,6 +320,33 @@ describe("a refused S3 upload", () => {
         const outcome = yield* run(uploader.upload);
 
         expect(outcome.failed.map((file) => file.error)).toStrictEqual([error]);
+      })
+  );
+
+  it.effect(
+    "fails the file instead of hanging when the signed url carries a user name and password",
+    () =>
+      Effect.gen(function* uploadCredentialedUrl() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+
+        const uploader = s3Upload({
+          key: noteKey,
+          sign: (request) => ({
+            url: `https://user:pass@photos.example.com/${request.key}`,
+          }),
+        }).uploader({ retry: { attempts: 1 } });
+
+        uploader.add([textFile("a.txt", "text/plain")]);
+
+        const outcome = yield* run(uploader.upload);
+
+        expect([
+          seen.length,
+          outcome.failed.map((file) => file.error.code),
+          outcome.failed[0]?.error.message.startsWith(
+            "puppy/client cannot send a request to https://photos.example.com/notes/a.txt: "
+          ),
+        ]).toStrictEqual([0, ["server"], true]);
       })
   );
 

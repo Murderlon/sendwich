@@ -82,8 +82,25 @@ const codeTag = /<Code>(?<text>[^<]+)<\/Code>/u;
 
 const messageTag = /<Message>(?<text>[^<]+)<\/Message>/u;
 
+const xmlEntities = new Map([
+  ["&amp;", "&"],
+  ["&apos;", "'"],
+  ["&gt;", ">"],
+  ["&lt;", "<"],
+  ["&quot;", '"'],
+]);
+
 const tagOf = (tag: RegExp, xml: string) =>
-  Option.fromNullishOr(tag.exec(xml)?.groups?.text);
+  Option.fromNullishOr(tag.exec(xml)?.groups?.text).pipe(
+    Option.map((text) =>
+      text.replaceAll(
+        /&(?:amp|apos|gt|lt|quot);/gu,
+        (entity) => xmlEntities.get(entity) ?? entity
+      )
+    )
+  );
+
+const errorDocument = /^\s*(?:<\?xml[^>]*\?>\s*)?<Error>/u;
 
 type Said = (hint: string) => string;
 
@@ -259,7 +276,11 @@ export const s3Upload = <
       )
     );
 
-    if (reply.status < 200 || reply.status > 299) {
+    if (
+      reply.status < 200 ||
+      reply.status > 299 ||
+      errorDocument.test(reply.text)
+    ) {
       return yield* failure(refusalOf(reply, url));
     }
 

@@ -4,7 +4,12 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { networkFailure, UploadFailure } from "./failure.js";
+import {
+  messageOf,
+  networkFailure,
+  serverFailure,
+  UploadFailure,
+} from "./failure.js";
 
 export interface Reply {
   readonly status: number;
@@ -74,12 +79,20 @@ const send = (request: Request): Effect.Effect<Reply, UploadFailure> =>
     )
   );
 
-const fetchUpload: Transport = ({ body, credentials, headers, method, url }) =>
-  Effect.suspend(() => {
-    const init: RequestInit = { body, credentials, headers, method };
+export const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
 
-    return send(new Request(url, init));
-  });
+const fetchUpload: Transport = ({ body, credentials, headers, method, url }) =>
+  Effect.try({
+    catch: (cause) =>
+      serverFailure(
+        `puppy/client cannot send a request to ${placeOf(url)}: ${messageOf(cause)}. Check that the url has no user name or password and that every header name and value is valid.`
+      ),
+    try: () => {
+      const init: RequestInit = { body, credentials, headers, method };
+
+      return new Request(url, init);
+    },
+  }).pipe(Effect.flatMap(send));
 
 const headersOf = (raw: string) =>
   new Headers(
@@ -202,8 +215,6 @@ export const resolveUrl = <E>(url: string, unresolved: () => E) =>
     catch: unresolved,
     try: () => new URL(url, pageLocation("href")),
   });
-
-export const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
 
 export const transportFor = (): Transport =>
   watched(
