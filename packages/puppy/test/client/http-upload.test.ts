@@ -789,27 +789,55 @@ const stalled = (request: Request): Promise<Response> =>
 
 // oxlint-enable promise/avoid-new
 
+const advance = (millis: number) =>
+  Effect.promise(
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the fake timers' Promise to Effect
+    () => vi.advanceTimersByTimeAsync(millis)
+  );
+
 describe("the standalone stall timeout", () => {
   it.live(
     "fails the file with timeout, retryable, when nothing moves for the timeout",
     () =>
       Effect.gen(function* uploadStalled() {
-        vi.stubGlobal("fetch", stalled);
+        const started = yield* Deferred.make<boolean>();
 
-        const outcome = yield* run(
-          httpUpload({ timeout: 50, url: endpoint }).upload,
-          [textFile("a.txt", "text/plain")]
-        );
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch hands back the stalled request's Promise
+        vi.stubGlobal("fetch", (request: Request) => {
+          Deferred.doneUnsafe(started, Effect.succeed(true));
+
+          return stalled(request);
+        });
+
+        const uploader = httpUpload({
+          timeout: 5000,
+          url: endpoint,
+        }).uploader();
+
+        uploader.add([textFile("a.txt", "text/plain")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+
+        const done = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* Deferred.await(started);
+        yield* advance(4999);
+
+        expect(uploader.getSnapshot().files[0]?.status).toBe("uploading");
+
+        yield* advance(1);
+
+        const outcome = yield* Fiber.join(done);
 
         expect(outcome.failed.map(({ error }) => error)).toStrictEqual([
           {
             code: "timeout",
             message:
-              "The upload stalled: nothing moved for 50 ms. Check the connection and try again.",
+              "The upload stalled: nothing moved for 5000 ms. Check the connection and try again.",
             retryable: true,
           },
         ]);
-      })
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())))
   );
 });
 
