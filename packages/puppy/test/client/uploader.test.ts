@@ -16,6 +16,8 @@ import { createPuppy, PuppyError, routeConfig } from "puppy/server";
 import { memoryStorage } from "puppy/storage/memory";
 import { expectTypeOf, vi } from "vitest";
 
+import type { Json } from "#protocol";
+
 import type { UploadFailure } from "../../src/client/failure.js";
 import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
@@ -206,7 +208,7 @@ const grantOne = (request: Request) =>
 const storeOptions = (
   route: string,
   transport: TransportPort
-): StoreOptions => ({
+): StoreOptions<Json, "verified"> => ({
   attempts: 3,
   autoUpload: false,
   concurrency: 3,

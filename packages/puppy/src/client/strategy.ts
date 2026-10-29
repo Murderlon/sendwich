@@ -6,23 +6,21 @@ import type { FileRejection, Json, RouteConfig } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
 import type { Meta } from "./lifecycle.js";
+import type { Identity, UploadProof } from "./types.js";
 
 export interface Policy {
   readonly config: RouteConfig;
   readonly check: (file: File) => Result.Result<void, FileRejection>;
 }
 
-export interface Completion {
-  readonly key: string;
-  readonly ref: string;
-  readonly url: string | null;
-  readonly result: Json;
-}
+export type Completion<Done, Proof extends UploadProof> = Identity<Proof> & {
+  readonly result: Done;
+};
 
-export interface Plan {
+export interface Plan<Done, Proof extends UploadProof> {
   readonly run: (
     onLoaded: (loaded: number) => void
-  ) => Effect.Effect<Completion, UploadFailure>;
+  ) => Effect.Effect<Completion<Done, Proof>, UploadFailure<Proof>>;
 }
 
 export interface PreparedFile {
@@ -37,10 +35,13 @@ export interface Batch {
   readonly files: readonly PreparedFile[];
 }
 
-export interface Strategy {
+export interface Strategy<Done, Proof extends UploadProof> {
   readonly known: Option.Option<Policy>;
-  readonly loadPolicy: Effect.Effect<Policy, UploadFailure>;
+  readonly loadPolicy: Effect.Effect<Policy, UploadFailure<Proof>>;
   readonly prepare: (
     batch: Batch
-  ) => Effect.Effect<ReadonlyMap<string, Plan>, UploadFailure>;
+  ) => Effect.Effect<
+    ReadonlyMap<string, Plan<Done, Proof>>,
+    UploadFailure<Proof>
+  >;
 }

@@ -232,12 +232,14 @@ const fetchConfig = (
     );
   });
 
+type PuppyPlan = Plan<Json, "verified">;
+
 const planOf = (
   transport: TransportPort,
   file: File,
   token: string,
   url: URL
-): Plan => ({
+): PuppyPlan => ({
   run: (onLoaded) =>
     transport
       .upload({
@@ -249,12 +251,19 @@ const planOf = (
       })
       .pipe(
         Effect.flatMap((reply) => read(completedResponse, reply, "PUT")),
-        Effect.map(({ key, ref, result, url: fileUrl }): Completion => ({
-          key,
-          ref,
-          result,
-          url: fileUrl,
-        }))
+        Effect.map(
+          ({
+            key,
+            ref,
+            result,
+            url: fileUrl,
+          }): Completion<Json, "verified"> => ({
+            key,
+            ref,
+            result,
+            url: fileUrl,
+          })
+        )
       ),
 });
 
@@ -265,7 +274,7 @@ const authorize = (
   input: Json | undefined,
   files: readonly PreparedFile[],
   option: HeadersOption
-): Effect.Effect<ReadonlyMap<string, Plan>, UploadFailure> =>
+): Effect.Effect<ReadonlyMap<string, PuppyPlan>, UploadFailure> =>
   Effect.gen(function* authorizeBatch() {
     const body = yield* Effect.try({
       catch: () =>
@@ -345,7 +354,7 @@ export const puppyStrategy = ({
   route,
   transport,
   url,
-}: PuppyOptions): Strategy => {
+}: PuppyOptions): Strategy<Json, "verified"> => {
   const retries = retrying(attempts);
 
   const known =

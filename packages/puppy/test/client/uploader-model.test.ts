@@ -56,7 +56,7 @@ interface Sequence {
   readonly commands: readonly Command[];
 }
 
-type Status = Snapshot["files"][number]["status"];
+type Status = Snapshot<Json, "verified">["files"][number]["status"];
 
 interface Added {
   readonly name: string;
@@ -443,7 +443,7 @@ const granted = (model: Model, post: Authorizing | undefined): Model => {
   };
 };
 
-const view = (snapshot: Snapshot) => ({
+const view = (snapshot: Snapshot<Json, "verified">) => ({
   files: snapshot.files.map((file) => ({
     attempts: file.status === "failed" ? file.attempts : null,
     code: file.status === "failed" ? file.error.code : null,

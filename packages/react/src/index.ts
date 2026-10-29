@@ -1,5 +1,11 @@
 import * as Predicate from "effect/Predicate";
-import type { BoundUploader, Uploader, UploaderSnapshot } from "puppy/client";
+import type {
+  BoundUploader,
+  RouteConfig,
+  Uploader,
+  UploaderSnapshot,
+  UploadProof,
+} from "puppy/client";
 import { createDropzone } from "puppy/dom";
 import type {
   DropHandlers,
@@ -18,8 +24,14 @@ import {
   useSyncExternalStore,
 } from "react";
 
-interface RouteHandle<Result, Meta, Options extends readonly unknown[]> {
-  readonly uploader: (...options: Options) => Uploader<Result, Meta>;
+interface RouteHandle<
+  Result,
+  Meta,
+  Proof extends UploadProof,
+  Options extends readonly unknown[],
+> {
+  readonly uploader: (...options: Options) => Uploader<Result, Meta, Proof>;
+  readonly config?: RouteConfig;
 }
 
 type InputValue =
@@ -34,7 +46,7 @@ type InputValue =
 type InputGetter = () => InputValue;
 
 interface LiveOptions {
-  readonly config?: UploaderSnapshot<unknown, unknown>["config"];
+  readonly config?: RouteConfig;
   readonly input?: InputValue | InputGetter;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (
@@ -52,13 +64,18 @@ const liveOf = ([given]: readonly unknown[]) =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the route's option type lives in its generic parameters, so no runtime check can name it
   given as LiveOptions | undefined;
 
-const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
-  route: RouteHandle<Result, Meta, Options>,
+const lazyUploader = <
+  Result,
+  Meta,
+  Proof extends UploadProof,
+  Options extends readonly unknown[],
+>(
+  route: RouteHandle<Result, Meta, Proof, Options>,
   latest: { readonly current: LiveOptions | undefined }
-): Omit<Uploader<Result, Meta>, "destroy"> => {
-  const config = latest.current?.config ?? null;
+): Omit<Uploader<Result, Meta, Proof>, "destroy"> => {
+  const config = latest.current?.config ?? route.config ?? null;
 
-  const blank: UploaderSnapshot<Result, Meta> = {
+  const blank: UploaderSnapshot<Result, Meta, Proof> = {
     accept:
       latest.current?.sourceAccept ??
       config?.accept.map(({ pattern }) => pattern) ??
@@ -72,7 +89,7 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
     status: "idle",
   };
 
-  let uploader: Uploader<Result, Meta> | null = null;
+  let uploader: Uploader<Result, Meta, Proof> | null = null;
   let destroyed = false;
   let unmounted = false;
   let subscribers = 0;
@@ -165,10 +182,15 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
   };
 };
 
-export const useUploader = <Result, Meta, Options extends readonly unknown[]>(
-  route: RouteHandle<Result, Meta, Options>,
+export const useUploader = <
+  Result,
+  Meta,
+  Proof extends UploadProof,
+  Options extends readonly unknown[],
+>(
+  route: RouteHandle<Result, Meta, Proof, Options>,
   ...options: Options
-): BoundUploader<Result, Meta> => {
+): BoundUploader<Result, Meta, Proof> => {
   const latest = useRef(liveOf(options));
   const [uploader] = useState(() => lazyUploader(route, latest));
 

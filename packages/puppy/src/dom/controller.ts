@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { Uploader } from "puppy/client";
+import type { Uploader, UploadProof } from "puppy/client";
 
 import { droppedFiles } from "./drop.js";
 
@@ -13,7 +13,7 @@ export interface DropzoneOptions {
 }
 
 export type DropzoneUploader = Pick<
-  Uploader<unknown, unknown>,
+  Uploader<unknown, unknown, UploadProof>,
   "add" | "getSnapshot" | "subscribe"
 >;
 

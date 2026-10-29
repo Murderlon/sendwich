@@ -44,7 +44,9 @@ export type {
   Transform,
   UploadError,
   UploadFile,
+  UploadHandle,
   UploadOptions,
+  UploadProof,
   UploadResult,
   Uploader,
   UploaderOptions,
@@ -71,7 +73,7 @@ interface LooseUploaderOptions {
   readonly sourceAccept?: readonly string[];
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
-    readonly files: readonly View[];
+    readonly files: readonly View<Json, "verified">[];
     readonly input: Json | undefined;
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
@@ -120,7 +122,7 @@ export const createClient = <R extends RouterTypes>(
     upload: (
       files: Iterable<File | DroppedFile>,
       batch: LooseOptions = {}
-    ): Promise<Outcome> =>
+    ): Promise<Outcome<Json, "verified">> =>
       Effect.runPromise(
         withSignal(
           Effect.scoped(
@@ -164,7 +166,7 @@ export const createClient = <R extends RouterTypes>(
         preview: uploader.preview ?? false,
       });
 
-      const store: StoreOptions = {
+      const store: StoreOptions<Json, "verified"> = {
         attempts,
         autoUpload: uploader.autoUpload ?? false,
         concurrency,

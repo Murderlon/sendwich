@@ -1,15 +1,16 @@
-import type { BoundUploader, Uploader } from "puppy/client";
+import type { BoundUploader, Uploader, UploadProof } from "puppy/client";
 
 export const createUploader = <
   Options extends readonly unknown[],
   Result,
   Meta,
+  Proof extends UploadProof,
 >(
   route: {
-    readonly uploader: (...options: Options) => Uploader<Result, Meta>;
+    readonly uploader: (...options: Options) => Uploader<Result, Meta, Proof>;
   },
   ...options: NoInfer<Options>
-): BoundUploader<Result, Meta> => {
+): BoundUploader<Result, Meta, Proof> => {
   const store = route.uploader(...options);
   let snapshot = $state.raw(store.getSnapshot());
 

@@ -1,4 +1,4 @@
-import type { BoundUploader, Uploader } from "puppy/client";
+import type { BoundUploader, Uploader, UploadProof } from "puppy/client";
 import type {
   Dropzone,
   DropzoneOptions,
@@ -44,21 +44,26 @@ export interface VueDropzone {
   readonly open: () => void;
 }
 
-export function useUploader<Arguments extends readonly unknown[], Result, Meta>(
+export function useUploader<
+  Arguments extends readonly unknown[],
+  Result,
+  Meta,
+  Proof extends UploadProof,
+>(
   route: {
-    readonly uploader: (...options: Arguments) => Uploader<Result, Meta>;
+    readonly uploader: (...options: Arguments) => Uploader<Result, Meta, Proof>;
   },
   ...options: VueArguments<Arguments>
-): BoundUploader<Result, Meta>;
+): BoundUploader<Result, Meta, Proof>;
 
 export function useUploader<Input>(
   route: {
     readonly uploader: (options: {
       readonly input: () => Input | undefined;
-    }) => Uploader<unknown, unknown>;
+    }) => Uploader<unknown, unknown, UploadProof>;
   },
   options: { readonly input?: MaybeRefOrGetter<Input> } = {}
-): BoundUploader<unknown, unknown> {
+): BoundUploader<unknown, unknown, UploadProof> {
   const store = route.uploader({
     ...options,
     input: () => toValue(options.input),
