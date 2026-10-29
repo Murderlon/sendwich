@@ -747,6 +747,26 @@ describe("httpUpload options", () => {
       { maxSize: "4 MB", url: endpoint },
       'puppy httpUpload options are not valid: "4 MB" is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).\n  at ["maxSize"]',
     ],
+    [
+      { result: 42, url: endpoint },
+      'puppy httpUpload options are not valid: Expected a function\n  at ["result"]',
+    ],
+    [
+      { fields: 42, url: endpoint },
+      'puppy httpUpload options are not valid: Expected a function\n  at ["fields"]',
+    ],
+    [
+      { errorMessage: 42, url: endpoint },
+      'puppy httpUpload options are not valid: Expected a function\n  at ["errorMessage"]',
+    ],
+    [
+      { headers: null, url: endpoint },
+      'puppy httpUpload options are not valid: Expected a function\n  at ["headers"]',
+    ],
+    [
+      { headers: { "x-count": 123 }, url: endpoint },
+      'puppy httpUpload options are not valid: Expected string\n  at ["headers"]["x-count"]\nExpected a function\n  at ["headers"]',
+    ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
     expect(() => httpUpload(options)).toThrow(new TypeError(message));
