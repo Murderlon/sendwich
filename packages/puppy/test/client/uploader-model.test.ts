@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { absurd } from "effect/Function";
+import { absurd, constUndefined } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -17,7 +17,8 @@ import { authorizeRequest, decodeJson } from "#protocol";
 import type { UploadFailure } from "../../src/client/failure.js";
 import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
-import type { Meta, Snapshot } from "../../src/client/lifecycle.js";
+import type { Snapshot } from "../../src/client/lifecycle.js";
+import type { JsonMeta } from "../../src/client/requests.js";
 import { puppyStrategy } from "../../src/client/requests.js";
 import { openUploader } from "../../src/client/store.js";
 import type { Reply, TransportPort } from "../../src/client/transport.js";
@@ -56,7 +57,7 @@ interface Sequence {
   readonly commands: readonly Command[];
 }
 
-type Status = Snapshot<Json, "verified">["files"][number]["status"];
+type Status = Snapshot<Json, JsonMeta, "verified">["files"][number]["status"];
 
 interface Added {
   readonly name: string;
@@ -443,7 +444,7 @@ const granted = (model: Model, post: Authorizing | undefined): Model => {
   };
 };
 
-const view = (snapshot: Snapshot<Json, "verified">) => ({
+const view = (snapshot: Snapshot<Json, JsonMeta, "verified">) => ({
   files: snapshot.files.map((file) => ({
     attempts: file.status === "failed" ? file.attempts : null,
     code: file.status === "failed" ? file.error.code : null,
@@ -626,7 +627,7 @@ const nextModel = (model: Model, step: Step, transform: boolean): Model => {
 };
 
 interface Harness {
-  readonly uploader: Uploader<Json, Meta>;
+  readonly uploader: Uploader<Json, JsonMeta>;
   readonly perform: (via: Via, action: () => void) => Effect.Effect<void>;
   readonly upload: () => void;
 }
@@ -804,7 +805,7 @@ const runSequence = ({ commands, held, transform }: Sequence) =>
       autoUpload: false,
       concurrency,
       ids: Ref.makeUnsafe(0),
-      input: undefined,
+      input: constUndefined,
       messages: defaultMessages,
       metaOf: () => ({}),
       strategy: puppyStrategy({

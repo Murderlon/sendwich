@@ -2,10 +2,9 @@ import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import type * as Result from "effect/Result";
 
-import type { FileRejection, Json, RouteConfig } from "#protocol";
+import type { FileRejection, RouteConfig } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
-import type { Meta } from "./lifecycle.js";
 import type { Identity, UploadProof } from "./types.js";
 
 export interface Policy {
@@ -23,23 +22,23 @@ export interface Plan<Done, Proof extends UploadProof> {
   ) => Effect.Effect<Completion<Done, Proof>, UploadFailure<Proof>>;
 }
 
-export interface PreparedFile {
+export interface PreparedFile<Meta> {
   readonly id: string;
   readonly file: File;
   readonly meta: Partial<Meta>;
   readonly relativePath: string | null;
 }
 
-export interface Batch {
-  readonly input: Json | undefined;
-  readonly files: readonly PreparedFile[];
+export interface Batch<Meta, Input> {
+  readonly input: Input;
+  readonly files: readonly PreparedFile<Meta>[];
 }
 
-export interface Strategy<Done, Proof extends UploadProof> {
+export interface Strategy<Done, Meta, Input, Proof extends UploadProof> {
   readonly known: Option.Option<Policy>;
   readonly loadPolicy: Effect.Effect<Policy, UploadFailure<Proof>>;
   readonly prepare: (
-    batch: Batch
+    batch: Batch<Meta, Input>
   ) => Effect.Effect<
     ReadonlyMap<string, Plan<Done, Proof>>,
     UploadFailure<Proof>

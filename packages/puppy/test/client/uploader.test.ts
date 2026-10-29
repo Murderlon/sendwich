@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { constUndefined } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -21,6 +22,7 @@ import type { Json } from "#protocol";
 import type { UploadFailure } from "../../src/client/failure.js";
 import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
+import type { JsonMeta } from "../../src/client/requests.js";
 import { puppyStrategy } from "../../src/client/requests.js";
 import type { StoreOptions } from "../../src/client/store.js";
 import { openUploader } from "../../src/client/store.js";
@@ -208,12 +210,12 @@ const grantOne = (request: Request) =>
 const storeOptions = (
   route: string,
   transport: TransportPort
-): StoreOptions<Json, "verified"> => ({
+): StoreOptions<Json, JsonMeta, Json | undefined, "verified"> => ({
   attempts: 3,
   autoUpload: false,
   concurrency: 3,
   ids: Ref.makeUnsafe(0),
-  input: undefined,
+  input: constUndefined,
   messages: defaultMessages,
   metaOf: () => ({}),
   strategy: puppyStrategy({

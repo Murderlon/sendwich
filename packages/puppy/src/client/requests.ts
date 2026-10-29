@@ -37,6 +37,8 @@ import type {
 import type { Reply, TransportPort } from "./transport.js";
 import type { ClientOptions, UploadError } from "./types.js";
 
+export type JsonMeta = Readonly<Record<string, Json>>;
+
 export interface CachedConfig {
   readonly etag: string;
   readonly config: RouteConfigJson;
@@ -272,7 +274,7 @@ const authorize = (
   endpoint: URL,
   route: string,
   input: Json | undefined,
-  files: readonly PreparedFile[],
+  files: readonly PreparedFile<JsonMeta>[],
   option: HeadersOption
 ): Effect.Effect<ReadonlyMap<string, PuppyPlan>, UploadFailure> =>
   Effect.gen(function* authorizeBatch() {
@@ -354,7 +356,7 @@ export const puppyStrategy = ({
   route,
   transport,
   url,
-}: PuppyOptions): Strategy<Json, "verified"> => {
+}: PuppyOptions): Strategy<Json, JsonMeta, Json | undefined, "verified"> => {
   const retries = retrying(attempts);
 
   const known =
@@ -393,26 +395,3 @@ export const puppyStrategy = ({
       ),
   };
 };
-
-const abortedBy = (signal: AbortSignal) =>
-  Effect.callback<never>((resume) => {
-    const abort = () => {
-      resume(Effect.die(signal.reason));
-    };
-
-    signal.addEventListener("abort", abort, { once: true });
-
-    if (signal.aborted) {
-      abort();
-    }
-
-    return Effect.sync(() => {
-      signal.removeEventListener("abort", abort);
-    });
-  });
-
-export const withSignal = <A, E, R>(
-  program: Effect.Effect<A, E, R>,
-  signal: AbortSignal | undefined
-): Effect.Effect<A, E, R> =>
-  signal === undefined ? program : Effect.raceFirst(abortedBy(signal), program);
