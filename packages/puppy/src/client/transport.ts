@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -27,10 +26,6 @@ export interface TransportPort {
   readonly send: (request: Request) => Effect.Effect<Reply, UploadFailure>;
   readonly upload: (upload: Upload) => Effect.Effect<Reply, UploadFailure>;
 }
-
-export class Transport extends Context.Service<Transport, TransportPort>()(
-  "puppy/client/Transport"
-) {}
 
 type Fetch = (request: Request) => Promise<Response>;
 

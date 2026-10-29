@@ -1,5 +1,6 @@
 import * as Data from "effect/Data";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 
 import type { UploadError } from "./types.js";
 
@@ -23,3 +24,9 @@ export const messageOf = (cause: unknown) =>
 
 export const serverFailure = (message: string) =>
   new UploadFailure({ error: { code: "server", message, retryable: false } });
+
+export const retrying = (attempts: number) => ({
+  schedule: Schedule.exponential("1 second"),
+  times: attempts - 1,
+  while: (failure: UploadFailure) => failure.error.retryable,
+});

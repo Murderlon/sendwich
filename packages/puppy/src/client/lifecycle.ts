@@ -4,14 +4,10 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
-import type {
-  CompletedResponse,
-  FileRejection,
-  Json,
-  RouteConfig,
-} from "#protocol";
-import { checkFile, lookupType } from "#protocol";
+import type { FileRejection, Json, RouteConfig } from "#protocol";
+import { lookupType } from "#protocol";
 
+import type { Completion, Plan, Policy } from "./strategy.js";
 import type {
   FileBase,
   Messages,
@@ -31,20 +27,15 @@ export type Snapshot = UploaderSnapshot<Json, Meta>;
 
 type Status = View["status"];
 
-export interface Grant {
-  readonly token: string;
-  readonly url: URL;
-}
-
 export interface Tracked {
   readonly view: View;
   readonly file: File;
-  readonly grant: Grant | null;
+  readonly plan: Plan | null;
   readonly started: number;
 }
 
 export interface State {
-  readonly config: RouteConfig | null;
+  readonly policy: Policy | null;
   readonly admitting: readonly string[];
   readonly files: readonly Tracked[];
   readonly rejections: readonly Rejection[];
@@ -63,15 +54,14 @@ export interface Incoming extends Added {
 
 export interface Started {
   readonly id: string;
-  readonly file: File;
-  readonly grant: Grant;
+  readonly plan: Plan;
 }
 
 export const initial: State = {
   admitting: [],
-  config: null,
   error: null,
   files: [],
+  policy: null,
   rejections: [],
 };
 
@@ -173,7 +163,7 @@ const moveTo =
   (status: "idle" | "preparing" | "queued" | "canceled") =>
   (tracked: Tracked): Tracked => ({
     ...tracked,
-    grant: null,
+    plan: null,
     view: { ...baseOf(tracked.view), status },
   });
 
@@ -200,7 +190,7 @@ export const failAdd = (
 export const admit = (
   state: State,
   token: string,
-  config: RouteConfig,
+  policy: Policy,
   messages: Messages,
   incoming: readonly Incoming[],
   checkNow: boolean
@@ -209,9 +199,11 @@ export const admit = (
     return state;
   }
 
+  const { config } = policy;
+
   const [passed, refused] = checkNow
     ? Array.partition(incoming, (entry) =>
-        Result.mapError(checkFile(config, entry.file), (rejection) =>
+        Result.mapError(policy.check(entry.file), (rejection) =>
           rejectionOf(config, messages, entry, rejection)
         ).pipe(Result.map(() => entry))
       )
@@ -243,7 +235,7 @@ export const admit = (
       ...(replace ? [] : state.files),
       ...accepted.map(({ file, id, meta, relativePath }): Tracked => ({
         file,
-        grant: null,
+        plan: null,
         started: 0,
         view: {
           id,
@@ -263,7 +255,7 @@ export const admit = (
 
 export const prepared = (
   state: State,
-  config: RouteConfig,
+  policy: Policy,
   messages: Messages,
   id: string,
   file: File
@@ -273,13 +265,13 @@ export const prepared = (
     {
       onNone: () => state,
       onSome: (target) =>
-        Result.match(checkFile(config, file), {
+        Result.match(policy.check(file), {
           onFailure: (rejection) => ({
             ...state,
             files: state.files.filter((tracked) => tracked !== target),
             rejections: [
               ...state.rejections,
-              rejectionOf(config, messages, { file, id }, rejection),
+              rejectionOf(policy.config, messages, { file, id }, rejection),
             ],
           }),
           onSuccess: () =>
@@ -319,7 +311,7 @@ export const queue = (state: State, ids: ReadonlySet<string>): State => {
 export const unqueue = (state: State, ids: ReadonlySet<string>): State =>
   edit(
     state,
-    (tracked) => among(ids, ["queued"])(tracked) && tracked.grant === null,
+    (tracked) => among(ids, ["queued"])(tracked) && tracked.plan === null,
     moveTo("idle")
   );
 
@@ -329,16 +321,16 @@ export const refuseBatch = (
   error: UploadError
 ): State => ({ ...unqueue(state, ids), error });
 
-export const granted = (
+export const planned = (
   state: State,
-  grants: ReadonlyMap<string, Grant>
+  plans: ReadonlyMap<string, Plan>
 ): State =>
   edit(
     state,
     (tracked) =>
-      among(new Set(grants.keys()), ["queued"])(tracked) &&
-      tracked.grant === null,
-    (tracked) => ({ ...tracked, grant: grants.get(tracked.view.id) ?? null })
+      among(new Set(plans.keys()), ["queued"])(tracked) &&
+      tracked.plan === null,
+    (tracked) => ({ ...tracked, plan: plans.get(tracked.view.id) ?? null })
   );
 
 const progressAt = (
@@ -371,7 +363,7 @@ export const pump = (
 
   const starting = new Set(
     state.files
-      .filter(({ grant, view }) => view.status === "queued" && grant !== null)
+      .filter(({ plan, view }) => view.status === "queued" && plan !== null)
       .slice(0, Math.max(0, concurrency - uploading))
   );
 
@@ -389,8 +381,8 @@ export const pump = (
         },
       })
     ),
-    [...starting].flatMap(({ file, grant, view }) =>
-      grant === null ? [] : [{ file, grant, id: view.id }]
+    [...starting].flatMap(({ plan, view }) =>
+      plan === null ? [] : [{ id: view.id, plan }]
     ),
   ];
 };
@@ -419,14 +411,10 @@ export const progressed = (
     })
   );
 
-export const complete = (
-  state: State,
-  id: string,
-  done: CompletedResponse
-): State =>
+export const complete = (state: State, id: string, done: Completion): State =>
   edit(state, among(new Set([id]), ["uploading"]), (tracked) => ({
     ...tracked,
-    grant: null,
+    plan: null,
     view: {
       ...baseOf(tracked.view),
       key: done.key,
@@ -445,7 +433,7 @@ export const fail = (
 ): State =>
   edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
     ...tracked,
-    grant: null,
+    plan: null,
     view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
   }));
 
@@ -505,10 +493,10 @@ export const failBatch = (state: State, error: UploadError): State => ({
   error,
 });
 
-export const configured = (state: State, config: RouteConfig): State => ({
+export const configured = (state: State, policy: Policy): State => ({
   ...state,
-  config,
   error: null,
+  policy,
 });
 
 export const reset = (state: State): State =>
@@ -517,7 +505,7 @@ export const reset = (state: State): State =>
   state.error === null &&
   state.admitting.length === 0
     ? state
-    : { ...initial, config: state.config };
+    : { ...initial, policy: state.policy };
 
 interface Share {
   readonly loaded: number;
@@ -588,8 +576,11 @@ const statusOf = (views: readonly View[]): Snapshot["status"] => {
     : "complete";
 };
 
+const configOf = (state: State): RouteConfig | null =>
+  state.policy?.config ?? null;
+
 export const sameView = (left: State, right: State) =>
-  left.config === right.config &&
+  left.policy === right.policy &&
   left.files === right.files &&
   left.rejections === right.rejections &&
   left.error === right.error;
@@ -603,11 +594,13 @@ const acceptOf = (
     return sourceAccept;
   }
 
-  if (previous !== null && previous.config === state.config) {
+  const config = configOf(state);
+
+  if (previous !== null && previous.config === config) {
     return previous.accept;
   }
 
-  return state.config?.accept.map(({ pattern }) => pattern) ?? [];
+  return config?.accept.map(({ pattern }) => pattern) ?? [];
 };
 
 export const snapshotOf = (
@@ -620,7 +613,7 @@ export const snapshotOf = (
 
   return {
     accept: acceptOf(state, sourceAccept, previous),
-    config: state.config,
+    config: configOf(state),
     error: state.error,
     files,
     progress:

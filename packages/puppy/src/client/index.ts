@@ -9,10 +9,10 @@ import type { Json } from "#protocol";
 import type { Meta, View } from "./lifecycle.js";
 import { addedOf, defaultMessages } from "./lifecycle.js";
 import type { CachedConfig } from "./requests.js";
-import { withSignal } from "./requests.js";
+import { puppyStrategy, withSignal } from "./requests.js";
 import type { Outcome, StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
-import { Transport, transportFor } from "./transport.js";
+import { transportFor } from "./transport.js";
 import type {
   Client,
   ClientOptions,
@@ -128,17 +128,21 @@ export const createClient = <R extends RouterTypes>(
               const store = yield* openStore({
                 attempts: 1,
                 autoUpload: false,
-                cache,
                 concurrency: 3,
-                config: undefined,
-                headers: options.headers,
                 ids,
                 input: batch.input,
                 messages,
                 metaOf: batch.meta ?? noMeta,
-                route,
+                strategy: puppyStrategy({
+                  attempts: 1,
+                  cache,
+                  config: undefined,
+                  headers: options.headers,
+                  route,
+                  transport,
+                  url,
+                }),
                 transforms: [],
-                url,
               });
 
               if (batch.onProgress !== undefined) {
@@ -149,7 +153,7 @@ export const createClient = <R extends RouterTypes>(
 
               return yield* store.upload;
             })
-          ).pipe(Effect.orDie, Effect.provideService(Transport, transport)),
+          ).pipe(Effect.orDie),
           batch.signal
         )
       ),
@@ -163,10 +167,7 @@ export const createClient = <R extends RouterTypes>(
       const store: StoreOptions = {
         attempts,
         autoUpload: uploader.autoUpload ?? false,
-        cache,
         concurrency,
-        config: uploader.config,
-        headers: options.headers,
         ids,
         input: uploader.input,
         messages,
@@ -175,16 +176,21 @@ export const createClient = <R extends RouterTypes>(
         onBeforeUpload: uploader.onBeforeUpload,
         onFileComplete: uploader.onFileComplete,
         preview,
-        route,
         sourceAccept: uploader.sourceAccept,
+        strategy: puppyStrategy({
+          attempts,
+          cache,
+          config: uploader.config,
+          headers: options.headers,
+          route,
+          transport,
+          url,
+        }),
         transforms:
           uploader.transform === undefined ? [] : [uploader.transform].flat(),
-        url,
       };
 
-      return Effect.runSync(
-        openUploader(store).pipe(Effect.provideService(Transport, transport))
-      );
+      return Effect.runSync(openUploader(store));
     },
   });
 

@@ -19,10 +19,15 @@ import { expectTypeOf, vi } from "vitest";
 import type { UploadFailure } from "../../src/client/failure.js";
 import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
+import { puppyStrategy } from "../../src/client/requests.js";
 import type { StoreOptions } from "../../src/client/store.js";
 import { openUploader } from "../../src/client/store.js";
-import type { Reply, Upload } from "../../src/client/transport.js";
-import { Transport, transportFor } from "../../src/client/transport.js";
+import type {
+  Reply,
+  TransportPort,
+  Upload,
+} from "../../src/client/transport.js";
+import { transportFor } from "../../src/client/transport.js";
 import { endpoint, jpeg, png, pngFile, secret } from "./fixtures.js";
 
 interface Context {
@@ -198,19 +203,27 @@ const grantOne = (request: Request) =>
     ),
   });
 
-const storeOptions = (route: string): StoreOptions => ({
+const storeOptions = (
+  route: string,
+  transport: TransportPort
+): StoreOptions => ({
   attempts: 3,
   autoUpload: false,
-  cache: Ref.makeUnsafe(Option.none()),
   concurrency: 3,
-  config: undefined,
   ids: Ref.makeUnsafe(0),
   input: undefined,
   messages: defaultMessages,
   metaOf: () => ({}),
-  route,
+  strategy: puppyStrategy({
+    attempts: 3,
+    cache: Ref.makeUnsafe(Option.none()),
+    config: undefined,
+    headers: undefined,
+    route,
+    transport,
+    url: endpoint,
+  }),
   transforms: [],
-  url: endpoint,
 });
 
 describe("upload.<route>.uploader", () => {
@@ -497,8 +510,8 @@ describe("upload.<route>.uploader", () => {
           return forward(request);
         });
 
-        const uploader = yield* openUploader(storeOptions("gallery")).pipe(
-          Effect.provideService(Transport, transportFor(fetch))
+        const uploader = yield* openUploader(
+          storeOptions("gallery", transportFor(fetch))
         );
 
         uploader.add([pngFile("a.png")]);
@@ -700,8 +713,8 @@ describe("upload.<route>.uploader", () => {
       const puts: Upload[] = [];
       const done = yield* Deferred.make<Reply, UploadFailure>();
 
-      const uploader = yield* openUploader(storeOptions("gallery")).pipe(
-        Effect.provideService(Transport, {
+      const uploader = yield* openUploader(
+        storeOptions("gallery", {
           send: grantOne,
           upload: (put) =>
             Effect.sync(() => puts.push(put)).pipe(
@@ -1531,8 +1544,8 @@ describe("upload.<route>.uploader", () => {
           readonly done: Deferred.Deferred<Reply, UploadFailure>;
         }[] = [];
 
-        const uploader = yield* openUploader(storeOptions("gallery")).pipe(
-          Effect.provideService(Transport, {
+        const uploader = yield* openUploader(
+          storeOptions("gallery", {
             send: grantOne,
             upload: (put) =>
               Effect.gen(function* holdPut() {

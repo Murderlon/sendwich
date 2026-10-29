@@ -6,22 +6,35 @@ import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import type { ErrorData } from "puppy/server";
 
-import type { Json, RouteConfigJson, WireError } from "#protocol";
+import type { Json, RouteConfig, RouteConfigJson, WireError } from "#protocol";
 import {
   authorizeResponse,
+  checkFile,
+  completedResponse,
   decodeJson,
   routeConfigJson,
   routeParam,
+  tokenHeader,
   wireError,
 } from "#protocol";
 
-import { messageOf, serverFailure, UploadFailure } from "./failure.js";
-import type { Grant, Tracked } from "./lifecycle.js";
-import type { Reply } from "./transport.js";
-import { Transport } from "./transport.js";
+import {
+  messageOf,
+  retrying,
+  serverFailure,
+  UploadFailure,
+} from "./failure.js";
+import type {
+  Completion,
+  Plan,
+  Policy,
+  PreparedFile,
+  Strategy,
+} from "./strategy.js";
+import type { Reply, TransportPort } from "./transport.js";
 import type { ClientOptions, UploadError } from "./types.js";
 
 export interface CachedConfig {
@@ -100,7 +113,7 @@ const platformError = (reply: Reply, method: Method): UploadError => {
   };
 };
 
-export const read = <A, I>(
+const read = <A, I>(
   schema: Schema.Codec<A, I>,
   reply: Reply,
   method: Method
@@ -155,7 +168,7 @@ const headersWith = (
     )
   );
 
-export const endpointOf = (url: string) =>
+const endpointOf = (url: string) =>
   Effect.try({
     catch: () =>
       serverFailure(
@@ -175,14 +188,19 @@ export const endpointOf = (url: string) =>
     },
   });
 
-export const fetchConfig = (
+const policyOf = (config: RouteConfig): Policy => ({
+  check: (file) => Result.flatMap(checkFile(config, file), () => Result.void),
+  config,
+});
+
+const fetchConfig = (
+  transport: TransportPort,
   cache: Ref.Ref<Option.Option<CachedConfig>>,
   endpoint: URL,
   route: string,
   option: HeadersOption
 ) =>
   Effect.gen(function* fetchRouteConfig() {
-    const transport = yield* Transport;
     const cached = yield* Ref.get(cache);
 
     const headers = yield* headersWith(
@@ -214,16 +232,41 @@ export const fetchConfig = (
     );
   });
 
-export const authorize = (
+const planOf = (
+  transport: TransportPort,
+  file: File,
+  token: string,
+  url: URL
+): Plan => ({
+  run: (onLoaded) =>
+    transport
+      .upload({
+        body: file,
+        headers: { [tokenHeader]: token },
+        method: "PUT",
+        onLoaded,
+        url,
+      })
+      .pipe(
+        Effect.flatMap((reply) => read(completedResponse, reply, "PUT")),
+        Effect.map(({ key, ref, result, url: fileUrl }): Completion => ({
+          key,
+          ref,
+          result,
+          url: fileUrl,
+        }))
+      ),
+});
+
+const authorize = (
+  transport: TransportPort,
   endpoint: URL,
   route: string,
   input: Json | undefined,
-  files: readonly Tracked[],
+  files: readonly PreparedFile[],
   option: HeadersOption
-): Effect.Effect<ReadonlyMap<string, Grant>, UploadFailure, Transport> =>
+): Effect.Effect<ReadonlyMap<string, Plan>, UploadFailure> =>
   Effect.gen(function* authorizeBatch() {
-    const transport = yield* Transport;
-
     const body = yield* Effect.try({
       catch: () =>
         serverFailure(
@@ -231,12 +274,12 @@ export const authorize = (
         ),
       try: () =>
         JSON.stringify({
-          files: files.map(({ view }) => ({
-            meta: view.meta,
-            name: view.name,
-            relativePath: view.relativePath,
-            size: view.size,
-            type: view.type,
+          files: files.map(({ file, meta, relativePath }) => ({
+            meta,
+            name: file.name,
+            relativePath,
+            size: file.size,
+            type: file.type,
           })),
           input,
         }),
@@ -263,25 +306,84 @@ export const authorize = (
       );
     }
 
-    const targets = yield* Effect.all(
-      granted.files.map((grant) =>
+    const plans = yield* Effect.all(
+      Array.zipWith(files, granted.files, ({ file }, grant) =>
         Effect.try({
           catch: () =>
             serverFailure(
               `The upload endpoint authorized an upload target puppy cannot read: "${grant.target.url}". Check that the url points at the puppy router.`
             ),
-          try: (): Grant => ({
-            token: grant.token,
-            url: new URL(grant.target.url, endpoint),
-          }),
+          try: () =>
+            planOf(
+              transport,
+              file,
+              grant.token,
+              new URL(grant.target.url, endpoint)
+            ),
         })
       )
     );
 
-    return new Map(
-      Array.zipWith(files, targets, ({ view }, grant) => [view.id, grant])
-    );
+    return new Map(Array.zipWith(files, plans, ({ id }, plan) => [id, plan]));
   });
+
+export interface PuppyOptions {
+  readonly url: string;
+  readonly route: string;
+  readonly cache: Ref.Ref<Option.Option<CachedConfig>>;
+  readonly headers: HeadersOption;
+  readonly config: unknown;
+  readonly attempts: number;
+  readonly transport: TransportPort;
+}
+
+export const puppyStrategy = ({
+  attempts,
+  cache,
+  config,
+  headers,
+  route,
+  transport,
+  url,
+}: PuppyOptions): Strategy => {
+  const retries = retrying(attempts);
+
+  const known =
+    config === undefined
+      ? Option.none<Policy>()
+      : Schema.decodeUnknownOption(routeConfigJson)({ [route]: config }).pipe(
+          Option.flatMap(Record.get(route)),
+          Option.map(policyOf)
+        );
+
+  return {
+    known,
+    loadPolicy:
+      config === undefined
+        ? endpointOf(url).pipe(
+            Effect.flatMap((endpoint) =>
+              fetchConfig(transport, cache, endpoint, route, headers)
+            ),
+            Effect.map(policyOf),
+            Effect.retry(retries)
+          )
+        : Effect.fromOption(known).pipe(
+            Effect.mapError(() =>
+              serverFailure(
+                `The config option for "${route}" is not a puppy route config. Pass routeConfig(router).${route} from the server.`
+              )
+            )
+          ),
+    prepare: ({ files, input }) =>
+      endpointOf(url).pipe(
+        Effect.flatMap((endpoint) =>
+          authorize(transport, endpoint, route, input, files, headers).pipe(
+            Effect.retry(retries)
+          )
+        )
+      ),
+  };
+};
 
 const abortedBy = (signal: AbortSignal) =>
   Effect.callback<never>((resume) => {

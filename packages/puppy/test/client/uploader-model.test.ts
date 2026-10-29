@@ -18,9 +18,9 @@ import type { UploadFailure } from "../../src/client/failure.js";
 import { networkFailure } from "../../src/client/failure.js";
 import { defaultMessages } from "../../src/client/lifecycle.js";
 import type { Meta, Snapshot } from "../../src/client/lifecycle.js";
+import { puppyStrategy } from "../../src/client/requests.js";
 import { openUploader } from "../../src/client/store.js";
 import type { Reply, TransportPort } from "../../src/client/transport.js";
-import { Transport } from "../../src/client/transport.js";
 import type { Transform, Uploader } from "../../src/client/types.js";
 import { endpoint, png } from "./fixtures.js";
 
@@ -802,17 +802,22 @@ const runSequence = ({ commands, held, transform }: Sequence) =>
     const uploader = yield* openUploader({
       attempts,
       autoUpload: false,
-      cache: Ref.makeUnsafe(Option.none()),
       concurrency,
-      config: undefined,
       ids: Ref.makeUnsafe(0),
       input: undefined,
       messages: defaultMessages,
       metaOf: () => ({}),
-      route: "gallery",
+      strategy: puppyStrategy({
+        attempts,
+        cache: Ref.makeUnsafe(Option.none()),
+        config: undefined,
+        headers: undefined,
+        route: "gallery",
+        transport: server.port,
+        url: endpoint,
+      }),
       transforms: transform ? [server.transform] : [],
-      url: endpoint,
-    }).pipe(Effect.provideService(Transport, server.port));
+    });
 
     let armed: (() => void) | null = null;
     let touches = 0;

@@ -8,20 +8,16 @@ import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
-import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { CompletedResponse, Json, RouteConfig } from "#protocol";
-import { completedResponse, routeConfigJson, tokenHeader } from "#protocol";
+import type { Json } from "#protocol";
 
-import { messageOf, serverFailure, UploadFailure } from "./failure.js";
+import { messageOf, retrying, UploadFailure } from "./failure.js";
 import type {
   Added,
   Incoming,
@@ -43,9 +39,9 @@ import {
   failAdd,
   failBatch,
   forget,
-  granted,
   initial,
   pend,
+  planned,
   prepared,
   previewed,
   previewsOf,
@@ -61,9 +57,7 @@ import {
   snapshotOf,
   unqueue,
 } from "./lifecycle.js";
-import type { CachedConfig, HeadersOption } from "./requests.js";
-import { authorize, endpointOf, fetchConfig, read } from "./requests.js";
-import { Transport } from "./transport.js";
+import type { Completion, Policy, Strategy } from "./strategy.js";
 import type {
   CompletedFile,
   Messages,
@@ -76,13 +70,9 @@ import type {
 export type Outcome = UploadResult<Json, Meta>;
 
 export interface StoreOptions {
-  readonly url: string;
-  readonly route: string;
-  readonly cache: Ref.Ref<Option.Option<CachedConfig>>;
-  readonly headers?: HeadersOption;
+  readonly strategy: Strategy;
   readonly ids: Ref.Ref<number>;
   readonly messages: Messages;
-  readonly config: unknown;
   readonly input: Json | undefined | (() => Json | undefined);
   readonly autoUpload: boolean;
   readonly concurrency: number;
@@ -128,7 +118,7 @@ interface Previewing {
 }
 
 interface Sent {
-  readonly outcome: Result.Result<CompletedResponse, UploadFailure>;
+  readonly outcome: Result.Result<Completion, UploadFailure>;
   readonly tries: number;
 }
 
@@ -190,43 +180,25 @@ const outcomeOf = (snapshot: Snapshot): Outcome => ({
 export const openStore = Effect.fnUntraced(function* openStore(
   options: StoreOptions
 ) {
-  const transport = yield* Transport;
+  const { strategy } = options;
   const sourceAccept = options.sourceAccept ?? null;
   const listeners = new Set<Listener>();
   const loaded = new Map<string, number>();
   const adds = yield* Ref.make(0);
-  const configLock = yield* Semaphore.make(1);
+  const policyLock = yield* Semaphore.make(1);
   const admission = yield* Semaphore.make(1);
 
-  const givenConfig = Schema.decodeUnknownEffect(routeConfigJson)({
-    [options.route]: options.config,
-  }).pipe(
-    Effect.flatMap((all) => Effect.fromOption(Record.get(all, options.route))),
-    Effect.mapError(() =>
-      serverFailure(
-        `The config option for "${options.route}" is not a puppy route config. Pass routeConfig(router).${options.route} from the server.`
-      )
-    )
-  );
-
-  const start: State =
-    options.config === undefined
-      ? initial
-      : {
-          ...initial,
-          config: Option.getOrNull(yield* Effect.option(givenConfig)),
-        };
+  const start: State = Option.match(strategy.known, {
+    onNone: () => initial,
+    onSome: (policy) => ({ ...initial, policy }),
+  });
 
   const held = yield* SubscriptionRef.make<Held>({
     snapshot: snapshotOf(start, null, sourceAccept),
     state: start,
   });
 
-  const policy = {
-    schedule: Schedule.exponential("1 second"),
-    times: options.attempts - 1,
-    while: (failure: UploadFailure) => failure.error.retryable,
-  };
+  const retries = retrying(options.attempts);
 
   const current = () => SubscriptionRef.getUnsafe(held);
 
@@ -342,24 +314,17 @@ export const openStore = Effect.fnUntraced(function* openStore(
     Effect.forever
   );
 
-  const putOnce = ({ file, grant, id }: Started) =>
-    Effect.gen(function* putFile() {
+  const runPlan = ({ id, plan }: Started) =>
+    Effect.gen(function* runFilePlan() {
       const attempts = yield* Ref.make(0);
 
       const outcome = yield* Ref.update(attempts, (count) => count + 1).pipe(
         Effect.andThen(
-          transport.upload({
-            body: file,
-            headers: { [tokenHeader]: grant.token },
-            method: "PUT",
-            onLoaded: (bytes) => {
-              loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
-            },
-            url: grant.url,
+          plan.run((bytes) => {
+            loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
           })
         ),
-        Effect.flatMap((reply) => read(completedResponse, reply, "PUT")),
-        Effect.retry(policy),
+        Effect.retry(retries),
         Effect.result
       );
 
@@ -393,12 +358,12 @@ export const openStore = Effect.fnUntraced(function* openStore(
   const send = (started: Started) =>
     Effect.suspend(() =>
       current().state.files.some(
-        ({ grant, view }) =>
+        ({ plan, view }) =>
           view.id === started.id &&
           view.status === "uploading" &&
-          grant === started.grant
+          plan === started.plan
       )
-        ? putOnce(started).pipe(
+        ? runPlan(started).pipe(
             Effect.raceFirst(flushProgress),
             Effect.flatMap((sent) => settle(started.id, sent))
           )
@@ -415,27 +380,17 @@ export const openStore = Effect.fnUntraced(function* openStore(
     )
   );
 
-  const sourceConfig =
-    options.config === undefined
-      ? endpointOf(options.url).pipe(
-          Effect.flatMap((endpoint) =>
-            fetchConfig(options.cache, endpoint, options.route, options.headers)
-          ),
-          Effect.retry(policy)
-        )
-      : givenConfig;
-
-  const loadConfig = configLock.withPermits(1)(
+  const loadPolicy = policyLock.withPermits(1)(
     Effect.suspend(() => {
-      const { config } = current().state;
+      const { policy } = current().state;
 
-      return config === null
-        ? sourceConfig.pipe(
-            Effect.tap((sourced) =>
-              commit((state) => configured(state, sourced))
+      return policy === null
+        ? strategy.loadPolicy.pipe(
+            Effect.tap((loadedPolicy) =>
+              commit((state) => configured(state, loadedPolicy))
             )
           )
-        : Effect.succeed(config);
+        : Effect.succeed(policy);
     })
   );
 
@@ -458,14 +413,14 @@ export const openStore = Effect.fnUntraced(function* openStore(
       return file;
     });
 
-  const prepare = (id: string, source: File, config: RouteConfig) =>
+  const prepare = (id: string, source: File, policy: Policy) =>
     transformed(source).pipe(
       Effect.matchEffect({
         onFailure: ({ error }) =>
           commit((state) => fail(state, id, error, 0), id),
         onSuccess: (file) =>
           commit(
-            (state) => prepared(state, config, options.messages, id, file),
+            (state) => prepared(state, policy, options.messages, id, file),
             id
           ),
       })
@@ -555,23 +510,23 @@ export const openStore = Effect.fnUntraced(function* openStore(
         yield* commit((state) => unqueue(state, ids));
       }
 
-      const sending = current().state.files.filter(
-        ({ grant, view }) =>
-          ids.has(view.id) && view.status === "queued" && grant === null
+      const sending = current().state.files.flatMap(({ file, plan, view }) =>
+        ids.has(view.id) && view.status === "queued" && plan === null
+          ? [
+              {
+                file,
+                id: view.id,
+                meta: view.meta,
+                relativePath: view.relativePath,
+              },
+            ]
+          : []
       );
 
       if (sending.length > 0) {
-        const endpoint = yield* endpointOf(options.url);
+        const plans = yield* strategy.prepare({ files: sending, input });
 
-        const grants = yield* authorize(
-          endpoint,
-          options.route,
-          input,
-          sending,
-          options.headers
-        ).pipe(Effect.retry(policy));
-
-        yield* commit((state) => granted(state, grants));
+        yield* commit((state) => planned(state, plans));
       }
     }).pipe(
       Effect.catchTag("UploadFailure", ({ error }) =>
@@ -617,7 +572,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
 
   const admitFiles = (token: string, files: readonly Added[]) =>
     Effect.gen(function* admitIncoming() {
-      const config = yield* loadConfig;
+      const policy = yield* loadPolicy;
 
       const picked = yield* Effect.sync(() =>
         files.flatMap(({ file, relativePath }) => {
@@ -648,7 +603,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
           admit(
             state,
             token,
-            config,
+            policy,
             options.messages,
             incoming,
             options.transforms.length === 0
@@ -656,7 +611,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
         token
       );
 
-      return { added: new Set(incoming.map(({ id }) => id)), config };
+      return { added: new Set(incoming.map(({ id }) => id)), policy };
     }).pipe(
       Effect.tapError(({ error }) =>
         commit((state) => failAdd(state, token, error), token)
@@ -680,7 +635,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
         return;
       }
 
-      const { added, config } = admitted.value;
+      const { added, policy } = admitted.value;
 
       if (preview !== false) {
         yield* Queue.offerAll(
@@ -699,7 +654,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
         );
 
         if (target !== undefined) {
-          yield* FiberMap.run(jobs, id, prepare(id, target.file, config)).pipe(
+          yield* FiberMap.run(jobs, id, prepare(id, target.file, policy)).pipe(
             Effect.flatMap(Fiber.await)
           );
         }
@@ -750,7 +705,7 @@ export const openStore = Effect.fnUntraced(function* openStore(
     add,
     command: (transition: (state: State) => State) => commit(transition),
     listeners,
-    prefetch: loadConfig.pipe(
+    prefetch: loadPolicy.pipe(
       Effect.catchTag("UploadFailure", ({ error }) =>
         commit((state) => failBatch(state, error))
       ),
@@ -768,10 +723,10 @@ export const openUploader = Effect.fnUntraced(function* openUploader(
   const scope = yield* Scope.make();
   const store = yield* openStore(options).pipe(Scope.provide(scope));
   const commands = yield* FiberSet.make().pipe(Scope.provide(scope));
-  const services = yield* Effect.context<Transport>();
+  const services = yield* Effect.context();
   let destroyed = false;
 
-  const run = (effect: Effect.Effect<unknown, never, Transport>) => {
+  const run = (effect: Effect.Effect<unknown>) => {
     if (!destroyed) {
       Effect.runForkWith(services)(FiberSet.run(commands, effect));
     }
