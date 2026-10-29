@@ -1,7 +1,23 @@
-import { uploadRouter } from "#lib/server/uploads.js";
-
 import type { RequestHandler } from "./$types.js";
 
-// oxlint-disable-next-line typescript/promise-function-async -- SvelteKit awaits the handler's Promise, and the router already returns one
-export const fallback: RequestHandler = ({ request }) =>
-  uploadRouter.fetch(request, { context: () => null });
+// @effect-diagnostics-next-line asyncFunction:off -- SvelteKit request handlers are async functions
+export const POST: RequestHandler = async ({ request }) => {
+  const form = await request.formData();
+  const file = form.get("file");
+
+  if (!(file instanceof File)) {
+    return Response.json(
+      { message: "Send the upload as the file field of a multipart body." },
+      { status: 400 }
+    );
+  }
+
+  return Response.json({
+    caption: form.get("caption"),
+    // @effect-diagnostics-next-line cryptoRandomUUID:off -- the example backend is plain app code that names each received file
+    id: crypto.randomUUID(),
+    name: file.name,
+    size: file.size,
+    ticketId: form.get("ticketId"),
+  });
+};

@@ -2,25 +2,18 @@
 
 import { useDropzone, useUploader } from "@puppy/react";
 import { resizeImage } from "puppy/image";
-import type { RouterConfig } from "puppy/server";
 
-import { upload } from "../lib/upload";
-import type { UploadRouter } from "../server/uploads";
+import { avatar } from "../lib/upload";
 
-export const AvatarField = ({
-  config,
-}: {
-  readonly config: RouterConfig<UploadRouter>["avatar"];
-}) => {
-  const avatar = useUploader(upload.avatar, {
+export const AvatarField = () => {
+  const uploader = useUploader(avatar, {
     autoUpload: true,
-    config,
     preview: true,
     transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
   });
 
-  const dz = useDropzone(avatar, { paste: true, required: true });
-  const [file] = avatar.files;
+  const dz = useDropzone(uploader, { paste: true });
+  const [file] = uploader.files;
   const preview = file?.preview ?? null;
 
   return (
@@ -40,23 +33,20 @@ export const AvatarField = ({
         <button
           type="button"
           onClick={() => {
-            avatar.retry(file.id);
+            uploader.retry(file.id);
           }}
         >
           Retry
         </button>
       )}
-      {avatar.rejections.map((rejection) => (
+      {file?.status === "complete" && (
+        <p id="saved-avatar">Uploaded: {JSON.stringify(file.result)}</p>
+      )}
+      {uploader.rejections.map((rejection) => (
         <p key={rejection.id} role="alert">
           {rejection.message}
         </p>
       ))}
-      {avatar.refs.map((ref) => (
-        <input key={ref} type="hidden" name="avatar" value={ref} />
-      ))}
-      <button type="submit" disabled={avatar.status === "busy"}>
-        Save
-      </button>
     </>
   );
 };

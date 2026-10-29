@@ -7,7 +7,6 @@ import type {
   Uploader,
   UploadResult,
 } from "puppy/client";
-import type { ErrorData } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Photo {
@@ -35,14 +34,14 @@ declare const albums: UploadHandle<Photo, Caption, Album, "unverified">;
 const url = "https://api.example.com/photos";
 
 describe("proof", () => {
-  it("gives a verified file a string key and ref and the app's ErrorData", () => {
+  it("gives a verified file a string key and ref and unknown error data", () => {
     expectTypeOf<
       CompletedFile<Photo, Caption>["key"]
     >().toEqualTypeOf<string>();
     expectTypeOf<
       CompletedFile<Photo, Caption>["ref"]
     >().toEqualTypeOf<string>();
-    expectTypeOf<DataOf<UploadError>>().toEqualTypeOf<ErrorData>();
+    expectTypeOf<DataOf<UploadError>>().toBeUnknown();
   });
 
   it("gives an unverified file null identity and unknown error data, through the uploader and the one-shot result", () => {
@@ -53,9 +52,7 @@ describe("proof", () => {
     expectTypeOf<Completed["key"]>().toEqualTypeOf<null>();
     expectTypeOf<Completed["ref"]>().toEqualTypeOf<null>();
     expectTypeOf<Completed["url"]>().toEqualTypeOf<null>();
-    expectTypeOf<
-      DataOf<FailedFile<Caption, "unverified">["error"]>
-    >().toBeUnknown();
+    expectTypeOf<DataOf<FailedFile<Caption>["error"]>>().toBeUnknown();
     expectTypeOf<ReturnType<typeof unverified.uploader>>().toEqualTypeOf<
       Uploader<Photo, Caption, "unverified">
     >();

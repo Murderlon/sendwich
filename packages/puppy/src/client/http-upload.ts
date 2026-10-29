@@ -23,7 +23,7 @@ import type {
   UploadHandle,
 } from "./types.js";
 
-type Unverified = UploadFailure<"unverified">;
+type Unverified = UploadFailure;
 
 type Fields = Readonly<Record<string, string>>;
 
@@ -104,7 +104,7 @@ const matches = (pattern: string, file: File) => {
     : type === pattern;
 };
 
-const failure = (error: UploadError<"unverified">): Unverified =>
+const failure = (error: UploadError): Unverified =>
   new UploadFailure({ error });
 
 const textRecord = Schema.decodeUnknownEffect(
@@ -141,12 +141,12 @@ const recordFrom = <Meta, Input>(
   );
 
 const fieldsProblem = (detail: string) =>
-  serverFailure<"unverified">(
+  serverFailure(
     `puppy/client could not build the form fields from the fields option of httpUpload: ${detail}. Return an object of field names to string values.`
   );
 
 const headersProblem = (detail: string) =>
-  serverFailure<"unverified">(
+  serverFailure(
     `puppy/client could not build request headers from the headers option of httpUpload: ${detail}. Return an object of header names to string values.`
   );
 
@@ -185,11 +185,7 @@ const named = (data: Json): Option.Option<string> => {
     : Option.none();
 };
 
-const refusalOf = (
-  status: number,
-  data: Json,
-  place: string
-): UploadError<"unverified"> => {
+const refusalOf = (status: number, data: Json, place: string): UploadError => {
   const said = (sentence: string) => `The upload endpoint ${place} ${sentence}`;
 
   switch (status) {
@@ -327,7 +323,7 @@ export const httpUpload = <
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and result may answer with a value or a Promise
           () => result(responseOf(reply)),
           (detail) =>
-            serverFailure<"unverified">(
+            serverFailure(
               `The upload endpoint ${placeOf(url)} answered ${reply.status}, and the result option of httpUpload threw: ${detail}. Make result return the value for this response.`
             )
         );
@@ -475,7 +471,7 @@ export const httpUpload = <
     loadPolicy: Effect.succeed(policy),
     prepare: ({ files, input }) =>
       resolveUrl(options.url, () =>
-        serverFailure<"unverified">(
+        serverFailure(
           `puppy/client cannot resolve the url "${options.url}" of httpUpload. Outside the browser, pass an absolute url such as "https://api.example.com/photos".`
         )
       ).pipe(

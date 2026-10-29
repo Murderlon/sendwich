@@ -2,9 +2,7 @@ import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 
-import { createClient } from "puppy/client";
-
-import type { HarnessRouter } from "./router.mts";
+import { httpUpload } from "puppy/client";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -12,8 +10,10 @@ const { positionals, values } = parseArgs({
     "cancel-ms": { type: "string" },
     concurrency: { default: "3", type: "string" },
     "destroy-ms": { type: "string" },
+    "max-files": { default: "10", type: "string" },
+    "max-size": { type: "string" },
+    retry: { default: "1", type: "string" },
     "size-message": { type: "string" },
-    route: { default: "attachments", type: "string" },
     url: { type: "string" },
   },
 });
@@ -33,18 +33,17 @@ const files = positionals.map(
 
 const sizeMessage = values["size-message"];
 
-const upload = createClient<HarnessRouter>({
+const uploader = httpUpload({
+  ...(values["max-size"] === undefined ? {} : { maxSize: Number(values["max-size"]) }),
+  maxFiles: Number(values["max-files"]),
   messages:
     sizeMessage === undefined
       ? {}
       : { size: ({ file, maxSize }) => `${sizeMessage} (${file.name}, ${maxSize} bytes)` },
-  url: values.url,
-});
-
-type RouteName = keyof NonNullable<HarnessRouter["$types"]>["routes"];
-
-const uploader = upload[values.route as RouteName].uploader({
+  url: values.url ?? "",
+}).uploader({
   concurrency: Number(values.concurrency),
+  retry: { attempts: Number(values.retry) },
 });
 
 const started = Date.now();
@@ -104,7 +103,7 @@ try {
   console.log(
     JSON.stringify(
       {
-        completed: result.completed.map(({ name, ref, result: value }) => ({ name, ref, result: value })),
+        completed: result.completed.map(({ name, result: value }) => ({ name, result: value })),
         emissions,
         error: result.error,
         failed: result.failed.map(({ attempts, error, name }) => ({ attempts, error, name })),

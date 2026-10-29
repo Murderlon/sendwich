@@ -1,5 +1,3 @@
-import type { ErrorData, RouteContract } from "puppy/server";
-
 import type { ErrorHint, RouteConfig, Size } from "#protocol";
 
 export interface Progress {
@@ -12,11 +10,7 @@ export interface Progress {
 
 export type UploadProof = "verified" | "unverified";
 
-type ErrorDataOf<Proof extends UploadProof> = Proof extends "verified"
-  ? ErrorData
-  : unknown;
-
-export type UploadError<Proof extends UploadProof = "verified"> =
+export type UploadError =
   | {
       readonly code: "network" | "timeout";
       readonly message: string;
@@ -32,7 +26,7 @@ export type UploadError<Proof extends UploadProof = "verified"> =
       readonly code: "forbidden" | "bad_input";
       readonly message: string;
       readonly retryable: false;
-      readonly data: ErrorDataOf<Proof>;
+      readonly data: unknown;
     }
   | {
       readonly code: "transform";
@@ -90,12 +84,9 @@ export type CompletedFile<
     readonly result: Result;
   };
 
-export interface FailedFile<
-  Meta,
-  Proof extends UploadProof = "verified",
-> extends FileBase<Meta> {
+export interface FailedFile<Meta> extends FileBase<Meta> {
   readonly status: "failed";
-  readonly error: UploadError<Proof>;
+  readonly error: UploadError;
   readonly attempts: number;
 }
 
@@ -128,7 +119,7 @@ export type UploadFile<Result, Meta, Proof extends UploadProof = "verified"> =
   | CanceledFile<Meta>
   | UploadingFile<Meta>
   | CompletedFile<Result, Meta, Proof>
-  | FailedFile<Meta, Proof>;
+  | FailedFile<Meta>;
 
 export type Messages = {
   readonly [Reason in Rejection["reason"]]: (
@@ -145,7 +136,7 @@ export interface UploaderSnapshot<
   readonly accept: readonly string[];
   readonly files: readonly UploadFile<Result, Meta, Proof>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError<Proof> | null;
+  readonly error: UploadError | null;
   readonly status: "idle" | "busy" | "complete";
   readonly progress: Progress;
   readonly refs: readonly string[];
@@ -157,14 +148,10 @@ export interface UploadResult<
   Proof extends UploadProof = "verified",
 > {
   readonly completed: readonly CompletedFile<Result, Meta, Proof>[];
-  readonly failed: readonly FailedFile<Meta, Proof>[];
+  readonly failed: readonly FailedFile<Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError<Proof> | null;
+  readonly error: UploadError | null;
 }
-
-export type MetaOf<T extends RouteContract> = T["metaIn"] extends undefined
-  ? Readonly<Record<string, never>>
-  : T["metaIn"];
 
 interface BatchOptions<Meta> {
   readonly meta?: (file: File) => Meta;
@@ -178,11 +165,6 @@ type InputField<Input, Value> = undefined extends Input
 
 type BatchUploadOptions<Meta, Input> = BatchOptions<Meta> &
   InputField<Input, Input>;
-
-export type UploadOptions<T extends RouteContract> = BatchUploadOptions<
-  MetaOf<T>,
-  T["inputIn"]
->;
 
 export interface DroppedFile {
   readonly file: File;
@@ -223,13 +205,6 @@ type HandleUploaderOptions<
       file: CompletedFile<Result, Meta, Proof>
     ) => void;
   };
-
-export type UploaderOptions<T extends RouteContract> = HandleUploaderOptions<
-  T["result"],
-  MetaOf<T>,
-  T["inputIn"],
-  "verified"
->;
 
 export interface Uploader<
   Result,
@@ -274,37 +249,6 @@ export interface UploadHandle<Result, Meta, Input, Proof extends UploadProof> {
     >
   ) => Uploader<Result, Meta, Proof>;
   readonly config?: RouteConfig;
-}
-
-export type RouteClient<T extends RouteContract> = UploadHandle<
-  T["result"],
-  MetaOf<T>,
-  T["inputIn"],
-  "verified"
->;
-
-export interface RouterTypes {
-  readonly $types?: {
-    readonly routes: Readonly<Record<string, RouteContract>>;
-  };
-}
-
-type TypesOf<R extends RouterTypes> = NonNullable<R["$types"]>;
-
-export type Client<R extends RouterTypes> = {
-  readonly [K in keyof TypesOf<R>["routes"]]: RouteClient<
-    TypesOf<R>["routes"][K]
-  >;
-};
-
-export interface ClientOptions {
-  readonly url?: string;
-  readonly messages?: Partial<Messages>;
-  readonly headers?:
-    | Readonly<Record<string, string>>
-    | (() =>
-        | Readonly<Record<string, string>>
-        | Promise<Readonly<Record<string, string>>>);
 }
 
 type MaybePromise<T> = T | Promise<T>;

@@ -7,15 +7,9 @@ import type { ESTree, Scope } from "@oxlint/plugins";
 type ZoneName =
   | "client"
   | "dom"
-  | "fastify"
   | "image"
-  | "next"
-  | "node"
   | "protocol"
   | "react"
-  | "server"
-  | "storage/fs"
-  | "storage/memory"
   | "svelte"
   | "vue";
 
@@ -44,67 +38,13 @@ const zones: readonly Zone[] = [
     typeImports: [],
   },
   {
-    browserGlobals: "never",
-    directory: `${puppySource}/server`,
-    frameworks: [],
-    imports: ["protocol"],
-    name: "server",
-    specifier: "puppy/server",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/storage/fs`,
-    frameworks: [],
-    imports: ["server"],
-    name: "storage/fs",
-    specifier: "puppy/storage/fs",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/storage/memory`,
-    frameworks: [],
-    imports: ["server"],
-    name: "storage/memory",
-    specifier: "puppy/storage/memory",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/next`,
-    frameworks: ["next"],
-    imports: ["server"],
-    name: "next",
-    specifier: "puppy/next",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/node`,
-    frameworks: [],
-    imports: ["server"],
-    name: "node",
-    specifier: "puppy/node",
-    typeImports: [],
-  },
-  {
-    browserGlobals: "never",
-    directory: `${puppySource}/fastify`,
-    frameworks: ["fastify"],
-    imports: ["server"],
-    name: "fastify",
-    specifier: "puppy/fastify",
-    typeImports: [],
-  },
-  {
     browserGlobals: "inside-functions",
     directory: `${puppySource}/client`,
     frameworks: [],
     imports: ["protocol"],
     name: "client",
     specifier: "puppy/client",
-    typeImports: ["server"],
+    typeImports: [],
   },
   {
     browserGlobals: "anywhere",
@@ -379,7 +319,7 @@ const zoneImports = defineRule({
       forbidden:
         "{{zone}} cannot import {{target}}. It may import {{allowed}}. Wire rules both ends share belong in #protocol; anything else stays in the entry that uses it.",
       framework:
-        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its adapter (puppy/next, puppy/fastify) or binding (@puppy/react, @puppy/vue, @puppy/svelte).",
+        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (@puppy/react, @puppy/vue, @puppy/svelte).",
       relativeEscape:
         "{{specifier}} reaches into another entry's files. Import {{entry}} instead, so only its public surface is used.",
       selfImport:

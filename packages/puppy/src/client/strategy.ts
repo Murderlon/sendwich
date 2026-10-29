@@ -19,7 +19,7 @@ export type Completion<Done, Proof extends UploadProof> = Identity<Proof> & {
 export interface Plan<Done, Proof extends UploadProof> {
   readonly run: (
     onLoaded: (loaded: number) => void
-  ) => Effect.Effect<Completion<Done, Proof>, UploadFailure<Proof>>;
+  ) => Effect.Effect<Completion<Done, Proof>, UploadFailure>;
 }
 
 export interface PreparedFile<Meta> {
@@ -36,11 +36,8 @@ export interface Batch<Meta, Input> {
 
 export interface Strategy<Done, Meta, Input, Proof extends UploadProof> {
   readonly known: Option.Option<Policy>;
-  readonly loadPolicy: Effect.Effect<Policy, UploadFailure<Proof>>;
+  readonly loadPolicy: Effect.Effect<Policy, UploadFailure>;
   readonly prepare: (
     batch: Batch<Meta, Input>
-  ) => Effect.Effect<
-    ReadonlyMap<string, Plan<Done, Proof>>,
-    UploadFailure<Proof>
-  >;
+  ) => Effect.Effect<ReadonlyMap<string, Plan<Done, Proof>>, UploadFailure>;
 }

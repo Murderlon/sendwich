@@ -1,18 +1,11 @@
 <script setup lang="ts">
 import { useDropzone, useUploader } from "@puppy/vue";
-import type { RouterConfig } from "puppy/server";
 
-import { upload } from "~/lib/upload";
+import { attachments } from "~/lib/upload";
 
-import type { UploadRouter } from "../../server/upload";
+const props = defineProps<{ ticketId: string }>();
 
-const props = defineProps<{
-  ticketId: string;
-  config?: RouterConfig<UploadRouter>["attachments"];
-}>();
-
-const uploader = useUploader(upload.attachments, {
-  config: props.config,
+const uploader = useUploader(attachments, {
   input: () => ({ ticketId: props.ticketId }),
 });
 
@@ -72,13 +65,6 @@ const { rootProps, inputProps, open, isDragging } = useDropzone(uploader, {
   <p v-for="r in uploader.rejections" :key="r.id" role="alert">
     {{ r.message }}
   </p>
-  <input
-    v-for="ref in uploader.refs"
-    :key="ref"
-    type="hidden"
-    name="attachments"
-    :value="ref"
-  />
   <button
     type="button"
     :disabled="uploader.status === 'busy'"

@@ -121,18 +121,12 @@ interface Previewing {
 }
 
 interface Sent<Done, Proof extends UploadProof> {
-  readonly outcome: Result.Result<
-    Completion<Done, Proof>,
-    UploadFailure<Proof>
-  >;
+  readonly outcome: Result.Result<Completion<Done, Proof>, UploadFailure>;
   readonly tries: number;
 }
 
-const transformFailure = <Proof extends UploadProof>(
-  file: File,
-  cause: unknown
-) =>
-  new UploadFailure<Proof>({
+const transformFailure = (file: File, cause: unknown) =>
+  new UploadFailure({
     error: {
       code: "transform",
       message: `${file.name} could not be prepared for upload: ${messageOf(cause)}`,
@@ -428,7 +422,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         const input = file;
 
         const output = yield* Effect.tryPromise({
-          catch: (cause) => transformFailure<Proof>(source, cause),
+          catch: (cause) => transformFailure(source, cause),
           // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and a transform may return a File, a Blob or a Promise of either
           try: (signal) => Promise.resolve(transform(input, { signal })),
         });

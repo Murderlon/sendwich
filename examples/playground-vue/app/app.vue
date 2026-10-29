@@ -1,6 +1,4 @@
 <script setup lang="ts">
-const { data: config } = await useFetch("/api/config");
-
 const ticketId = ref("T-1");
 
 const shown = ref(true);
@@ -25,16 +23,12 @@ onMounted(() => {
       <button type="button" @click="shown = !shown">
         {{ shown ? "Unmount attachments" : "Mount attachments" }}
       </button>
-      <TicketAttachments
-        v-if="shown"
-        :ticket-id="ticketId"
-        :config="config?.attachments"
-      />
+      <TicketAttachments v-if="shown" :ticket-id="ticketId" />
     </section>
 
     <section aria-labelledby="avatar-title">
       <h2 id="avatar-title">Avatar</h2>
-      <AvatarField :config="config?.avatar" />
+      <AvatarField />
     </section>
   </main>
 </template>

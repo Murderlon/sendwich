@@ -46,7 +46,7 @@ export interface State<Done, Meta, Proof extends UploadProof> {
   readonly admitting: readonly string[];
   readonly files: readonly Tracked<Done, Meta, Proof>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError<Proof> | null;
+  readonly error: UploadError | null;
 }
 
 export interface Added {
@@ -204,7 +204,7 @@ export const forget = <Done, Meta, Proof extends UploadProof>(
 export const failAdd = <Done, Meta, Proof extends UploadProof>(
   state: State<Done, Meta, Proof>,
   token: string,
-  error: UploadError<Proof>
+  error: UploadError
 ): State<Done, Meta, Proof> =>
   state.admitting.includes(token) ? { ...forget(state, token), error } : state;
 
@@ -349,7 +349,7 @@ export const unqueue = <Done, Meta, Proof extends UploadProof>(
 export const refuseBatch = <Done, Meta, Proof extends UploadProof>(
   state: State<Done, Meta, Proof>,
   ids: ReadonlySet<string>,
-  error: UploadError<Proof>
+  error: UploadError
 ): State<Done, Meta, Proof> => ({ ...unqueue(state, ids), error });
 
 export const planned = <Done, Meta, Proof extends UploadProof>(
@@ -456,7 +456,7 @@ export const complete = <Done, Meta, Proof extends UploadProof>(
 export const fail = <Done, Meta, Proof extends UploadProof>(
   state: State<Done, Meta, Proof>,
   id: string,
-  error: UploadError<Proof>,
+  error: UploadError,
   attempts: number
 ): State<Done, Meta, Proof> =>
   edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
@@ -534,7 +534,7 @@ export const dismissRejection = <Done, Meta, Proof extends UploadProof>(
 
 export const failBatch = <Done, Meta, Proof extends UploadProof>(
   state: State<Done, Meta, Proof>,
-  error: UploadError<Proof>
+  error: UploadError
 ): State<Done, Meta, Proof> => ({
   ...state,
   error,

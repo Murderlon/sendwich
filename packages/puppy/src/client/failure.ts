@@ -2,12 +2,10 @@ import * as Data from "effect/Data";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 
-import type { UploadError, UploadProof } from "./types.js";
+import type { UploadError } from "./types.js";
 
-export class UploadFailure<
-  Proof extends UploadProof = "verified",
-> extends Data.TaggedError("UploadFailure")<{
-  readonly error: UploadError<Proof>;
+export class UploadFailure extends Data.TaggedError("UploadFailure")<{
+  readonly error: UploadError;
 }> {}
 
 export const networkFailure = new UploadFailure({
@@ -24,16 +22,13 @@ export const messageOf = (cause: unknown) =>
     ? cause.message
     : String(cause);
 
-export const serverFailure = <Proof extends UploadProof = "verified">(
-  message: string
-) =>
-  new UploadFailure<Proof>({
+export const serverFailure = (message: string) =>
+  new UploadFailure({
     error: { code: "server", message, retryable: false },
   });
 
 export const retrying = (attempts: number) => ({
   schedule: Schedule.exponential("1 second"),
   times: attempts - 1,
-  while: <Proof extends UploadProof>(failure: UploadFailure<Proof>) =>
-    failure.error.retryable,
+  while: (failure: UploadFailure) => failure.error.retryable,
 });

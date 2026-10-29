@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@puppy/react": "workspace:*",
-    "effect": "catalog:",
     "next": "catalog:",
     "puppy": "workspace:*",
     "react": "catalog:",
