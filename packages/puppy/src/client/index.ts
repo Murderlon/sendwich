@@ -115,9 +115,9 @@ export const httpUpload = <
   );
 
   const { upload, uploader } = looseHandle({
-    attempts: Option.isSome(settings.idempotencyKey) ? 3 : 1,
+    attempts: 1,
     ids: Ref.makeUnsafe(0),
-    messages: defaultMessages,
+    messages: { ...defaultMessages, ...options.messages },
     strategy: () => httpStrategy(settings, read, transport),
   });
 

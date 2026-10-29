@@ -1,4 +1,5 @@
 import * as Array from "effect/Array";
+import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -47,7 +48,6 @@ export interface HttpSettings<Result, Meta, Input> {
   readonly field: string;
   readonly fields: Option.Option<Hook<Meta, Input>>;
   readonly headers: Option.Option<Fields | Hook<Meta, Input>>;
-  readonly idempotencyKey: Option.Option<string>;
   readonly credentials: Credentials;
   readonly stall: Option.Option<number>;
   readonly result: Option.Option<(response: Response) => MaybePromise<Result>>;
@@ -63,12 +63,6 @@ export type Read<Done> = (
 ) => Effect.Effect<Done, Unverified>;
 
 const hook = Schema.declare(Predicate.isFunction, { expected: "a function" });
-
-const headerName = Schema.String.check(
-  Schema.isPattern(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u, {
-    expected: 'an HTTP header name, such as "Idempotency-Key"',
-  })
-);
 
 const acceptPattern =
   /^(?:\*\/\*|[a-z0-9!#$&^_.+-]+\/(?:\*|[a-z0-9!#$&^_.+-]+)|\.[^\s/\\]+)$/u;
@@ -111,7 +105,6 @@ const httpOptions = Schema.Struct({
   headers: Schema.optionalKey(
     Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
   ),
-  idempotencyKey: Schema.optionalKey(headerName),
   maxFiles: Schema.optionalKey(fileCount),
   maxSize: Schema.optionalKey(sizeBytes),
   method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
@@ -205,7 +198,6 @@ export const parseHttpOptions = <Result, Meta, Input>(
     field: parsed.field ?? "file",
     fields: Option.fromUndefinedOr(options.fields),
     headers: Option.fromUndefinedOr(options.headers),
-    idempotencyKey: Option.fromUndefinedOr(parsed.idempotencyKey),
     method: parsed.method ?? "POST",
     policy: policyOf(
       Option.fromUndefinedOr(parsed.accept),
@@ -465,13 +457,10 @@ const refused = <Result, Meta, Input>(
     return yield* failure({ code: refusal.code, message, retryable: false });
   });
 
-const unreachable = (idempotencyKey: Option.Option<string>, url: URL) =>
+const unreachable = (url: URL) =>
   failure({
     code: "network",
-    message: `The upload endpoint ${placeOf(url)} could not be reached. Check the connection, and that the endpoint allows this origin${Option.match(
-      idempotencyKey,
-      { onNone: () => "", onSome: (name) => ` and the ${name} header` }
-    )} in its CORS headers.`,
+    message: `The upload endpoint ${placeOf(url)} could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.`,
     retryable: true,
   });
 
@@ -489,8 +478,7 @@ const formOf = (field: string, fields: Fields, file: File) => {
 
 const headersFor = <Result, Meta, Input>(
   settings: HttpSettings<Result, Meta, Input>,
-  context: Context<Meta, Input>,
-  key: Option.Option<string>
+  context: Context<Meta, Input>
 ) =>
   Option.match(settings.headers, {
     onNone: () => Effect.succeed<Fields>({}),
@@ -516,34 +504,37 @@ const headersFor = <Result, Meta, Input>(
             headers.set(name, value);
           }
 
-          if (Option.isSome(settings.idempotencyKey) && Option.isSome(key)) {
-            headers.set(settings.idempotencyKey.value, key.value);
-          }
-
           return Object.fromEntries(headers);
         },
       })
     )
   );
 
+const randomness = Crypto.make({
+  digest: () =>
+    Effect.die(new Error("puppy/client uses its Crypto only for random keys")),
+  randomBytes: (size) =>
+    globalThis.crypto.getRandomValues(new Uint8Array(size)),
+});
+
 const idempotencyKeyOf = (
   keys: WeakMap<File, Map<string, string>>,
   { file, id }: Pick<PreparedFile<unknown>, "file" | "id">
 ) =>
-  Effect.try({
-    catch: () =>
-      serverFailure(
-        "puppy/client needs crypto.randomUUID for the idempotencyKey option of httpUpload, and this page has none. Browsers expose it only on https pages and localhost."
+  Option.match(Option.fromUndefinedOr(keys.get(file)?.get(id)), {
+    onNone: () =>
+      randomness.randomUUIDv4.pipe(
+        Effect.orDie,
+        Effect.tap((key) =>
+          Effect.sync(() => {
+            keys.set(
+              file,
+              (keys.get(file) ?? new Map<string, string>()).set(id, key)
+            );
+          })
+        )
       ),
-    try: () => {
-      const known = keys.get(file) ?? new Map<string, string>();
-      // @effect-diagnostics-next-line cryptoRandomUUIDInEffect:off -- the store runs with no services, so the Crypto service has no provider, and the backend needs only a random v4 UUID
-      const key = known.get(id) ?? crypto.randomUUID();
-
-      keys.set(file, known.set(id, key));
-
-      return key;
-    },
+    onSome: Effect.succeed,
   });
 
 export const httpStrategy = <Done, Result, Meta, Input>(
@@ -560,7 +551,14 @@ export const httpStrategy = <Done, Result, Meta, Input>(
   ): Effect.Effect<Plan<Done, "unverified">, Unverified> =>
     Effect.gen(function* planFile() {
       const { file, meta } = prepared;
-      const context: Context<Meta, Input> = { file, input, meta };
+      const idempotencyKey = yield* idempotencyKeyOf(keys, prepared);
+
+      const context: Context<Meta, Input> = {
+        file,
+        idempotencyKey,
+        input,
+        meta,
+      };
 
       const fields =
         settings.body === "raw"
@@ -570,14 +568,10 @@ export const httpStrategy = <Done, Result, Meta, Input>(
               onSome: (run) => called(run, context, fieldsProblem),
             });
 
-      const key = Option.isSome(settings.idempotencyKey)
-        ? Option.some(yield* idempotencyKeyOf(keys, prepared))
-        : Option.none<string>();
-
       return {
         run: (onLoaded) =>
           Effect.gen(function* send() {
-            const headers = yield* headersFor(settings, context, key);
+            const headers = yield* headersFor(settings, context);
 
             const reply = yield* transport
               .upload({
@@ -597,9 +591,7 @@ export const httpStrategy = <Done, Result, Meta, Input>(
               })
               .pipe(
                 Effect.mapError(({ error }) =>
-                  error.code === "network"
-                    ? unreachable(settings.idempotencyKey, url)
-                    : failure(error)
+                  error.code === "network" ? unreachable(url) : failure(error)
                 )
               );
 

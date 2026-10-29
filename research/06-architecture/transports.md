@@ -54,11 +54,11 @@ Unchanged for the client. `useUploader(upload.avatar, { config })`. The server's
 | `fields` | `(ctx) => Record<string, string>` (multipart only) | none |
 | `headers` | `Record<string, string> \| (ctx) => MaybePromise<Record<string, string>>` | none |
 | `accept`, `maxSize`, `maxFiles` | same vocabulary as `p.route` | no limits: any type, any size, any count |
-| `idempotencyKey` | header name, such as `"Idempotency-Key"` | none |
 | `credentials` | `"omit" \| "same-origin" \| "include"` | `"same-origin"` |
 | `timeout` | stall timeout in ms: fail `timeout` when no progress for this long | off |
 | `result` | `(response: Response) => MaybePromise<Result>` | required for a typed `Result`; without it the result is `unknown` (JSON, else text, else null) |
 | `errorMessage` | `(response: Response) => MaybePromise<string \| undefined>` | `json.message`, `json.error`, else a puppy sentence naming the status and URL |
+| `messages` | `Partial<Messages>`, as on `createClient` | puppy's wording |
 
 `ctx` is `{ file, input, meta, signal }`. `fields` runs once when the batch is prepared, and its result is frozen for every attempt. `headers` runs on every attempt so a refreshed auth token reaches retries. `body: "raw"` sends the transformed File as the body with its type as `Content-Type`; `field` and `fields` are a type error there. Input and meta are never serialized implicitly.
 
@@ -88,7 +88,7 @@ No new code. No `expired` from a foreign 401, no `PLATFORM_LIMIT` hint on a fore
 
 A lost response to a plain POST can mean the backend stored the file. So a standalone uploader defaults to one attempt.
 
-`idempotencyKey: "Idempotency-Key"` names a header the backend deduplicates on. With it, puppy sends one random key per file, the same on every automatic and manual retry of that file, and the uploader defaults to three attempts like control-plane handles. It is opt-in because a cross-origin backend must allow the header in its CORS preflight, or every upload fails.
+`headers` and `fields` receive `ctx.idempotencyKey`: one random key per file, the same on every automatic and manual retry of that file. puppy never sends it by itself. The app decides how a backend that deduplicates receives it, because a cross-origin backend must allow any custom header in its CORS preflight, or every upload fails. Since puppy cannot tell whether the backend deduplicates, retries stay off until the caller sets `retry: { attempts }`.
 
 `retry: { attempts }` on the uploader always wins, as the caller's explicit decision. Control-plane handles keep today's default of three attempts.
 
@@ -190,7 +190,7 @@ Docs and the AGENTS.md restriction rule update land with the PR that changes the
 - **Base: candidate 3.** Honest types without a new error code, executable per-file plans, a lost-complete checkpoint, an explicit retry decision for plain POSTs, and the most concrete direct path. The judge scored it 22/30, against 19 and 16. The parent ranked it first on honesty and direct-path correctness.
 - **Graft from candidate 2:** optional `config` on the handle instead of a required `getInitialSnapshot`, so existing `uploader`-only wrappers keep working. Flat `accept`/`maxSize`/`maxFiles` options, matching `p.route`.
 - **Graft from candidate 1:** client-before-server delivery for the direct path. Separate windows: a 60-minute direct token and a 10-minute presign start. The empty-body complete request.
-- **Cuts from candidate 3:** the `idempotency` option's construction-time rejection of retries (replaced by a header name that also turns on default retries), `urlOf` (the url lives in `result`), the JSON `{}` complete body, and the `automaticRetries` strategy flag (the handle's default attempts covers it).
+- **Cuts from candidate 3:** the `idempotency` option's construction-time rejection of retries (replaced by `ctx.idempotencyKey`, which the app sends however its backend expects), `urlOf` (the url lives in `result`), the JSON `{}` complete body, and the `automaticRetries` strategy flag (the handle's default attempts covers it).
 - **Rejected:** candidate 1's `ref(result)` and its fabricated `ErrorData`. Candidate 2's `Done` migration of the first type parameter, its type-erased grants, its new `refused` code and its retry of the whole PUT plus complete pair.
 
 ## Implementation reconciliation
@@ -212,8 +212,8 @@ PR 2 deviations and additions:
 - `credentials: "omit"` takes the fetch path only for a same-origin URL. Cross-origin, XHR without `withCredentials` already omits cookies and keeps progress.
 - `timeout` counts the wait for the response as a stall. On the fetch path there are no progress events, so it bounds the whole request.
 - A standalone config with no limits projects `accept: []`, `maxFiles: Infinity` and rules with `maxSize: Infinity`, and `inputRequired: false`.
-- A network failure message names the endpoint's CORS headers and, with `idempotencyKey`, the header to allow.
-- Idempotency keys live in a `WeakMap` from File to file id to key, so two entries of one File get distinct keys. `crypto.randomUUID` exists only in secure contexts. Without it the batch fails `server` with a message saying so.
+- A network failure message names the endpoint's CORS headers.
+- Idempotency keys live in a `WeakMap` from File to file id to key, so two entries of one File get distinct keys. Keys come from `effect/Crypto`'s `randomUUIDv4` over `crypto.getRandomValues`, which, unlike `crypto.randomUUID`, also exists on insecure pages.
 - `#protocol` exports the route size codec `sizeBytes` so `maxSize` parses the same way. No wire change.
 - `puppy/dom`'s `DropzoneUploader` takes either proof.
 
@@ -221,5 +221,5 @@ PR 2 deviations and additions:
 
 1. Public shapes (PR 2): approved by the owner on 2026-10-29.
 2. Wire changes (PRs 3, 4): approved by the owner on 2026-10-29.
-3. Standalone retries: one attempt unless `idempotencyKey` is set or `retry.attempts` is given. Recommended to the owner on 2026-10-29, awaiting confirmation.
-4. Standalone restriction defaults: no limits. Recommended to the owner on 2026-10-29, awaiting confirmation.
+3. Standalone retries: one attempt unless `retry.attempts` is given. `ctx.idempotencyKey` reaches `headers` and `fields`, and the app sends it. Owner, 2026-10-29.
+4. Standalone restriction defaults: no limits. Confirmed by the owner on 2026-10-29.

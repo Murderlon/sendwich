@@ -100,11 +100,11 @@ completed[0].key                                       // null: the backend owns
 | `fields` | none | `({ file, input, meta, signal }) => Record<string, string>`. Input and meta are never sent unless `fields` sends them. |
 | `headers` | none | An object, or a function of the same context that may return a Promise. A refreshed token reaches retries. |
 | `accept`, `maxSize`, `maxFiles` | no limits | `p.route`'s vocabulary: exact MIME without parameters, `type/*`, `*/*`, and `.ext` matched case-insensitively against the name. A file with no type matches only `.ext` or `*/*`. |
-| `idempotencyKey` | none | A header name, such as `"Idempotency-Key"`. puppy sends one random key per file, the same on every retry of that file, and the uploader then defaults to three attempts. |
 | `credentials` | `"same-origin"` | `"include"` sends cookies cross-origin. `"omit"` on the page's own origin goes through `fetch`, which reports no upload progress. |
 | `timeout` | off | Milliseconds with nothing moving, upload progress included, before the attempt fails `timeout`. |
 | `result` | JSON, else text, else null | `(response: Response) => Result`. Required whenever `Result` is declared. If it throws, the file fails `server`, not retryable. |
 | `errorMessage` | `json.message`, `json.error`, else a sentence naming the status and URL | `(response: Response) => string \| undefined`. |
+| `messages` | puppy's wording | Partial overrides for rejection messages, as on `createClient`. |
 
 Options are checked once when `httpUpload` runs. A bad option throws a `TypeError`, as `p.route` does.
 
@@ -123,7 +123,16 @@ A refused request maps onto the error codes the bindings already render:
 
 Messages name the endpoint's origin and path, never its query string or a header value.
 
-A plain POST whose answer is lost may still have stored the file, so a standalone uploader makes one attempt unless `idempotencyKey` is set. `uploader({ retry: { attempts } })` overrides either default. A cross-origin backend must allow the `idempotencyKey` header in its CORS preflight, or every upload fails `network`.
+A plain POST whose answer is lost may still have stored the file, so a standalone uploader makes one attempt. `uploader({ retry: { attempts: 3 } })` turns on retries once the backend tolerates a repeat. `headers` and `fields` receive `idempotencyKey`, one random key per file that stays the same on every automatic and manual retry, so a backend that deduplicates can be sent it:
+
+```ts
+httpUpload({
+  url,
+  headers: ({ idempotencyKey }) => ({ "Idempotency-Key": idempotencyKey }),
+})
+```
+
+A cross-origin backend must allow every header you send in its CORS preflight, or every upload fails `network`.
 
 Standalone files are typed `"unverified"`: `CompletedFile<Result, Meta, "unverified">` has `key`, `ref` and `url` null, `snapshot.refs` stays empty, and `forbidden` and `bad_input` carry `data: unknown`. The bindings take the handle as they take `upload.<route>`, and React's server render reads `photos.config` for `accept` and `multiple`. Restrictions on a standalone handle only give early feedback. The backend checks them again.
 

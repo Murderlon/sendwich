@@ -521,7 +521,7 @@ describe("a refused standalone upload", () => {
   );
 
   it.effect(
-    "fails network, retryable, naming CORS and the idempotency header when the request never answers",
+    "fails network, retryable, naming CORS when the request never answers",
     () =>
       Effect.gen(function* uploadUnreachable() {
         vi.stubGlobal(
@@ -530,19 +530,14 @@ describe("a refused standalone upload", () => {
           () => Promise.reject(new TypeError("Failed to fetch"))
         );
 
-        const keyed = httpUpload({
-          idempotencyKey: "Idempotency-Key",
-          url: endpoint,
-        });
-
-        const outcome = yield* run(keyed.upload, [
+        const outcome = yield* run(httpUpload({ url: endpoint }).upload, [
           textFile("a.txt", "text/plain"),
         ]);
 
         expect(outcome.failed[0]?.error).toStrictEqual({
           code: "network",
           message:
-            "The upload endpoint https://api.example.com/photos could not be reached. Check the connection, and that the endpoint allows this origin and the Idempotency-Key header in its CORS headers.",
+            "The upload endpoint https://api.example.com/photos could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.",
           retryable: true,
         });
       })
@@ -613,7 +608,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.live(
-    "sends one random idempotency key per file on every automatic and manual retry, and defaults to three attempts with it",
+    "hands headers and fields one random idempotency key per file, the same on every automatic and manual retry",
     () =>
       Effect.gen(function* uploadIdempotent() {
         const { seen } = serve((entry, index) =>
@@ -623,9 +618,12 @@ describe("httpUpload(...).uploader", () => {
         );
 
         const uploader = httpUpload({
-          idempotencyKey: "Idempotency-Key",
+          fields: ({ idempotencyKey }) => ({ key: idempotencyKey }),
+          headers: ({ idempotencyKey }) => ({
+            "Idempotency-Key": idempotencyKey,
+          }),
           url: endpoint,
-        }).uploader();
+        }).uploader({ retry: { attempts: 3 } });
 
         uploader.add([textFile("a.txt", "text/plain")]);
 
@@ -657,6 +655,11 @@ describe("httpUpload(...).uploader", () => {
         expect(new Set(keys.slice(4))).toStrictEqual(new Set([keys[4]]));
         expect(keys[4]).not.toBe(key);
         expect(keys).toHaveLength(7);
+        expect(
+          seen.map(
+            ({ parts }) => parts?.find(({ name }) => name === "key")?.value
+          )
+        ).toStrictEqual(keys);
       }),
     20_000
   );
@@ -749,6 +752,27 @@ describe("httpUpload(...).uploader", () => {
           10,
         ]);
       })
+  );
+
+  it.effect("words rejections with the messages option", () =>
+    Effect.gen(function* addRefused() {
+      const uploader = httpUpload({
+        accept: ["image/*"],
+        messages: { type: ({ file }) => `${file.name} is not a photo` },
+        url: endpoint,
+      }).uploader();
+
+      uploader.add([textFile("notes.txt", "text/plain")]);
+
+      const snapshot = yield* until(
+        uploader,
+        ({ rejections }) => rejections.length === 1
+      );
+
+      expect(snapshot.rejections.map(({ message }) => message)).toStrictEqual([
+        "notes.txt is not a photo",
+      ]);
+    })
   );
 
   it.effect("takes a file without a type under */*", () =>

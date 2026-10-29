@@ -315,6 +315,7 @@ export interface HttpUploadContext<Meta, Input> {
   readonly file: File;
   readonly input: Input;
   readonly meta: Partial<Meta>;
+  readonly idempotencyKey: string;
   readonly signal: AbortSignal;
 }
 
@@ -327,8 +328,8 @@ interface HttpUploadCommon<Meta, Input> {
   readonly accept?: readonly string[];
   readonly maxSize?: Size;
   readonly maxFiles?: number;
-  readonly idempotencyKey?: string;
   readonly credentials?: "include" | "omit" | "same-origin";
+  readonly messages?: Partial<Messages>;
   readonly timeout?: number;
   readonly errorMessage?: (
     response: Response
