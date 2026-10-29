@@ -69,11 +69,16 @@ const uriEscape = (value: string) =>
     .replaceAll(")", "%29")
     .replaceAll("*", "%2A");
 
+const canonicalPath = (path: string) =>
+  path.replaceAll(/%[\dA-Fa-f]{2}|[^\w\-.~%/]/gu, (match) =>
+    match.startsWith("%") ? match.toUpperCase() : uriEscape(match)
+  );
+
 export const objectUrl = (endpoint: URL, key: string): URL => {
   const url = new URL(endpoint);
-  const escaped = key.replace(/^\/+/u, "").split("/").map(uriEscape).join("/");
+  const escaped = key.split("/").map(uriEscape).join("/");
 
-  url.pathname = `${url.pathname.replace(/\/$/u, "")}/${escaped}`;
+  url.pathname = `${canonicalPath(url.pathname).replace(/\/$/u, "")}/${escaped}`;
 
   return url;
 };

@@ -23,7 +23,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Where code goes
 
-puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It has no server side: the backend that receives the upload is the app's. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
+puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It has no server side: what receives the upload is the app's own backend or a bucket the app owns. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
 
 | Entry | Home | Job | May import |
 | --- | --- | --- | --- |

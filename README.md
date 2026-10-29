@@ -1,8 +1,8 @@
 # puppy
 
-puppy uploads files from the browser to your own backend over plain HTTP. The backend can be written in any language. puppy handles the client side: restrictions, previews, transforms, progress, retries and cancel, plus headless bindings for React, Vue and Svelte. What the backend does with the file is up to it.
+puppy uploads files from the browser over plain HTTP, to your own backend or straight to an S3 bucket. The backend can be written in any language. puppy handles the client side: restrictions, previews, transforms, progress, retries and cancel, plus headless bindings for React, Vue and Svelte. What the backend does with the file is up to it.
 
-`s3Upload` sends files straight to S3-compatible storage through URLs your backend presigns. puppy has no uploader for resumable tus uploads yet.
+`s3Upload` sends files straight to S3-compatible storage through URLs presigned for each request, by your backend or in the browser from temporary credentials. puppy has no uploader for resumable tus uploads yet.
 
 ## Packages
 

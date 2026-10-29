@@ -216,11 +216,13 @@ const isRefused = (
   errorDocument.test(text) ||
   (operation === "completeMultipartUpload" && !completeResult.test(text));
 
-const refusalOf = (
-  { status, text }: Reply,
-  url: URL,
-  request: S3Request
-): UploadError => {
+const objectKey = Schema.NonEmptyString.check(
+  Schema.makeFilter((key) =>
+    key.split("/").every((segment) => segment !== "." && segment !== "..")
+  )
+);
+
+const refusalOf = ({ status, text }: Reply, url: URL, request: S3Request) => {
   const code = tagOf("Code", text);
 
   const refusal = code.pipe(
@@ -238,9 +240,13 @@ const refusalOf = (
     hint(request),
   ].join(" ");
 
-  return error.code === "forbidden"
-    ? { ...error, data: text, message }
-    : { ...error, message };
+  return {
+    error:
+      error.code === "forbidden"
+        ? { ...error, data: text, message }
+        : { ...error, message },
+    gone: refusal === "gone",
+  };
 };
 
 interface Opened<Input> {
@@ -285,7 +291,10 @@ export const s3Upload = <
             serverFailure(
               `puppy/client could not name the S3 object for ${name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${name}".`
             ),
-          [Schema.NonEmptyString, "it did not return a non-empty string"]
+          [
+            objectKey,
+            "it did not return a non-empty key without . or .. segments, which a URL cannot carry",
+          ]
         );
   };
 
@@ -359,11 +368,13 @@ export const s3Upload = <
     );
 
     if (isRefused(reply, request.operation)) {
-      if (Option.getOrUndefined(tagOf("Code", reply.text)) === "NoSuchUpload") {
+      const { error, gone } = refusalOf(reply, url, request);
+
+      if (gone) {
         yield* Ref.set(opened, Option.none());
       }
 
-      return yield* failure(refusalOf(reply, url, request));
+      return yield* failure(error);
     }
 
     return { reply, url };

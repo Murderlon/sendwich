@@ -35,16 +35,24 @@ it.effect(
     })
 );
 
-it("builds an object URL with escaped segments and leading key slashes removed", () => {
-  expect(
-    objectUrl(
-      new URL("https://s3.example.com/bucket/"),
-      "/folder/café !'()*.txt"
-    ).href
-  ).toBe(
-    "https://s3.example.com/bucket/folder/caf%C3%A9%20%21%27%28%29%2A.txt"
-  );
-});
+it.each([
+  [
+    "https://s3.example.com/bucket/",
+    "folder/café !'()*.txt",
+    "https://s3.example.com/bucket/folder/caf%C3%A9%20%21%27%28%29%2A.txt",
+  ],
+  ["https://s3.example.com/bucket", "//a", "https://s3.example.com/bucket///a"],
+  [
+    "https://bucket.s3.amazonaws.com/base!prefix+x%2b/",
+    "a+b",
+    "https://bucket.s3.amazonaws.com/base%21prefix%2Bx%2B/a%2Bb",
+  ],
+])(
+  "builds the SigV4 canonical object URL from %s and the key %s",
+  (endpoint, key, expected) => {
+    expect(objectUrl(new URL(endpoint), key).href).toBe(expected);
+  }
+);
 
 const credentials: S3Credentials = {
   accessKeyId: "AKIAIOSFODNN7EXAMPLE",

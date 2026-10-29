@@ -389,7 +389,16 @@ describe("s3Upload's callbacks", () => {
     },
     {
       key: () => "",
-      message: keyProblem("it did not return a non-empty string"),
+      message: keyProblem(
+        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
+      ),
+      sign: presigned,
+    },
+    {
+      key: () => "notes/../secrets/a.txt",
+      message: keyProblem(
+        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
+      ),
       sign: presigned,
     },
     {
