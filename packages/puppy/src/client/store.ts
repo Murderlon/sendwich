@@ -10,7 +10,6 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -180,7 +179,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const { restrictions } = options.strategy;
   const listeners = new Set<Listener<Done, Meta>>();
   const loaded = new Map<string, number>();
-  const admission = yield* Semaphore.make(1);
   const start = initial<Done, Meta>();
 
   const declared: Declared = {
@@ -597,10 +595,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
       return new Set(incoming.map(({ id }) => id));
     });
 
-  const add = (files: readonly Added[]) =>
-    Effect.gen(function* addFiles() {
-      const added = yield* admission.withPermits(1)(admitFiles(files));
-
+  const follow = (added: ReadonlySet<string>) =>
+    Effect.gen(function* followAdded() {
       if (preview !== false) {
         yield* Queue.offerAll(
           previews,
@@ -665,9 +661,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
     );
 
   return {
-    add,
+    add: (files: readonly Added[]) =>
+      admitFiles(files).pipe(Effect.flatMap(follow)),
+    admit: admitFiles,
     command: (transition: (state: State<Done, Meta>) => State<Done, Meta>) =>
       commit(transition),
+    follow,
     listeners,
     retry,
     snapshot: () => current().snapshot,
@@ -700,7 +699,15 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
 
   const uploader: Uploader<Done, Meta> = {
     add: (files) => {
-      run(store.add(Array.from(files, addedOf)));
+      if (!destroyed) {
+        run(
+          store.follow(
+            Effect.runSyncWith(services)(
+              store.admit(Array.from(files, addedOf))
+            )
+          )
+        );
+      }
     },
     cancel: (id) => {
       command((state) =>

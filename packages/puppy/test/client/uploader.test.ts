@@ -20,6 +20,7 @@ import {
   receiver,
   rethrown,
   run,
+  textFile,
   until,
 } from "./fixtures.js";
 
@@ -62,6 +63,59 @@ const named = (
 ) => files.map(({ name, status }) => ({ name, status }));
 
 describe("httpUpload(...).uploader", () => {
+  it.effect(
+    "lists a file added from a listener before the upload() or reset() called after it",
+    () =>
+      Effect.gen(function* reentrantAdds() {
+        const backend = receiver();
+        const sender = httpUpload({ url: endpoint }).uploader();
+        const resetter = httpUpload({ url: endpoint }).uploader();
+        const uploads: ReturnType<typeof sender.upload>[] = [];
+
+        const once = (uploader: typeof sender, then: () => void) => {
+          const stop = uploader.subscribe(({ files }) => {
+            if (files.length === 1 && files[0]?.status === "idle") {
+              stop();
+              uploader.add([textFile("b.txt", "text/plain")]);
+              then();
+            }
+          });
+        };
+
+        once(sender, () => {
+          uploads.push(sender.upload());
+        });
+        sender.add([textFile("a.txt", "text/plain")]);
+        yield* poll(() => sender.getSnapshot().files.length === 2);
+
+        const results = yield* run(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the listener's upload() Promises to Effect
+          () => Promise.all(uploads)
+        );
+
+        once(resetter, () => {
+          resetter.reset();
+        });
+        resetter.add([textFile("c.txt", "text/plain")]);
+        yield* quiet;
+
+        expect({
+          completed: results.map(({ completed }) => named(completed)),
+          resetter: named(resetter.getSnapshot().files),
+          sent: backend.sent.map(({ name }) => name),
+        }).toStrictEqual({
+          completed: [
+            [
+              { name: "a.txt", status: "complete" },
+              { name: "b.txt", status: "complete" },
+            ],
+          ],
+          resetter: [],
+          sent: ["a.txt", "b.txt"],
+        });
+      })
+  );
+
   it.effect(
     "walks three files through idle, queued, uploading and complete while status reads busy then done",
     () =>
