@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { s3Upload } from "puppy/client";
+import { s3Upload, signWithCredentials } from "puppy/client";
 
 import { run } from "../client/fixtures.js";
-import { sign, signPut } from "./backend.js";
+import { assumeRole, sign, signPut } from "./backend.js";
 
 const minio = "http://localhost:9002/puppy";
 
@@ -25,6 +25,33 @@ const stored = (key: string) =>
   });
 
 describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
+  it.live("uploads with temporary credentials from STS AssumeRole", () =>
+    Effect.gen(function* uploadWithCredentials() {
+      const credentials = yield* assumeRole;
+
+      const outcome = yield* run(
+        s3Upload({
+          key: () => "u4/temporary.txt",
+          sign: signWithCredentials({
+            credentials: () => credentials,
+            endpoint: minio,
+            region: "us-east-1",
+          }),
+        }).upload,
+        [new File(["temporary puppy"], "temporary.txt", { type: "text/plain" })]
+      );
+
+      expect(outcome.failed).toStrictEqual([]);
+      expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
+        { key: "u4/temporary.txt", location: `${minio}/u4/temporary.txt` },
+      ]);
+      expect(yield* stored("u4/temporary.txt")).toStrictEqual({
+        body: "temporary puppy",
+        status: 200,
+        type: "text/plain",
+      });
+    })
+  );
   it.live(
     "upload() PUTs the bytes at the key with the file's type, and resolves with the key and location",
     () =>

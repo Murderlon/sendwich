@@ -42,6 +42,31 @@ export default function setup(): (() => void) | undefined {
         "--ignore-existing",
         "local/puppy"
       );
+      yield* compose(
+        "exec",
+        "-T",
+        "minio",
+        "mc",
+        "admin",
+        "user",
+        "add",
+        "local",
+        "stsuser",
+        "stspassword123"
+      );
+      yield* compose(
+        "exec",
+        "-T",
+        "minio",
+        "mc",
+        "admin",
+        "policy",
+        "attach",
+        "local",
+        "readwrite",
+        "--user",
+        "stsuser"
+      );
 
       return teardown;
     }).pipe(Effect.onError(() => down))

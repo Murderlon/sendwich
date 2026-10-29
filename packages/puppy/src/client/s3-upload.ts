@@ -211,7 +211,10 @@ export const s3Upload = <
     );
   };
 
-  const signed = (request: S3Request, context: Context) => {
+  const signed = (
+    request: Extract<S3Request, { readonly operation: "putObject" }>,
+    context: Context
+  ) => {
     const problem = signProblem(request.key);
 
     return called(

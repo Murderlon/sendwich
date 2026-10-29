@@ -29,13 +29,15 @@ describe("s3Upload", () => {
     expectTypeOf<keyof S3Object>().toEqualTypeOf<"key" | "location">();
   });
 
-  it("hands sign the putObject request and the typed context, and takes a value or a Promise back", () => {
+  it("hands sign an S3 request and the typed context, and takes a value or a Promise back", () => {
     type Sign = S3UploadOptions<Caption, Album>["sign"];
 
     expectTypeOf<Parameters<Sign>>().toEqualTypeOf<
       [request: S3Request, context: S3UploadContext<Caption, Album>]
     >();
-    expectTypeOf<S3Request>().toEqualTypeOf<{
+    expectTypeOf<
+      Extract<S3Request, { readonly operation: "putObject" }>
+    >().toEqualTypeOf<{
       readonly operation: "putObject";
       readonly key: string;
       readonly contentType: string;
