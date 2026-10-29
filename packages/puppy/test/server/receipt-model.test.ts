@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { absurd } from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -102,12 +104,13 @@ interface Outcome {
   readonly body: unknown;
 }
 
-const harness = () => {
+const harnessWith = (context: Context.Context<never>) => {
   const storage = memoryStorage();
   const probe = probeStorage(storage);
   const hooks = { calls: 0 };
 
   const bucket = presigningStorage(storage, {
+    context,
     origin: () => "http://bucket.test",
   });
 
@@ -181,9 +184,6 @@ const harness = () => {
     );
 
   const put = (grant: Grant, bytes: Bytes = "valid") =>
-    exchange(putRequest(grant.url, grant.token, bodies[bytes]));
-
-  const handlerPut = (grant: Grant, bytes: Bytes = "valid") =>
     exchange(
       putRequest(`${endpoint}?route=${grant.route}`, grant.token, bodies[bytes])
     );
@@ -258,7 +258,6 @@ const harness = () => {
     bucketPut,
     complete,
     grant,
-    handlerPut,
     hooks,
     owner,
     probe,
@@ -270,14 +269,16 @@ const harness = () => {
   };
 };
 
-type Harness = ReturnType<typeof harness>;
+const harness = Effect.map(Effect.context(), harnessWith);
+
+type Harness = ReturnType<typeof harnessWith>;
 
 const call = (n: number) => ({ result: { call: n } });
 
 describe("receipt schedules", () => {
   it.effect("1. a late stored write after complete never downgrades", () =>
     Effect.gen(function* lateVerdict() {
-      const h = harness();
+      const h = yield* harness;
       const grant = yield* h.grant("avatar");
       const paused = h.probe.hold((key) => key === verdictOf(grant.id));
 
@@ -304,7 +305,7 @@ describe("receipt schedules", () => {
     "2. two concurrent hooks both return the first durable result",
     () =>
       Effect.gen(function* concurrentHooks() {
-        const h = harness();
+        const h = yield* harness;
         const grant = yield* h.grant("avatar");
         const atComplete = (key: string) => key === completeOf(grant.id);
         const first = h.probe.hold(atComplete);
@@ -340,7 +341,7 @@ describe("receipt schedules", () => {
     ["complete", 1],
   ] as const)("3. a crash after %s converges on retry", ([point, calls]) =>
     Effect.gen(function* crashRetry() {
-      const h = harness();
+      const h = yield* harness;
       const grant = yield* h.grant("avatar");
 
       const keys: Readonly<Record<Point, string>> = {
@@ -374,7 +375,7 @@ describe("receipt schedules", () => {
 
   it.effect("4. a foreign object at the key is never adopted or touched", () =>
     Effect.gen(function* foreignObject() {
-      const h = harness();
+      const h = yield* harness;
       const grant = yield* h.grant("avatar");
 
       yield* storeObject(h.storage, grant.key, "foreign", jpeg);
@@ -397,7 +398,7 @@ describe("receipt schedules", () => {
     "4. a foreign object at the key is never adopted by a direct complete",
     () =>
       Effect.gen(function* foreignObjectDirect() {
-        const h = harness();
+        const h = yield* harness;
         const grant = yield* h.grant("direct");
 
         yield* storeObject(h.storage, grant.key, "foreign", jpeg);
@@ -418,7 +419,7 @@ describe("receipt schedules", () => {
 
   it.effect("5. an expired token cannot finish a stored upload", () =>
     Effect.gen(function* expiredRetry() {
-      const h = harness();
+      const h = yield* harness;
       const grant = yield* h.grant("avatar");
 
       h.probe.crashAfter((key) => key === verdictOf(grant.id));
@@ -437,7 +438,7 @@ describe("receipt schedules", () => {
 
   it.effect("6. a deleted file stays reserved and its ref fails", () =>
     Effect.gen(function* deleteThenReuse() {
-      const h = harness();
+      const h = yield* harness;
       const grant = yield* h.grant("fixed");
 
       const r1 = yield* h.put(grant);
@@ -462,11 +463,11 @@ describe("receipt schedules", () => {
     "7. a direct token presented to the handler PUT is refused before any storage call",
     () =>
       Effect.gen(function* directAtHandler() {
-        const h = harness();
+        const h = yield* harness;
         const grant = yield* h.grant("direct");
         const seen = h.probe.calls.length;
 
-        const response = yield* h.handlerPut(grant);
+        const response = yield* h.put(grant);
 
         expect(response.status).toBe(403);
         expect(response.body).toMatchObject({ code: "forbidden" });
@@ -484,7 +485,7 @@ describe("receipt schedules", () => {
     "8. the cleanup schedule through %s keeps the rejected verdict and deletes nothing",
     ([, overwriting]) =>
       Effect.gen(function* cleanupSchedule() {
-        const h = harness();
+        const h = yield* harness;
         const grant = yield* h.grant("direct");
 
         expect(yield* h.bucketPut(grant, "wrongType")).toBe(200);
@@ -537,6 +538,16 @@ type Command =
     }
   | { readonly kind: "race"; readonly grant: number; readonly count: number }
   | {
+      readonly kind: "bucketPut";
+      readonly grant: number;
+      readonly bytes: Bytes;
+    }
+  | {
+      readonly kind: "complete";
+      readonly grant: number;
+      readonly crash: Exclude<Point, "object"> | null;
+    }
+  | {
       readonly kind: "foreign" | "deleteObject" | "purge";
       readonly grant: number;
     }
@@ -551,7 +562,7 @@ interface ModelGrant extends Grant {
 
 interface Slot {
   manifest: ModelGrant | null;
-  object: "absent" | "ours" | "foreign";
+  object: "absent" | "ours" | "mismatched" | "foreign";
 }
 
 interface Model {
@@ -582,6 +593,37 @@ const rank: Readonly<Record<Status, number>> = {
 
 const fail = (status: number): Expected => ({ hooks: 0, result: null, status });
 
+const lifetime: Readonly<Record<Route, number>> = {
+  avatar: 10,
+  direct: 60,
+  fixed: 10,
+};
+
+const expired = (model: Model, grant: ModelGrant) =>
+  model.now - grant.issuedAt > lifetime[grant.route];
+
+const finishing = (
+  model: Model,
+  grant: ModelGrant,
+  crash: Point | null,
+  count: number
+): Expected => {
+  model.calls += count;
+
+  if (crash === "hook") {
+    return fail(500);
+  }
+
+  grant.status = "complete";
+  grant.result = count === 1 ? { call: model.calls } : null;
+
+  return {
+    hooks: count,
+    result: grant.result,
+    status: crash === "complete" ? 500 : 200,
+  };
+};
+
 const expectPut = (
   model: Model,
   grant: ModelGrant,
@@ -591,8 +633,12 @@ const expectPut = (
 ): Expected => {
   const slot = model.slots.get(grant.key);
 
-  if (model.now - grant.issuedAt > 10) {
+  if (expired(model, grant)) {
     return fail(401);
+  }
+
+  if (grant.route === "direct") {
+    return fail(403);
   }
 
   if (slot?.manifest !== grant) {
@@ -627,20 +673,85 @@ const expectPut = (
     }
   }
 
-  model.calls += count;
+  return finishing(model, grant, crash, count);
+};
 
-  if (crash === "hook") {
+const expectBucketPut = (
+  model: Model,
+  grant: ModelGrant,
+  bytes: Bytes
+): number => {
+  const slot = model.slots.get(grant.key);
+
+  if (expired(model, grant) || bytes === "oversize" || bytes === "short") {
+    return 403;
+  }
+
+  if (slot === undefined || slot.object !== "absent") {
+    return 412;
+  }
+
+  slot.object = bytes === "valid" ? "ours" : "mismatched";
+
+  return 200;
+};
+
+const expectComplete = (
+  model: Model,
+  grant: ModelGrant,
+  crash: Point | null
+): Expected => {
+  const slot = model.slots.get(grant.key);
+
+  if (expired(model, grant)) {
+    return fail(401);
+  }
+
+  if (slot?.manifest !== grant) {
     return fail(500);
   }
 
-  grant.status = "complete";
-  grant.result = count === 1 ? { call: model.calls } : null;
+  if (grant.status === "complete") {
+    return { hooks: 0, result: grant.result, status: 200 };
+  }
 
-  return {
-    hooks: count,
-    result: grant.result,
-    status: crash === "complete" ? 500 : 200,
-  };
+  if (grant.status === "rejected") {
+    return fail(refused.wrongType);
+  }
+
+  if (grant.status === "pending") {
+    switch (slot.object) {
+      case "absent": {
+        return fail(400);
+      }
+
+      case "foreign": {
+        return fail(500);
+      }
+
+      case "mismatched": {
+        grant.status = "rejected";
+
+        return fail(crash === "verdict" ? 500 : refused.wrongType);
+      }
+
+      case "ours": {
+        grant.status = "stored";
+
+        if (crash === "verdict") {
+          return fail(500);
+        }
+
+        break;
+      }
+
+      default: {
+        return absurd(slot.object);
+      }
+    }
+  }
+
+  return finishing(model, grant, crash, 1);
 };
 
 class Violation extends Data.TaggedError("Violation")<{
@@ -698,6 +809,12 @@ const race = (h: Harness, grant: Grant, count: number) =>
 const pick = (model: Model, index: number): ModelGrant | undefined =>
   model.grants[index % model.grants.length];
 
+const pickDirect = (model: Model, index: number): ModelGrant | undefined => {
+  const direct = model.grants.filter(({ route }) => route === "direct");
+
+  return direct[index % direct.length];
+};
+
 const authorizeStep = (h: Harness, model: Model, route: Route) =>
   Effect.gen(function* authorizeGrant() {
     const slot = model.slots.get(sharedKey);
@@ -741,35 +858,71 @@ const armCrash = (h: Harness, grant: Grant, crash: Point | null) => {
   }
 };
 
-const uploadStep = (
+type Delivery = Extract<
+  Command,
+  { readonly kind: "put" | "race" | "complete" }
+>;
+
+interface Attempt {
+  readonly crash: Point | null;
+  readonly expected: Expected;
+  readonly send: Effect.Effect<readonly Outcome[]>;
+}
+
+const attempt = (
   h: Harness,
   model: Model,
-  command: Extract<Command, { readonly kind: "put" | "race" }>
-) =>
+  grant: ModelGrant,
+  command: Delivery
+): Attempt => {
+  switch (command.kind) {
+    case "put": {
+      return {
+        crash: command.crash,
+        expected: expectPut(model, grant, command.bytes, command.crash, 1),
+        send: Effect.map(h.put(grant, command.bytes), (outcome) => [outcome]),
+      };
+    }
+
+    case "race": {
+      return {
+        crash: null,
+        expected: expectPut(model, grant, "valid", null, command.count),
+        send: race(h, grant, command.count),
+      };
+    }
+
+    case "complete": {
+      return {
+        crash: command.crash,
+        expected: expectComplete(model, grant, command.crash),
+        send: Effect.map(h.complete(grant), (outcome) => [outcome]),
+      };
+    }
+
+    default: {
+      return absurd(command);
+    }
+  }
+};
+
+const uploadStep = (h: Harness, model: Model, command: Delivery) =>
   Effect.gen(function* uploadGrant() {
-    const grant = pick(model, command.grant);
+    const grant =
+      command.kind === "complete"
+        ? pickDirect(model, command.grant)
+        : pick(model, command.grant);
 
     if (grant === undefined) {
       return;
     }
 
     const callsBefore = model.calls;
-    const isRace = command.kind === "race";
-    const crash = isRace ? null : command.crash;
-
-    const expected = expectPut(
-      model,
-      grant,
-      isRace ? "valid" : command.bytes,
-      crash,
-      isRace ? command.count : 1
-    );
+    const { crash, expected, send } = attempt(h, model, grant, command);
 
     armCrash(h, grant, crash);
 
-    const responses = isRace
-      ? yield* race(h, grant, command.count)
-      : [yield* h.put(grant, command.bytes)];
+    const responses = yield* send;
 
     h.probe.clearFaults();
 
@@ -825,6 +978,27 @@ const uploadStep = (
     );
   });
 
+const bucketStep = (
+  h: Harness,
+  model: Model,
+  command: Extract<Command, { readonly kind: "bucketPut" }>
+) =>
+  Effect.gen(function* bucketGrant() {
+    const grant = pickDirect(model, command.grant);
+
+    if (grant === undefined) {
+      return;
+    }
+
+    const expected = expectBucketPut(model, grant, command.bytes);
+    const status = yield* h.bucketPut(grant, command.bytes);
+
+    yield* check(
+      status === expected,
+      () => `bucket PUT expected ${expected}, got ${status}`
+    );
+  });
+
 const objectStep = (
   h: Harness,
   model: Model,
@@ -870,8 +1044,13 @@ const apply = (
     }
 
     case "put":
-    case "race": {
+    case "race":
+    case "complete": {
       return uploadStep(h, model, command);
+    }
+
+    case "bucketPut": {
+      return bucketStep(h, model, command);
     }
 
     case "foreign":
@@ -940,7 +1119,7 @@ const verify = (
 
 const runSequence = (commands: readonly Command[]) =>
   Effect.gen(function* runCommands() {
-    const h = harness();
+    const h = yield* harness;
     const model: Model = { calls: 0, grants: [], now: 0, slots: new Map() };
     const seen = new Map<string, Status>();
 
@@ -963,9 +1142,38 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   {
     arbitrary: fc.record({
       kind: fc.constant("authorize" as const),
-      route: fc.constantFrom<Route>("avatar", "fixed"),
+      route: fc.constantFrom<Route>("avatar", "fixed", "direct", "direct"),
     }),
     weight: 3,
+  },
+  {
+    arbitrary: fc.record({
+      bytes: fc.constantFrom<Bytes>(
+        "valid",
+        "valid",
+        "wrongType",
+        "oversize",
+        "short"
+      ),
+      grant: grantIndex,
+      kind: fc.constant("bucketPut" as const),
+    }),
+    weight: 5,
+  },
+  {
+    arbitrary: fc.record({
+      crash: fc.constantFrom<Exclude<Point, "object"> | null>(
+        null,
+        null,
+        null,
+        "verdict",
+        "hook",
+        "complete"
+      ),
+      grant: grantIndex,
+      kind: fc.constant("complete" as const),
+    }),
+    weight: 5,
   },
   {
     arbitrary: fc.record({
@@ -1013,9 +1221,12 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   {
     arbitrary: fc.record({
       kind: fc.constant("advance" as const),
-      minutes: fc.integer({ max: 6, min: 1 }),
+      minutes: fc.oneof(
+        { arbitrary: fc.integer({ max: 6, min: 1 }), weight: 4 },
+        { arbitrary: fc.constantFrom(11, 30, 61), weight: 2 }
+      ),
     }),
-    weight: 1,
+    weight: 2,
   }
 );
 
@@ -1050,10 +1261,10 @@ const property = (jobs: Queue.Queue<Job>) =>
     () =>
       fc.assert(
         fc.asyncProperty(
-          fc.array(command, { maxLength: 14, minLength: 1 }),
+          fc.array(command, { maxLength: 20, minLength: 1 }),
           enqueue(jobs)
         ),
-        { numRuns: 200 }
+        { numRuns: 1000 }
       )
   );
 

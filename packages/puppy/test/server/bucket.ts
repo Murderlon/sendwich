@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Hash from "effect/Hash";
@@ -19,6 +20,7 @@ export interface Bucket {
 export interface BucketOptions {
   readonly origin: () => string;
   readonly secret?: string;
+  readonly context?: Context.Context<never>;
 }
 
 export const uploadIdHeader = "x-bucket-upload-id";
@@ -72,8 +74,10 @@ const bodyOf = (body: ReadableStream<Uint8Array> | null) =>
 
 export const presigningStorage = (
   inner: Storage,
-  { origin, secret = "bucket-secret" }: BucketOptions
+  { context = Context.empty(), origin, secret = "bucket-secret" }: BucketOptions
 ): Bucket => {
+  const run = Effect.runPromiseWith(context);
+
   const puts: BucketPut[] = [];
 
   const presign = (
@@ -209,8 +213,8 @@ export const presigningStorage = (
   };
 
   return {
-    handle: flow(handle, Effect.runPromise),
+    handle: flow(handle, run),
     puts,
-    storage: { ...inner, presign: flow(presign, Effect.runPromise) },
+    storage: { ...inner, presign: flow(presign, run) },
   };
 };
