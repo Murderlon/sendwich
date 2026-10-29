@@ -19,7 +19,11 @@ import { vi } from "vitest";
 import { InvalidStorageResult } from "../../src/server/failures.js";
 import { fetchEffect } from "../../src/server/http.js";
 import { coreRouter } from "../../src/server/route.js";
-import { storagePort, webCryptoLayer } from "../../src/server/services.js";
+import {
+  Hmac,
+  storagePort,
+  webCryptoLayer,
+} from "../../src/server/services.js";
 import { fetchWeb, listen, nodeListener } from "../adapters/fixtures.js";
 import { presigningStorage } from "./bucket.js";
 import type { Exchange } from "./fixtures.js";
@@ -274,6 +278,56 @@ describe("direct uploads", () => {
           200, 200, 401,
         ]);
         expect(late.body).toMatchObject({ code: "expired" });
+      })
+  );
+
+  it.effect(
+    "presigns for the token's remaining lifetime when signing takes time",
+    () =>
+      Effect.gen(function* slowSigning() {
+        const lifetimes: number[] = [];
+
+        const p = createPuppy<Ctx>({
+          secret,
+          storage: {
+            ...memoryStorage(),
+            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and Storage.presign answers with a Promise
+            presign: (key, { expiresIn }) => {
+              lifetimes.push(expiresIn);
+
+              return Promise.resolve({
+                headers: {},
+                method: "PUT",
+                url: `https://bucket.example/${key}`,
+              });
+            },
+          },
+        });
+
+        const router = p.router({
+          avatar: p.route({ accept: ["image/png"], authorize: () => ({}) }),
+        });
+
+        const response = yield* fetchEffect(
+          coreRouter(router),
+          authorizeRequest("avatar", JSON.stringify({ files: [declared()] })),
+          Effect.succeed(asUser())
+        ).pipe(
+          Effect.provideServiceEffect(
+            Hmac,
+            Effect.map(Effect.service(Hmac), (hmac) => ({
+              ...hmac,
+              sign: (key: string, message: Uint8Array<ArrayBuffer>) =>
+                hmac
+                  .sign(key, message)
+                  .pipe(Effect.tap(() => TestClock.adjust("1100 millis"))),
+            }))
+          ),
+          Effect.provide(webCryptoLayer(globalThis.crypto))
+        );
+
+        expect(response.status).toBe(200);
+        expect(lifetimes).toStrictEqual([3598]);
       })
   );
 });
