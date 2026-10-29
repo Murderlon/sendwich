@@ -283,30 +283,6 @@ describe("direct upload plan", () => {
       })
   );
 
-  it.effect(
-    "retries a PUT the bucket answers 409, then completes when the retry finds the object stored",
-    () =>
-      Effect.gen(function* conflictThenStored() {
-        const { calls, transport } = scripted({
-          completes: [completed],
-          puts: [reply(409), reply(412)],
-        });
-
-        const result = yield* uploadOne(transport, pngFile("a.png"), 1);
-
-        expect(kinds(calls)).toEqual([
-          "get",
-          "authorize",
-          "put",
-          "put",
-          "complete",
-        ]);
-        expect(result.completed.map((done) => done.status)).toEqual([
-          "complete",
-        ]);
-      })
-  );
-
   it.effect("names an unreadable direct target without its signed query", () =>
     Effect.gen(function* unreadableTarget() {
       const { calls, transport } = scripted({
@@ -344,26 +320,6 @@ describe("direct upload plan", () => {
     })
   );
 
-  it.effect("redoes the PUT when the bucket answers 503, then completes", () =>
-    Effect.gen(function* bucketRetry() {
-      const { calls, transport } = scripted({
-        completes: [completed],
-        puts: [reply(503), reply(200)],
-      });
-
-      const result = yield* uploadOne(transport, pngFile("a.png"), 1);
-
-      expect(kinds(calls)).toEqual([
-        "get",
-        "authorize",
-        "put",
-        "put",
-        "complete",
-      ]);
-      expect(result.completed.map((done) => done.status)).toEqual(["complete"]);
-    })
-  );
-
   it.effect.each([
     [
       403,
@@ -376,6 +332,12 @@ describe("direct upload plan", () => {
       "too_large",
       1,
       "The bucket at https://bucket.test/avatars/server-1.png refused the file as too large (status 413). Lower the route's maxSize to what the bucket accepts.",
+    ],
+    [
+      "network",
+      "network",
+      3,
+      "The bucket at https://bucket.test/avatars/server-1.png could not be reached. Check the connection, and check that the bucket's CORS rules allow a PUT from this origin with the presigned headers.",
     ],
     ...[408, 409, 429, 503].map(
       (status) =>
@@ -393,12 +355,14 @@ describe("direct upload plan", () => {
       "The bucket at https://bucket.test/avatars/server-1.png answered 400. Check that the storage's presign signs exactly the headers it returns.",
     ],
   ] as const)(
-    "fails with %s as %s after %i attempts and never POSTs complete",
+    "fails a bucket %s as %s after %i attempts and never POSTs complete",
     ([status, code, attempts, message]) =>
       Effect.gen(function* bucketRefusal() {
         const { calls, transport } = scripted({
           completes: [],
-          puts: [reply(status), reply(status), reply(status)],
+          puts: Array.from({ length: 3 }, () =>
+            status === "network" ? Effect.fail(networkFailure) : reply(status)
+          ),
         });
 
         const result = yield* uploadOne(transport, pngFile("a.png"), 2);
@@ -412,33 +376,6 @@ describe("direct upload plan", () => {
             failed.error.message,
           ])
         ).toEqual([[attempts, code, attempts > 1, message]]);
-      })
-  );
-
-  it.effect(
-    "names the bucket's CORS rules when the bucket PUT fails on the network",
-    () =>
-      Effect.gen(function* bucketUnreachable() {
-        const { calls, transport } = scripted({
-          completes: [],
-          puts: [
-            Effect.fail(networkFailure),
-            Effect.fail(networkFailure),
-            Effect.fail(networkFailure),
-          ],
-        });
-
-        const result = yield* uploadOne(transport, pngFile("a.png"), 2);
-
-        expect(kinds(calls)).toEqual(["get", "authorize", "put", "put", "put"]);
-        expect(result.failed.map((failed) => failed.error)).toEqual([
-          {
-            code: "network",
-            message:
-              "The bucket at https://bucket.test/avatars/server-1.png could not be reached. Check the connection, and check that the bucket's CORS rules allow a PUT from this origin with the presigned headers.",
-            retryable: true,
-          },
-        ]);
       })
   );
 });

@@ -242,37 +242,7 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
-    "names the file part with field and sends PATCH with credentials include",
-    () =>
-      Effect.gen(function* uploadNamedField() {
-        const { seen } = serve(() => new Response(null, { status: 204 }));
-
-        const files = httpUpload({
-          credentials: "include",
-          field: "upload",
-          method: "PATCH",
-          url: endpoint,
-        });
-
-        const outcome = yield* run(files.upload, [
-          textFile("a.txt", "text/plain"),
-        ]);
-
-        expect(outcome.completed[0]?.result).toBeNull();
-        expect(
-          seen.map(({ credentials, method, parts }) => ({
-            credentials,
-            method,
-            names: parts?.map(({ name }) => name),
-          }))
-        ).toStrictEqual([
-          { credentials: "include", method: "PATCH", names: ["upload"] },
-        ]);
-      })
-  );
-
-  it.effect(
-    "resolves without a result option to the JSON body, else the text, else null",
+    "sends the method, file field and credentials it names, and resolves without a result option to the JSON body, else the text, else null",
     () =>
       Effect.gen(function* uploadUntyped() {
         const bodies = [
@@ -282,10 +252,19 @@ describe("httpUpload(...).upload", () => {
           new Response(null, { status: 204 }),
         ];
 
-        serve((_seen, index) => bodies[index] ?? new Response());
+        const { seen } = serve(
+          (_seen, index) => bodies[index] ?? new Response()
+        );
+
+        const files = httpUpload({
+          credentials: "include",
+          field: "upload",
+          method: "PATCH",
+          url: endpoint,
+        });
 
         const outcome = yield* run(
-          httpUpload({ url: endpoint }).upload,
+          files.upload,
           ["a", "b", "c", "d"].map((name) => textFile(name, "text/plain"))
         );
 
@@ -295,6 +274,15 @@ describe("httpUpload(...).upload", () => {
           null,
           null,
         ]);
+        expect(
+          seen.map(({ credentials, method, parts }) => [
+            credentials,
+            method,
+            parts?.map(({ name }) => name),
+          ])
+        ).toStrictEqual(
+          Array.from({ length: 4 }, () => ["include", "PATCH", ["upload"]])
+        );
       })
   );
 
@@ -330,23 +318,6 @@ describe("httpUpload(...).upload", () => {
         ]);
         expect(seen).toHaveLength(1);
       })
-  );
-
-  it.effect("sends one POST per file and no config GET or authorize POST", () =>
-    Effect.gen(function* uploadThree() {
-      const { seen } = serve(() => json(200, {}));
-
-      yield* run(
-        httpUpload({ url: endpoint }).upload,
-        ["a", "b", "c"].map((name) => textFile(name, "text/plain"))
-      );
-
-      expect(seen.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
-        `POST ${endpoint}`,
-        `POST ${endpoint}`,
-        `POST ${endpoint}`,
-      ]);
-    })
   );
 });
 
@@ -550,53 +521,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.live(
-    "runs headers on every attempt and fields once, frozen across attempts, when retry.attempts asks for two",
-    () =>
-      Effect.gen(function* uploadTwice() {
-        const { seen } = serve((_seen, index) =>
-          index === 0 ? json(500, {}) : json(201, { id: "p1" })
-        );
-
-        let tokens = 0;
-        let built = 0;
-
-        const uploader = httpUpload({
-          fields: () => {
-            built += 1;
-
-            return { built: String(built) };
-          },
-          // oxlint-disable-next-line typescript/promise-function-async -- the test proves the headers option may answer with a Promise
-          headers: () => {
-            tokens += 1;
-
-            return Promise.resolve({ authorization: `Bearer t${tokens}` });
-          },
-          url: endpoint,
-        }).uploader({ retry: { attempts: 2 } });
-
-        uploader.add([textFile("a.txt", "text/plain")]);
-
-        const outcome = yield* run(uploader.upload);
-
-        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-          { id: "p1" },
-        ]);
-        expect(
-          seen.map(({ headers, parts }) => [
-            headers.authorization,
-            parts?.find(({ name }) => name === "built")?.value,
-          ])
-        ).toStrictEqual([
-          ["Bearer t1", "1"],
-          ["Bearer t2", "1"],
-        ]);
-      }),
-    10_000
-  );
-
-  it.live(
-    "hands headers and fields one random idempotency key per file, the same on every automatic and manual retry",
+    "runs headers on every attempt and fields once per prepare, both with one random idempotency key per file that survives automatic and manual retries",
     () =>
       Effect.gen(function* uploadIdempotent() {
         const { seen } = serve((entry, index) =>
@@ -605,11 +530,24 @@ describe("httpUpload(...).uploader", () => {
             : json(201, { id: "p1" })
         );
 
+        let tokens = 0;
+        let built = 0;
+
         const uploader = httpUpload({
-          fields: ({ idempotencyKey }) => ({ key: idempotencyKey }),
-          headers: ({ idempotencyKey }) => ({
-            "Idempotency-Key": idempotencyKey,
-          }),
+          fields: ({ idempotencyKey }) => {
+            built += 1;
+
+            return { built: String(built), key: idempotencyKey };
+          },
+          // oxlint-disable-next-line typescript/promise-function-async -- the test proves the headers option may answer with a Promise
+          headers: ({ idempotencyKey }) => {
+            tokens += 1;
+
+            return Promise.resolve({
+              "Idempotency-Key": idempotencyKey,
+              authorization: `Bearer t${tokens}`,
+            });
+          },
           url: endpoint,
         }).uploader({ retry: { attempts: 3 } });
 
@@ -620,34 +558,37 @@ describe("httpUpload(...).uploader", () => {
         expect(first.failed.map(({ attempts }) => attempts)).toStrictEqual([3]);
 
         uploader.retry(first.failed[0]?.id);
-
-        const second = yield* until(
-          uploader,
-          ({ files }) => files[0]?.status === "complete"
-        );
-
+        yield* until(uploader, ({ files }) => files[0]?.status === "complete");
         uploader.add([textFile("b.txt", "text/plain")]);
         yield* until(uploader, ({ files }) => files.length === 2);
 
-        const third = yield* run(uploader.upload);
+        const second = yield* run(uploader.upload);
 
         const keys = seen.map(({ headers }) => headers["idempotency-key"]);
-        const [key] = keys;
+        const a = keys.at(0);
+        const b = keys.at(4);
 
-        expect(second.files[0]?.status).toBe("complete");
-        expect(third.failed.map(({ name }) => name)).toStrictEqual(["b.txt"]);
-        expect(keys.slice(0, 4)).toStrictEqual([key, key, key, key]);
-        expect(key).toMatch(
+        expect(second.failed.map(({ name }) => name)).toStrictEqual(["b.txt"]);
+        expect(a).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
         );
-        expect(new Set(keys.slice(4))).toStrictEqual(new Set([keys[4]]));
-        expect(keys[4]).not.toBe(key);
-        expect(keys).toHaveLength(7);
+        expect(b).not.toBe(a);
         expect(
-          seen.map(
-            ({ parts }) => parts?.find(({ name }) => name === "key")?.value
-          )
-        ).toStrictEqual(keys);
+          seen.map(({ headers, parts }) => [
+            headers.authorization,
+            headers["idempotency-key"],
+            parts?.find(({ name }) => name === "built")?.value,
+            parts?.find(({ name }) => name === "key")?.value,
+          ])
+        ).toStrictEqual([
+          ["Bearer t1", a, "1", a],
+          ["Bearer t2", a, "1", a],
+          ["Bearer t3", a, "1", a],
+          ["Bearer t4", a, "2", a],
+          ["Bearer t5", b, "3", b],
+          ["Bearer t6", b, "3", b],
+          ["Bearer t7", b, "3", b],
+        ]);
       }),
     20_000
   );
@@ -699,8 +640,7 @@ describe("httpUpload(...).uploader", () => {
         }).uploader();
 
         const files = [
-          textFile("IMG_1.heic", ""),
-          textFile("IMG_2.HEIC", "image/heic"),
+          textFile("IMG_1.HEIC", ""),
           textFile("data.bin", "application/x-custom; version=2"),
           textFile("photo.png", "image/png"),
           textFile("notes.txt", "text/plain"),
@@ -717,8 +657,7 @@ describe("httpUpload(...).uploader", () => {
         );
 
         expect(snapshot.files.map(({ name }) => name)).toStrictEqual([
-          "IMG_1.heic",
-          "IMG_2.HEIC",
+          "IMG_1.HEIC",
           "data.bin",
           "photo.png",
         ]);

@@ -637,10 +637,6 @@ const retried = (model: Model, target: ModelFile | undefined): Model =>
     ? startBatch(model, new Set([target.name]))
     : model;
 
-const atBucket = (model: Model, direct: boolean, name: string | undefined) =>
-  direct &&
-  model.files.some((file) => file.name === name && file.stage === "put");
-
 type Replied = Extract<
   Command,
   { readonly kind: "server" | "succeed" | "bucket" }
@@ -652,7 +648,9 @@ const replied = (
   put: string | undefined,
   command: Replied
 ): Model => {
-  const putting = atBucket(model, direct, put);
+  const putting =
+    direct &&
+    model.files.some((file) => file.name === put && file.stage === "put");
 
   switch (command.kind) {
     case "server": {
@@ -806,7 +804,7 @@ type ServerEvent = Extract<
 
 const answerPending = (
   server: Server,
-  command: Extract<Command, { readonly kind: "server" | "succeed" | "bucket" }>,
+  command: Replied,
   put: Pending
 ): Effect.Effect<unknown> => {
   const atBucketPut = server.direct && put.stage === "put";
