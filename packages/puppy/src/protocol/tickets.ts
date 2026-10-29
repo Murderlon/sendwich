@@ -6,7 +6,7 @@ import { json } from "./json.js";
 import type { KnownTypeName } from "./mime.js";
 import { knownTypeName } from "./mime.js";
 import type { UploadTarget, WireFile } from "./wire.js";
-import { uploadTarget, wireFileFields } from "./wire.js";
+import { targetKind, wireFileFields } from "./wire.js";
 
 export interface TokenFile extends Omit<WireFile, "type"> {
   readonly type: KnownTypeName;
@@ -54,7 +54,7 @@ export const tokenPayload = Schema.Struct({
   purpose: Schema.Literal("upload"),
   route: Schema.String,
   storageId: Schema.String,
-  target: uploadTarget.fields.kind,
+  target: targetKind,
   version: Schema.Literal(1),
 }) satisfies Schema.Codec<TokenPayload>;
 

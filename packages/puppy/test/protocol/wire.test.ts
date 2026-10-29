@@ -75,6 +75,20 @@ describe("wire envelopes", () => {
             },
             token: "tok.sig",
           },
+          {
+            id: "up_2",
+            target: {
+              headers: {
+                "content-type": "image/png",
+                "if-none-match": "*",
+                "x-amz-meta-puppy-upload-id": "up_2",
+              },
+              kind: "direct",
+              method: "PUT",
+              url: "https://bucket.example/attachments/up_2.png?X-Amz-Signature=abc",
+            },
+            token: "tok2.sig",
+          },
         ],
       }),
       Result.succeed({
@@ -223,16 +237,23 @@ describe("wire envelopes", () => {
     [
       "an unknown target kind",
       "authorizeResponse",
-      '{"files":[{"id":"a","token":"t","target":{"kind":"direct","url":"https://bucket"}}]}',
-      "files[0].target.kind",
-      'Expected "handler"',
+      '{"files":[{"id":"a","token":"t","target":{"kind":"multipart","url":"https://bucket","method":"PUT"}}]}',
+      "files[0].target",
+      'Expected an upload target of kind "handler" or "direct"',
+    ],
+    [
+      "a direct target without headers",
+      "authorizeResponse",
+      '{"files":[{"id":"a","token":"t","target":{"kind":"direct","url":"https://bucket","method":"PUT"}}]}',
+      "files[0].target.headers",
+      "Missing key",
     ],
     [
       "a POST target",
       "authorizeResponse",
       '{"files":[{"id":"a","token":"t","target":{"kind":"handler","url":"/u","method":"POST"}}]}',
-      "files[0].target.method",
-      'Expected "PUT"',
+      "files[0].target",
+      'Expected an upload target of kind "handler" or "direct"',
     ],
     [
       "a missing ref",
@@ -315,14 +336,14 @@ describe("wire envelopes", () => {
       `Expected ${tokenTypes}`,
     ],
     [
-      "a token signed for another transport",
+      "a token signed for an unknown transport",
       "tokenPayload",
       envelope("tokenPayload").replace(
         '"target":"handler"',
-        '"target":"direct"'
+        '"target":"multipart"'
       ),
       "target",
-      'Expected "handler"',
+      'Expected "handler" | "direct"',
     ],
     [
       "a token presented as a ref",

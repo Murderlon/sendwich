@@ -1,13 +1,17 @@
 {
   "authorizeRequest": {
-    "input": { "ticketId": "t_42" },
+    "input": {
+      "ticketId": "t_42"
+    },
     "files": [
       {
         "name": "invoice.pdf",
         "size": 48213,
         "type": "application/pdf",
         "relativePath": null,
-        "meta": { "caption": "March" }
+        "meta": {
+          "caption": "March"
+        }
       },
       {
         "name": "scan.png",
@@ -28,6 +32,20 @@
           "url": "/api/upload?route=attachments",
           "method": "PUT"
         }
+      },
+      {
+        "id": "up_2",
+        "token": "tok2.sig",
+        "target": {
+          "kind": "direct",
+          "url": "https://bucket.example/attachments/up_2.png?X-Amz-Signature=abc",
+          "method": "PUT",
+          "headers": {
+            "content-type": "image/png",
+            "x-amz-meta-puppy-upload-id": "up_2",
+            "if-none-match": "*"
+          }
+        }
       }
     ]
   },
@@ -36,13 +54,21 @@
     "key": "attachments/up_1.pdf",
     "url": null,
     "ref": "ref.sig",
-    "result": { "attachmentId": 7 }
+    "result": {
+      "attachmentId": 7
+    }
   },
   "routeConfigJson": {
     "attachments": {
       "accept": [
-        { "pattern": "image/*", "maxSize": 8000000 },
-        { "pattern": "application/pdf", "maxSize": 32000000 }
+        {
+          "pattern": "image/*",
+          "maxSize": 8000000
+        },
+        {
+          "pattern": "application/pdf",
+          "maxSize": 32000000
+        }
       ],
       "maxFiles": 10,
       "inputRequired": true
@@ -52,7 +78,10 @@
     "code": "forbidden",
     "message": "Sign in to change your avatar",
     "retryable": false,
-    "data": { "message": "Sign in to change your avatar", "field": null }
+    "data": {
+      "message": "Sign in to change your avatar",
+      "field": null
+    }
   },
   "tokenPayload": {
     "version": 1,
@@ -69,7 +98,9 @@
       "meta": {},
       "ext": ".png"
     },
-    "claims": { "userId": "u1" },
+    "claims": {
+      "userId": "u1"
+    },
     "issuedAt": 1767225600000,
     "expiresAt": 1767226200000,
     "target": "handler"
@@ -81,7 +112,9 @@
     "storageId": "fs",
     "id": "up_1",
     "key": "avatars/u1/up_1.png",
-    "claims": { "userId": "u1" },
+    "claims": {
+      "userId": "u1"
+    },
     "expiresAt": 1767229200000
   }
 }

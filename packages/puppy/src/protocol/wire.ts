@@ -20,6 +20,10 @@ import { restrictionConfig } from "./restrictions.js";
 
 export const routeParam = "route";
 
+export const actionParam = "action";
+
+export const completeAction = "complete";
+
 export const tokenHeader = "x-puppy-token";
 
 export interface WireFile {
@@ -35,11 +39,18 @@ export interface AuthorizeRequest {
   readonly files: readonly WireFile[];
 }
 
-export interface UploadTarget {
-  readonly kind: "handler";
-  readonly url: string;
-  readonly method: "PUT";
-}
+export type UploadTarget =
+  | {
+      readonly kind: "handler";
+      readonly url: string;
+      readonly method: "PUT";
+    }
+  | {
+      readonly kind: "direct";
+      readonly url: string;
+      readonly method: "PUT";
+      readonly headers: Readonly<Record<string, string>>;
+    };
 
 export interface AuthorizedFile {
   readonly id: string;
@@ -89,11 +100,25 @@ export const authorizeRequest = Schema.Struct({
   input: Schema.optionalKey(json),
 }) satisfies Schema.Codec<AuthorizeRequest>;
 
-export const uploadTarget = Schema.Struct({
-  kind: Schema.Literal("handler"),
-  method: Schema.Literal("PUT"),
-  url: Schema.String,
+export const uploadTarget = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("handler"),
+    method: Schema.Literal("PUT"),
+    url: Schema.String,
+  }),
+  Schema.Struct({
+    headers: Schema.Record(Schema.String, Schema.String),
+    kind: Schema.Literal("direct"),
+    method: Schema.Literal("PUT"),
+    url: Schema.String,
+  }),
+]).annotate({
+  expected: 'an upload target of kind "handler" or "direct"',
 }) satisfies Schema.Codec<UploadTarget>;
+
+export const targetKind = Schema.Literals(
+  uploadTarget.members.map((member) => member.fields.kind.literal)
+) satisfies Schema.Codec<UploadTarget["kind"]>;
 
 export const authorizeResponse = Schema.Struct({
   files: Schema.Array(

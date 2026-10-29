@@ -68,8 +68,10 @@ export type {
 } from "./wire.js";
 
 export {
+  actionParam,
   authorizeRequest,
   authorizeResponse,
+  completeAction,
   completedResponse,
   routeConfigJson,
   routeParam,

@@ -9,10 +9,20 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { ErrorData } from "puppy/server";
 
-import type { Json, RouteConfig, RouteConfigJson, WireError } from "#protocol";
+import type {
+  AuthorizedFile,
+  CompletedResponse,
+  Json,
+  RouteConfig,
+  RouteConfigJson,
+  UploadTarget,
+  WireError,
+} from "#protocol";
 import {
+  actionParam,
   authorizeResponse,
   checkFile,
+  completeAction,
   completedResponse,
   decodeJson,
   routeConfigJson,
@@ -238,7 +248,19 @@ const fetchConfig = (
 
 type PuppyPlan = Plan<Json, "verified">;
 
-const planOf = (
+const completionOf = ({
+  key,
+  ref,
+  result,
+  url,
+}: CompletedResponse): Completion<Json, "verified"> => ({
+  key,
+  ref,
+  result,
+  url,
+});
+
+const handlerPlan = (
   transport: TransportPort,
   file: File,
   token: string,
@@ -258,21 +280,159 @@ const planOf = (
       })
       .pipe(
         Effect.flatMap((reply) => read(completedResponse, reply, "PUT")),
-        Effect.map(
-          ({
-            key,
-            ref,
-            result,
-            url: fileUrl,
-          }): Completion<Json, "verified"> => ({
-            key,
-            ref,
-            result,
-            url: fileUrl,
-          })
-        )
+        Effect.map(completionOf)
       ),
 });
+
+const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
+
+const bucketUnreachable = (url: URL) =>
+  new UploadFailure({
+    error: {
+      code: "network",
+      message: `The bucket at ${placeOf(url)} could not be reached. Check the connection, and check that the bucket's CORS rules allow a PUT from this origin with the presigned headers.`,
+      retryable: true,
+    },
+  });
+
+const bucketRefused = (reply: Reply, url: URL): UploadFailure => {
+  const place = placeOf(url);
+
+  if (reply.status === 403) {
+    return serverFailure(
+      `The bucket at ${place} refused the upload (status 403). The presigned URL may have expired, or the bucket's CORS rules may not allow a PUT from this origin with the presigned headers. Start the upload again, and check the bucket's CORS configuration.`
+    );
+  }
+
+  if (reply.status === 413) {
+    return new UploadFailure({
+      error: {
+        code: "too_large",
+        message: `The bucket at ${place} refused the file as too large (status 413). Lower the route's maxSize to what the bucket accepts.`,
+        retryable: false,
+      },
+    });
+  }
+
+  return new UploadFailure({
+    error: {
+      code: "server",
+      message:
+        reply.status >= 500
+          ? `The bucket at ${place} answered ${reply.status}. Try again later.`
+          : `The bucket at ${place} answered ${reply.status}. Check that the storage's presign signs exactly the headers it returns.`,
+      retryable: reply.status >= 500,
+    },
+  });
+};
+
+const accepted = (reply: Reply) =>
+  (reply.status >= 200 && reply.status < 300) || reply.status === 412;
+
+type Checkpoint = "put" | "complete";
+
+const directPlan = (
+  transport: TransportPort,
+  endpoint: URL,
+  route: string,
+  option: HeadersOption,
+  file: File,
+  token: string,
+  target: Extract<UploadTarget, { readonly kind: "direct" }>,
+  url: URL
+): Effect.Effect<PuppyPlan> =>
+  Ref.make<Checkpoint>("put").pipe(
+    Effect.map((checkpoint) => {
+      const complete = new URL(endpoint);
+
+      complete.searchParams.set(routeParam, route);
+      complete.searchParams.set(actionParam, completeAction);
+
+      const put = (onLoaded: (loaded: number) => void) =>
+        transport
+          .upload({
+            body: file,
+            credentials: "omit",
+            headers: target.headers,
+            method: "PUT",
+            onLoaded,
+            stall: Option.none(),
+            stream: false,
+            url,
+          })
+          .pipe(
+            Effect.mapError((failure) =>
+              failure.error.code === "network"
+                ? bucketUnreachable(url)
+                : failure
+            ),
+            Effect.filterOrFail(accepted, (reply) => bucketRefused(reply, url)),
+            Effect.andThen(Ref.set(checkpoint, "complete"))
+          );
+
+      const finish = headersWith(option, {
+        origin: endpoint.origin,
+        [tokenHeader]: token,
+      }).pipe(
+        Effect.flatMap((headers) =>
+          transport.send(new Request(complete, { headers, method: "POST" }))
+        ),
+        Effect.flatMap((reply) => read(completedResponse, reply, "POST")),
+        Effect.map(completionOf)
+      );
+
+      return {
+        run: (onLoaded) =>
+          Ref.get(checkpoint).pipe(
+            Effect.flatMap((reached) =>
+              reached === "put" ? put(onLoaded) : Effect.void
+            ),
+            Effect.andThen(finish)
+          ),
+      };
+    })
+  );
+
+const planOf = (
+  transport: TransportPort,
+  endpoint: URL,
+  route: string,
+  option: HeadersOption,
+  file: File,
+  { target, token }: AuthorizedFile
+): Effect.Effect<PuppyPlan, UploadFailure> =>
+  Effect.gen(function* planTarget() {
+    const url = yield* Effect.try({
+      catch: () =>
+        serverFailure(
+          `The upload endpoint authorized an upload target puppy cannot read: "${target.url}". Check that the url points at the puppy router.`
+        ),
+      try: () => new URL(target.url, endpoint),
+    });
+
+    switch (target.kind) {
+      case "handler": {
+        return handlerPlan(transport, file, token, url);
+      }
+
+      case "direct": {
+        return yield* directPlan(
+          transport,
+          endpoint,
+          route,
+          option,
+          file,
+          token,
+          target,
+          url
+        );
+      }
+
+      default: {
+        return absurd(target);
+      }
+    }
+  });
 
 const authorize = (
   transport: TransportPort,
@@ -324,19 +484,7 @@ const authorize = (
 
     const plans = yield* Effect.all(
       Array.zipWith(files, granted.files, ({ file }, grant) =>
-        Effect.try({
-          catch: () =>
-            serverFailure(
-              `The upload endpoint authorized an upload target puppy cannot read: "${grant.target.url}". Check that the url points at the puppy router.`
-            ),
-          try: () =>
-            planOf(
-              transport,
-              file,
-              grant.token,
-              new URL(grant.target.url, endpoint)
-            ),
-        })
+        planOf(transport, endpoint, route, option, file, grant)
       )
     );
 
