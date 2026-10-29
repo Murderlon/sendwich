@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
@@ -51,7 +52,7 @@ import type {
 import type { Storage } from "./storage.js";
 import { parseStorage } from "./storage.js";
 import type { Grant } from "./tickets.js";
-import { sealToken, tokenTtlMillis } from "./tickets.js";
+import { sealToken } from "./tickets.js";
 import type {
   DeclaredFile,
   FetchOptions,
@@ -560,17 +561,21 @@ export const authorizeBatch = (
     };
 
     const targetOf = (
-      grant: Grant
+      grant: Grant,
+      expiresAt: number
     ): Effect.Effect<UploadTarget, StorageFailure> =>
       Option.match(store.presign, {
         onNone: () => Effect.succeed(handlerTarget),
         onSome: (presign) =>
-          presign(grant.key, {
-            expiresIn: tokenTtlMillis.direct / 1000,
-            size: grant.file.size,
-            type: grant.file.type,
-            uploadId: grant.id,
-          }).pipe(
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) =>
+              presign(grant.key, {
+                expiresIn: Math.floor((expiresAt - now) / 1000),
+                size: grant.file.size,
+                type: grant.file.type,
+                uploadId: grant.id,
+              })
+            ),
             Effect.map(({ headers, url }): UploadTarget => ({
               headers,
               kind: "direct",
@@ -609,8 +614,8 @@ export const authorizeBatch = (
           }
         );
 
-        const token = yield* sealToken(router, grant);
-        const target = yield* targetOf(grant);
+        const { expiresAt, token } = yield* sealToken(router, grant);
+        const target = yield* targetOf(grant, expiresAt);
 
         yield* claim(route, grant);
 
