@@ -429,7 +429,7 @@ describe("the complete action", () => {
     ["type", png, "image/jpeg", 415, "invalid_type"],
     ["content", jpeg, "image/png", 415, "invalid_type"],
   ] as const)(
-    "rejects a %s mismatch, keeps the object and never runs the hook",
+    "rejects a %s mismatch for good, keeps the object and never runs the hook",
     ([, bytes, type, status, code]) =>
       Effect.gen(function* mismatch() {
         const { counts, exchange, grantDirect, storage } = yield* setup;
@@ -446,6 +446,13 @@ describe("the complete action", () => {
           type,
           uploadId: file.id,
         });
+
+        yield* storeObject(storage, file.key, file.id, png, "image/png", false);
+
+        const again = yield* exchange(completeRequest(file.token));
+
+        expect(again.status).toBe(status);
+        expect(again.body).toMatchObject({ code });
         expect(counts.uploaded).toBe(0);
       })
   );
