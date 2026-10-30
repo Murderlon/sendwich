@@ -93,7 +93,7 @@ package list below as "current".
 |---|---|---|---|---|---|
 | `xhr-upload` | Plain HTTP POST/PUT, multipart form or raw body | No | No | `limit: 5` | `shouldRetry` hook via `fetcher` |
 | `tus` | tus 1.0 via `tus-js-client` | Yes (fingerprint in localStorage) | Optional `chunkSize` | `limit: 20` | `retryDelays [100,1000,3000,5000]` |
-| `aws-s3` | S3 presigned PUT or S3 multipart | Multipart only (`listParts`) | Auto part sizing | `limit: 6` | `retryDelays [0,1000,3000,5000]` |
+| `aws-s3` | S3 presigned PUT, POST policy, or S3 multipart | Multipart only (`listParts`) | Auto part sizing | `limit: 6` files | 3 per request on 5xx and 429, via `fetcher` |
 | `transloadit` | Creates Assembly, uploads via tus | Only with golden-retriever | via tus | via tus | via tus |
 
 ### xhr-upload
@@ -107,16 +107,20 @@ package list below as "current".
 - On HTTP 429 it slows the shared queue with `rateLimit(delay)`. `tus/src/index.ts:352-359`.
 - Sets `capabilities.resumableUploads = true`. `tus/src/index.ts:620`.
 
-### aws-s3 (and aws-s3-multipart)
-- `aws-s3-multipart` is now a re-export of `aws-s3`. `aws-s3-multipart/src/index.ts:1-2`.
-- One plugin, two modes chosen per file by `shouldUseMultipart` (default: size > 100 MiB). `aws-s3/src/index.ts:287-288`.
-- Two signing styles, encoded as a large union of option types. `aws-s3/src/index.ts:145-281`.
-  - With Companion: pass `endpoint`; Companion signs at `/s3/*`. `companion/src/companion.js:123`.
-  - Without Companion: you implement `getUploadParameters`, or `createMultipartUpload`, `signPart`, `listParts`, `abortMultipartUpload`, `completeMultipartUpload`.
-  - Or client-side signing from STS temporary credentials (`getTemporarySecurityCredentials`, `aws-s3/src/createSignedURL.ts`).
-- Part sizing: min 5 MiB, max 10,000 parts, or user `getChunkSize`. `aws-s3/src/MultipartUploader.ts:95-146`.
-- Pause aborts in-flight parts and resumes via `listParts`. `aws-s3/src/MultipartUploader.ts:196-250`.
-- Requests go through `HTTPCommunicationQueue` with a shared `RateLimitedQueue`. `aws-s3/src/index.ts:369-375`.
+### aws-s3
+This section reads `@uppy/aws-s3@6.3.0` in the uppy mirror under `.agent_sources/` (`6426fc0`), not the 4.17 checkout named at the top. The `aws-s3-multipart` alias is gone from that tree.
+- One plugin, two modes chosen per file by `shouldUseMultipart`, a boolean or `(file) => boolean`. The default is multipart above 100 MiB. `aws-s3/src/index.ts:113-118`, `:324-334`. An empty file always goes as one PUT. `aws-s3/src/S3Uploader.ts:96-98`.
+- Three signing modes, one option shape each. `aws-s3/src/index.ts:50-105`, picked in `#initS3Client` at `:181-219`.
+  - `companionEndpoint`: Companion signs under `/s3`. `aws-s3/src/s3-client/CompanionS3.ts`, `companion/src/companion.ts:174`.
+  - `signRequest(request)`: one function for every S3 call. The request is a union keyed on `method`, with `key`, `uploadId` and `partNumber` where they apply (`aws-s3/src/s3-client/types.ts:3-48`). It returns `{ url, key?, headers?, fields? }` (`:51-81`). `key` lets the backend rename the object, `headers` are the headers it signed, and `fields` turns PutObject into a POST policy form upload. `fields` on any other request throws. `aws-s3/src/s3-client/S3mini.ts:399-403`.
+  - `getCredentials` with `s3Endpoint` and `region`: SigV4 presigning in the browser, with URLs valid for 3600 s by default. `aws-s3/src/s3-client/signer.ts:20`. The credentials stay cached until a request fails with `ExpiredToken` or `InvalidAccessKeyId`. Then the plugin fetches new ones and retries that request once. It never reads the optional `expiration`. `aws-s3/src/s3-client/S3mini.ts:112-133`, `:340-363`.
+- The default key is `${crypto.randomUUID()}-${file.name}`, or `generateObjectKey(file)`. Companion mode ignores both. `aws-s3/src/index.ts:336-346`.
+- Part size is `getChunkSize(file)` or `ceil(size / 10000)`, at least 5 MiB, and grows when the file would need more than 10,000 parts. `aws-s3/src/S3Uploader.ts:100-123`, `:165-170`.
+- `limit: 6` files upload at once through a `TaskQueue`. Each file sends its parts one after another. `aws-s3/src/index.ts:62-70`, `:132`, `aws-s3/src/S3Uploader.ts:293-329`.
+- `fetcher` retries each request 3 times on 5xx and 429, with backoff from 300 ms (`core/src/utils/fetcher.ts:96-103`). While offline, the plugin waits for the `online` event instead. `aws-s3/src/s3-client/S3Client.ts:26-66`, `:103-117`.
+- Pause aborts the request in flight. Resume and retry call `listParts` and send only the missing parts. `aws-s3/src/S3Uploader.ts:196-198`, `:229-252`.
+- A failed upload stays open in S3 so retry can resume it. Removing the file or cancel-all aborts it in S3, unless the caller passes `abort({ abortInS3: false })`. `aws-s3/src/S3Uploader.ts:200-227`, `:376-395`.
+- The file keeps `{ uploadId, key }` as `s3Multipart`, so golden-retriever can resume it after a page reload. `aws-s3/src/S3Uploader.ts:80-87`, `:285-288`, `aws-s3/src/index.ts:406-419`.
 
 ### transloadit
 - Transloadit is Uppy's paid service. The plugin creates an Assembly in a pre-processor, auto-installs `@uppy/tus` pointed at it, then waits for results in a post-processor. `transloadit/src/index.ts:930-962`.
@@ -126,7 +130,7 @@ package list below as "current".
 
 ### Shared upload mechanics
 - `RateLimitedQueue` gives concurrency limit, pause, resume, and adaptive backoff. `utils/src/RateLimitedQueue.ts:59-293`.
-- Remote files (`isRemote`) are not uploaded by the browser. Every uploader calls `RequestClient.uploadRemoteFile`, and Companion streams the file to the destination. `xhr-upload/src/index.ts:466-477`, `tus/src/index.ts:566-577`, `aws-s3/src/index.ts:943-955`.
+- Remote files (`isRemote`) are not uploaded by the browser. Every uploader calls `RequestClient.uploadRemoteFile`, and Companion streams the file to the destination. `xhr-upload/src/index.ts:466-477`, `tus/src/index.ts:566-577`, `aws-s3/src/index.ts:375-395`.
 - Abort and pause use `AbortController` per file, plus `EventManager` helpers that listen for `cancel-all`, `pause-all`, and `file-removed` per file.
 
 ---
@@ -250,17 +254,17 @@ Each item is my inference from the code unless marked measured.
 
 - **Class plugins configured imperatively.** `new Uppy().use(A, opts).use(B, opts)`. Plugin identity is a string id and lookups are `getPlugin<T>('Webcam')` casts (`core/src/Uppy.ts:1900`). Framework wrappers have to mirror React/Vue lifecycles onto `use` / `removePlugin`.
 - **Generics threaded by hand.** `M` and `B` must be repeated on `Uppy<M, B>` and every plugin. Plugin state is `Record<string, unknown>` (`core/src/Uppy.ts:219`). Plugin-specific fields and events rely on global `declare module` augmentation across eight packages. A global augmentation applies to every Uppy instance in the app.
-- **Option types are complex unions.** aws-s3 has about ten option types to encode "with or without Companion" times "multipart or not" (`aws-s3/src/index.ts:145-281`). The mode is picked at runtime per file.
+- **Option types are complex unions.** aws-s3 unions three option shapes, one per signing mode (`aws-s3/src/index.ts:50-105`). The multipart mode is picked at runtime per file.
 - **Event soup.** About 35 core events plus namespaced plugin events. Plugins coordinate through events, including callback-carrying events like `restore:get-data`. Control flow is hard to trace.
 - **No explicit upload state machine.** Status is derived three different ways (section 1). The headless adapter treats any `error` event as global error state.
 - **Pipeline is a flat array of untyped steps.** Steps get only `(fileIDs, uploadID)` and read and write global state. There is no typed per-step output (see the TODO at `core/src/Uppy.ts:2195-2196`).
 - **Mutable `FileProgress` and many optional flags** (`isPaused?`, `isGhost`, `isRemote`, `error?`, `uploadComplete?`). Illegal combinations are representable. `utils/src/FileProgress.ts:15` has its own TODO about this.
 - **Preact always ships.** `@uppy/core` depends on `preact` and `lodash` even for headless use (`core/package.json:25-34`). React headless components render Preact inside a div.
 - **Bundle size, measured.** Full CDN bundle `uppy.min.js` is 573 KB raw and 173 KB gzip; CSS is 92 KB min. Modular imports are smaller, but core alone still pulls Preact.
-- **Server story is split.** xhr needs your own endpoint with no helper. S3 without Companion means writing five signing endpoints yourself. Remote sources and URL import need Companion, which is a separate CommonJS Express server needing disk, Redis to scale, and per-provider OAuth apps.
+- **Server story is split.** xhr needs your own endpoint with no helper. S3 without Companion means writing a `signRequest` endpoint that presigns every S3 operation yourself. Remote sources and URL import need Companion, which is a separate CommonJS Express server needing disk, Redis to scale, and per-provider OAuth apps.
 - **Uploads are not typed end to end.** Response `B` is a cast of whatever `getResponseData` returns. Nothing ties client meta to server validation.
 - **Resumability is uneven.** tus resumes natively. S3 multipart resumes only within a session or with golden-retriever. xhr never resumes. Companion pause works only for tus.
-- **Legacy debris.** `TagFile` type whose comment says "We are not entirely sure what a tag file is" (`utils/src/UppyFile.ts:57-62`). Deprecated `allowMultipleUploads`. `aws-s3-multipart` kept as an alias. Mixed `.js` and `.ts` in utils.
+- **Legacy debris.** `TagFile` type whose comment says "We are not entirely sure what a tag file is" (`utils/src/UppyFile.ts:57-62`). Deprecated `allowMultipleUploads`. Mixed `.js` and `.ts` in utils.
 - **Theming** is SCSS class overrides for the classic UI. Tailwind exists only in the new headless package.
 
 ---

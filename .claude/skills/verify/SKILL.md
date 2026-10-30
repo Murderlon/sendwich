@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive puppy the way an app developer does. Build the package, start the live receiver harness, install the packed tarball into a scratch Node consumer, and upload files with httpUpload from puppy/client, or drive the vanilla playground in Chromium with Playwright for puppy/dom and the bindings. Use to prove an upload, client or DOM change on the real built artifact, not in unit tests.
+description: Drive puppy the way an app developer does. Build the package, install the packed tarball into a scratch Node consumer, and upload with httpUpload against the live receiver or s3Upload against MinIO. Drive the vanilla playground in Chromium with Playwright for puppy/dom and the bindings. Use to prove an upload, client or DOM change on the real built artifact, not in unit tests.
 ---
 
 # Verify puppy end to end
@@ -26,7 +26,7 @@ puppy is a library. Its user is an app developer who installs the tarball, decla
 
    Flags: `--port <n>`, and `--drop-posts <n>`, which destroys the socket of the first `n` POSTs, logged as `fault dropped POST`, so the client sees a network failure.
 
-4. Build the consumer: `.claude/skills/verify/consumer.sh "$S"`. It packs the tarball, runs `npm install` of it into `$S/consumer`, writes `upload.mts` and `uploader.mts` there from the `consumer/*.mts.tmpl` templates (templates, so the repo lint never type-checks a file outside a package), and type-checks both against the installed `.d.ts` with the repo's `tsc`. Ready on `consumer ready in <dir>`. A type error stops the script before that line.
+4. Build the consumer: `.claude/skills/verify/consumer.sh "$S"`. It packs the tarball, installs it with pnpm into `$S/consumer`, copies every `consumer/*.mts.tmpl` template there, and type-checks all the `.mts` files against the installed `.d.ts` with the repo's `tsc`. Ready on `consumer ready in <dir>`. A type error stops the script before that line.
 
 ## Doctor
 
@@ -69,6 +69,44 @@ node uploader.mts --url "$URL/api/plain?status=503" --retry 3 a.png           # 
 ```
 
 For a network failure, start a second harness with `--drop-posts 2` and pass `--retry 3`: the harness log shows two `fault dropped POST` lines and one `plain POST` line.
+
+## Upload to MinIO
+
+`s3.mts` is app code that imports `s3Upload` and `signWithCredentials` from the packed tarball. It calls `upload(files, { onProgress })` once and prints progress percents, then `{ completed, failed, rejections, error }`. This lane needs no HTTP receiver.
+
+From the repo root, build and prepare a consumer, then start a MinIO project owned by this shell:
+
+```sh
+pnpm build
+S=$(mktemp -d /tmp/puppy-s3-verify.XXXXXX)
+.claude/skills/verify/consumer.sh "$S"
+MINIO_PROJECT="puppy-verify-$$"
+MINIO_COMPOSE="$PWD/packages/puppy/test/s3/compose.minio.yaml"
+docker compose -p "$MINIO_PROJECT" -f "$MINIO_COMPOSE" up -d --wait
+docker compose -p "$MINIO_PROJECT" -f "$MINIO_COMPOSE" exec -T minio mc mb --ignore-existing local/puppy
+printf 'hello puppy\n' > "$S/single.bin"
+dd if=/dev/urandom of="$S/multipart.bin" bs=1048576 count=11 status=none
+```
+
+If port 9002 is occupied, wait for its owner to finish and retry `up`. Never stop another checkout's container. The compose environment allows cross-origin requests with `MINIO_API_CORS_ALLOW_ORIGIN=*`, and MinIO exposes `ETag` by default. An S3 bucket needs the README's `ExposeHeaders: ["ETag"]` rule for browser multipart uploads. Node consumers do not enforce CORS. Verify that separately with `PUPPY_MINIO=1 pnpm --filter puppy test`, which starts and stops its own MinIO project.
+
+Run both upload modes:
+
+```sh
+node "$S/consumer/s3.mts" --endpoint http://localhost:9002/puppy \
+  --access-key-id puppyminio --secret-access-key puppyminiosecret "$S/single.bin"
+node "$S/consumer/s3.mts" --endpoint http://localhost:9002/puppy \
+  --access-key-id puppyminio --secret-access-key puppyminiosecret --multipart "$S/multipart.bin"
+```
+
+`--region` defaults to `us-east-1`. Each run must print `progress 100%` and one completed file with `result.key` equal to `verify/<filename>` and `result.location` equal to `http://localhost:9002/puppy/verify/<filename>`. Success also requires `failed: []`, `rejections: []`, `error: null`, and exit code 0. Save both transcripts. The lane exits nonzero for an unsuccessful batch.
+
+Stop only this shell's MinIO project, then copy evidence out of `$S` before removing it:
+
+```sh
+docker compose -p "$MINIO_PROJECT" -f "$MINIO_COMPOSE" down --volumes --remove-orphans
+rm -rf "$S"
+```
 
 ## Browser harness
 

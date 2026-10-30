@@ -208,18 +208,21 @@ export interface HttpUploadContext<Meta, Input> {
   readonly signal: AbortSignal;
 }
 
-interface HttpUploadCommon<Meta, Input> {
+interface RestrictionOptions {
+  readonly accept?: readonly string[];
+  readonly maxSize?: Size;
+  readonly maxFiles?: number;
+  readonly messages?: Partial<Messages>;
+  readonly timeout?: number;
+}
+
+interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
   readonly url: string;
   readonly method?: "PATCH" | "POST" | "PUT";
   readonly headers?:
     | HeaderRecord
     | ((context: HttpUploadContext<Meta, Input>) => MaybePromise<HeaderRecord>);
-  readonly accept?: readonly string[];
-  readonly maxSize?: Size;
-  readonly maxFiles?: number;
   readonly credentials?: "include" | "omit" | "same-origin";
-  readonly messages?: Partial<Messages>;
-  readonly timeout?: number;
   readonly errorMessage?: (
     response: Response
   ) => MaybePromise<string | undefined>;
@@ -249,3 +252,59 @@ export type HttpUploadOptions<Result, Meta, Input> = HttpUploadCommon<
 > &
   ResultOption<Result> &
   (MultipartBody<Meta, Input> | RawBody);
+
+export interface S3Object {
+  readonly key: string;
+  readonly location: string;
+}
+
+export type S3Request =
+  | {
+      readonly operation: "putObject";
+      readonly key: string;
+      readonly contentType: string;
+    }
+  | {
+      readonly operation: "createMultipartUpload";
+      readonly key: string;
+      readonly contentType: string;
+    }
+  | {
+      readonly operation: "uploadPart";
+      readonly key: string;
+      readonly uploadId: string;
+      readonly partNumber: number;
+    }
+  | {
+      readonly operation: "completeMultipartUpload";
+      readonly key: string;
+      readonly uploadId: string;
+    }
+  | {
+      readonly operation: "abortMultipartUpload";
+      readonly key: string;
+      readonly uploadId: string;
+    };
+
+export interface S3SignedRequest {
+  readonly url: string;
+  readonly headers?: HeaderRecord;
+}
+
+export interface S3UploadContext<Meta, Input> {
+  readonly file: File;
+  readonly input: Input;
+  readonly meta: Partial<Meta>;
+  readonly signal: AbortSignal;
+}
+
+export interface S3UploadOptions<Meta, Input> extends RestrictionOptions {
+  readonly sign: (
+    request: S3Request,
+    context: S3UploadContext<Meta, Input>
+  ) => MaybePromise<S3SignedRequest>;
+  readonly key?: (
+    context: Omit<S3UploadContext<Meta, Input>, "signal">
+  ) => string;
+  readonly multipart?: boolean | ((file: File) => boolean);
+}

@@ -1,15 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import { absurd } from "effect/Function";
-import * as Queue from "effect/Queue";
 import * as fc from "fast-check";
 import { httpUpload } from "puppy/client";
 import type { Transform } from "puppy/client";
 
 import type { Sent } from "./fixtures.js";
-import { advance, endpoint, fakeTime, png, receiver } from "./fixtures.js";
+import {
+  advance,
+  endpoint,
+  fakeTime,
+  modelCheck,
+  png,
+  receiver,
+} from "./fixtures.js";
 
 type Kind = "ok" | "type" | "size";
 
@@ -755,7 +759,7 @@ const uploading: readonly Command[] = [
   { kind: "upload", via: "direct" },
 ];
 
-const examples: (readonly [Sequence])[] = [
+const examples: [Sequence][] = [
   [
     {
       commands: [
@@ -828,7 +832,7 @@ const examples: (readonly [Sequence])[] = [
       { kind: "reset", via: "direct" },
       { kind: "cancelAll", via: "listener" },
     ] as const
-  ).map((clear): readonly [Sequence] => [
+  ).map((clear): [Sequence] => [
     {
       commands: [
         ...uploading,
@@ -867,37 +871,14 @@ const examples: (readonly [Sequence])[] = [
   ],
 ];
 
-interface Job {
-  readonly sequence: Sequence;
-  readonly settle: (failure: string | null) => void;
-}
-
-// oxlint-disable promise/avoid-new -- fast-check awaits each property run, and the queue worker settles the Promise from the test fiber
-const enqueue =
-  (jobs: Queue.Queue<Job>) =>
-  // oxlint-disable-next-line typescript/promise-function-async -- fast-check awaits each property run, and the queue worker settles it from the test fiber
-  (sequence: Sequence): Promise<void> =>
-    // @effect-diagnostics-next-line newPromise:off -- fast-check awaits each property run, and the queue worker settles it from the test fiber
-    new Promise((resolve, reject) => {
-      Queue.offerUnsafe(jobs, {
-        sequence,
-        settle: (failure) => {
-          if (failure === null) {
-            resolve();
-          } else {
-            reject(new Error(failure));
-          }
-        },
-      });
-    });
-// oxlint-enable promise/avoid-new
-
-const property = (jobs: Queue.Queue<Job>) =>
-  Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fast-check's Promise to Effect
+describe("generated uploader model", () => {
+  it.live(
+    "matches the pure model when commands land at quiet points, while a transform runs, while a request waits out its backoff, and from inside a listener",
     () =>
-      fc.assert(
-        fc.asyncProperty(
+      Effect.gen(function* generated() {
+        yield* fakeTime;
+
+        yield* modelCheck(
           fc.record({
             commands: fc.array(command, {
               maxLength: 24,
@@ -906,39 +887,9 @@ const property = (jobs: Queue.Queue<Job>) =>
             }),
             transform: fc.boolean(),
           }),
-          enqueue(jobs)
-        ),
-        { examples, numRuns: 4000 }
-      )
-  );
-
-describe("generated uploader model", () => {
-  it.live(
-    "matches the pure model when commands land at quiet points, while a transform runs, while a request waits out its backoff, and from inside a listener",
-    () =>
-      Effect.gen(function* generated() {
-        yield* fakeTime;
-
-        const jobs = yield* Queue.unbounded<Job>();
-
-        yield* Queue.take(jobs).pipe(
-          Effect.flatMap((job) =>
-            runSequence(job.sequence).pipe(
-              Effect.exit,
-              Effect.flatMap((exit) =>
-                Effect.sync(() => {
-                  job.settle(
-                    Exit.isSuccess(exit) ? null : Cause.pretty(exit.cause)
-                  );
-                })
-              )
-            )
-          ),
-          Effect.forever,
-          Effect.forkScoped
+          runSequence,
+          { examples, numRuns: 4000 }
         );
-
-        yield* property(jobs);
       }),
     120_000
   );

@@ -1,0 +1,448 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { s3Upload } from "puppy/client";
+import type { S3Request, S3SignedRequest } from "puppy/client";
+import { vi } from "vitest";
+
+import { run, textFile } from "./fixtures.js";
+
+interface Seen {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}
+
+const bucket = "https://photos.s3.us-east-1.amazonaws.com";
+
+const serve = (answer: (index: number) => Response) => {
+  const seen: Seen[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only chains the body's Promise into the answer
+    (request: Request) =>
+      request.text().then((body) => {
+        seen.push({
+          body,
+          headers: Object.fromEntries(request.headers),
+          method: request.method,
+          url: request.url,
+        });
+
+        return answer(seen.length - 1);
+      })
+  );
+
+  return seen;
+};
+
+const presigned = (request: S3Request): S3SignedRequest => ({
+  url: `${bucket}/${request.key}?X-Amz-Signature=s3cret`,
+});
+
+const s3Error = (code: string, message: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code><Message>${message}</Message><RequestId>R1</RequestId></Error>`;
+
+describe("s3Upload(...).upload", () => {
+  it.effect(
+    "PUTs each file to the URL sign returns with its type and the signed headers, and resolves with the key and the URL without its query",
+    () =>
+      Effect.gen(function* uploadSigned() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+        const signed: unknown[] = [];
+
+        const photos = s3Upload<
+          { readonly caption: string },
+          { readonly album: string }
+        >({
+          key: ({ file, input, meta }) =>
+            `${input.album}/${meta.caption ?? "none"}/${file.name}`,
+          // oxlint-disable-next-line typescript/promise-function-async -- the test proves sign may answer with a Promise
+          sign: (request, { file, input, meta, signal }) => {
+            signed.push([request, file.name, input, meta, signal.aborted]);
+
+            return Promise.resolve({
+              headers: { "Content-Type": "image/png", "x-amz-acl": "private" },
+              url: `${bucket}/${request.key}?X-Amz-Signature=s3cret`,
+            });
+          },
+        });
+
+        const outcome = yield* run(
+          photos.upload,
+          [textFile("a.txt", "text/plain", 3), textFile("b.bin", "", 2)],
+          {
+            input: { album: "trip" },
+            meta: (file) => ({ caption: `about-${file.name}` }),
+          }
+        );
+
+        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
+          {
+            key: "trip/about-a.txt/a.txt",
+            location: `${bucket}/trip/about-a.txt/a.txt`,
+          },
+          {
+            key: "trip/about-b.bin/b.bin",
+            location: `${bucket}/trip/about-b.bin/b.bin`,
+          },
+        ]);
+        expect(signed).toStrictEqual([
+          [
+            {
+              contentType: "text/plain",
+              key: "trip/about-a.txt/a.txt",
+              operation: "putObject",
+            },
+            "a.txt",
+            { album: "trip" },
+            { caption: "about-a.txt" },
+            false,
+          ],
+          [
+            {
+              contentType: "application/octet-stream",
+              key: "trip/about-b.bin/b.bin",
+              operation: "putObject",
+            },
+            "b.bin",
+            { album: "trip" },
+            { caption: "about-b.bin" },
+            false,
+          ],
+        ]);
+        expect(seen).toStrictEqual([
+          {
+            body: "xxx",
+            headers: { "content-type": "image/png", "x-amz-acl": "private" },
+            method: "PUT",
+            url: `${bucket}/trip/about-a.txt/a.txt?X-Amz-Signature=s3cret`,
+          },
+          {
+            body: "xx",
+            headers: { "content-type": "image/png", "x-amz-acl": "private" },
+            method: "PUT",
+            url: `${bucket}/trip/about-b.bin/b.bin?X-Amz-Signature=s3cret`,
+          },
+        ]);
+      })
+  );
+
+  it.live(
+    "keeps one random key per file across retries, and makes three attempts by default",
+    () =>
+      Effect.gen(function* uploadRetried() {
+        const seen = serve((index) =>
+          index === 0
+            ? new Response(s3Error("SlowDown", "Reduce your request rate."), {
+                status: 503,
+              })
+            : new Response(null, { status: 200 })
+        );
+
+        const keys: string[] = [];
+
+        const outcome = yield* run(
+          s3Upload({
+            sign: (request) => {
+              keys.push(request.key);
+
+              return presigned(request);
+            },
+          }).upload,
+          [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")]
+        );
+
+        const [first, second] = outcome.completed.map(
+          ({ result }) => result.key
+        );
+
+        expect(first).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/a\.txt$/u
+        );
+        expect(second).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/b\.txt$/u
+        );
+        expect(second?.split("/")[0]).not.toBe(first?.split("/")[0]);
+        expect(keys).toStrictEqual([first, second, first]);
+        expect(seen.map(({ url }) => url)).toStrictEqual(
+          [first, second, first].map(
+            (key) => `${bucket}/${key ?? ""}?X-Amz-Signature=s3cret`
+          )
+        );
+      }),
+    10_000
+  );
+});
+
+const forbidden = (status: number, code: string, message: string) => ({
+  body: s3Error(code, message),
+  error: {
+    code: "forbidden",
+    data: s3Error(code, message),
+    message: `S3 refused the upload to ${bucket}/notes/a.txt with ${status} ${code}. ${message} Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+    retryable: false,
+  },
+  status,
+});
+
+const refusals = [
+  forbidden(400, "ExpiredToken", "The provided token has expired."),
+  {
+    body: "",
+    error: {
+      code: "forbidden",
+      data: "",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 401. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+      retryable: false,
+    },
+    status: 401,
+  },
+  {
+    body: s3Error(
+      "EntityTooLarge",
+      "Your proposed upload exceeds the maximum allowed size"
+    ),
+    error: {
+      code: "too_large",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 400 EntityTooLarge. Your proposed upload exceeds the maximum allowed size Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
+      retryable: false,
+    },
+    status: 400,
+  },
+  {
+    body: "",
+    error: {
+      code: "too_large",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 413. Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
+      retryable: false,
+    },
+    status: 413,
+  },
+  {
+    body: s3Error("SlowDown", "Please reduce your request rate.").replace(
+      "<Error>",
+      '<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+    ),
+    error: {
+      code: "server",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 200 SlowDown. Please reduce your request rate. Try again later.`,
+      retryable: true,
+    },
+    status: 200,
+  },
+  {
+    body: s3Error(
+      "AccessDenied",
+      "&quot;notes/a&amp;b&quot; is &lt;locked&gt;."
+    ),
+    error: {
+      code: "forbidden",
+      data: s3Error(
+        "AccessDenied",
+        "&quot;notes/a&amp;b&quot; is &lt;locked&gt;."
+      ),
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 403 AccessDenied. "notes/a&b" is <locked>. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+      retryable: false,
+    },
+    status: 403,
+  },
+  {
+    body: s3Error(
+      "RequestTimeout",
+      "Your socket connection to the server was not read from or written to within the timeout period."
+    ),
+    error: {
+      code: "timeout",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 400 RequestTimeout. Your socket connection to the server was not read from or written to within the timeout period. Try again.`,
+      retryable: true,
+    },
+    status: 400,
+  },
+  {
+    body: "<html>Bad Gateway</html>",
+    error: {
+      code: "server",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 502. Try again later.`,
+      retryable: true,
+    },
+    status: 502,
+  },
+  {
+    body: s3Error("NoSuchBucket", "The specified bucket does not exist"),
+    error: {
+      code: "server",
+      message: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs putObject (a PUT of the key) in an existing bucket.`,
+      retryable: false,
+    },
+    status: 404,
+  },
+] as const;
+
+const noteKey = ({ file }: { readonly file: File }) => `notes/${file.name}`;
+
+const notes = () => s3Upload({ key: noteKey, sign: presigned });
+
+describe("a refused S3 upload", () => {
+  it.effect.each(refusals)(
+    "maps $status with $body to its error, keeping the signature out of the message",
+    ({ body, error, status }) =>
+      Effect.gen(function* uploadRefused() {
+        serve(() => new Response(body, { status }));
+
+        const uploader = notes().uploader({ retry: { attempts: 1 } });
+
+        uploader.add([textFile("a.txt", "text/plain")]);
+
+        const outcome = yield* run(uploader.upload);
+
+        expect(outcome.failed.map((file) => file.error)).toStrictEqual([error]);
+      })
+  );
+
+  it.effect(
+    "fails the file instead of hanging when the signed url carries a user name and password",
+    () =>
+      Effect.gen(function* uploadCredentialedUrl() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+
+        const uploader = s3Upload({
+          key: noteKey,
+          sign: (request) => ({
+            url: `https://user:pass@photos.example.com/${request.key}`,
+          }),
+        }).uploader({ retry: { attempts: 1 } });
+
+        uploader.add([textFile("a.txt", "text/plain")]);
+
+        const outcome = yield* run(uploader.upload);
+
+        expect([
+          seen.length,
+          outcome.failed.map((file) => file.error.code),
+          outcome.failed[0]?.error.message.startsWith(
+            "puppy/client cannot send a request to https://photos.example.com/notes/a.txt: "
+          ),
+        ]).toStrictEqual([0, ["server"], true]);
+      })
+  );
+
+  it.effect(
+    "fails network, retryable, naming the bucket's CORS rules when S3 never answers",
+    () =>
+      Effect.gen(function* uploadUnreachable() {
+        vi.stubGlobal(
+          "fetch",
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only rejects like a browser's CORS failure
+          () => Promise.reject(new TypeError("Failed to fetch"))
+        );
+
+        const uploader = notes().uploader({ retry: { attempts: 1 } });
+
+        uploader.add([textFile("a.txt", "text/plain")]);
+
+        const outcome = yield* run(uploader.upload);
+
+        expect(outcome.failed.map((file) => file.error)).toStrictEqual([
+          {
+            code: "network",
+            message: `S3 at ${bucket}/notes/a.txt could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers the sign option returns in AllowedHeaders.`,
+            retryable: true,
+          },
+        ]);
+      })
+  );
+});
+
+const signProblem = (detail: string) =>
+  `puppy/client could not sign putObject of "notes/a.txt" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for a PUT of the key, and the headers it was signed with.`;
+
+const keyProblem = (detail: string) =>
+  `puppy/client could not name the S3 object for a.txt with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/a.txt".`;
+
+describe("s3Upload's callbacks", () => {
+  it.effect.each([
+    {
+      key: noteKey,
+      message: signProblem("the signing backend is down"),
+      sign: () => {
+        throw new Error("the signing backend is down");
+      },
+    },
+    {
+      key: noteKey,
+      message: signProblem(
+        "it did not return an object with an absolute url and string header values"
+      ),
+      sign: () => ({ url: "/notes/a.txt" }),
+    },
+    {
+      key: noteKey,
+      message: signProblem(
+        "a header name or value is not valid in an HTTP request"
+      ),
+      sign: () => ({
+        headers: { "bad header": "x" },
+        url: `${bucket}/notes/a.txt`,
+      }),
+    },
+    {
+      key: () => "",
+      message: keyProblem(
+        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
+      ),
+      sign: presigned,
+    },
+    {
+      key: () => "notes/../secrets/a.txt",
+      message: keyProblem(
+        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
+      ),
+      sign: presigned,
+    },
+    {
+      key: () => {
+        throw new Error("no album");
+      },
+      message: keyProblem("no album"),
+      sign: presigned,
+    },
+  ])(
+    "fails the file with server, not retryable, and sends nothing: $message",
+    ({ key, message, sign }) =>
+      Effect.gen(function* uploadMisconfigured() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+
+        const outcome = yield* run(s3Upload({ key, sign }).upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
+
+        expect(
+          outcome.failed.map((file) => [file.attempts, file.error])
+        ).toStrictEqual([[1, { code: "server", message, retryable: false }]]);
+        expect(seen).toStrictEqual([]);
+      })
+  );
+});
+
+describe("s3Upload options", () => {
+  it.each([
+    [{}, 'puppy s3Upload options are not valid: Missing key\n  at ["sign"]'],
+    [
+      { key: "photos", sign: presigned },
+      'puppy s3Upload options are not valid: Expected a function\n  at ["key"]',
+    ],
+    [
+      { multipart: "auto", sign: presigned },
+      'puppy s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]',
+    ],
+    [
+      { maxFiles: 0, sign: presigned },
+      'puppy s3Upload options are not valid: Expected a value greater than or equal to 1\n  at ["maxFiles"]',
+    ],
+  ])("throws a TypeError at construction for %j", (options, message) => {
+    // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
+    expect(() => s3Upload(options)).toThrow(new TypeError(message));
+  });
+});

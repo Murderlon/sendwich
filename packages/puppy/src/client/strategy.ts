@@ -25,4 +25,5 @@ export interface Strategy<Done, Meta, Input> {
   readonly prepare: (
     batch: Batch<Meta, Input>
   ) => Effect.Effect<ReadonlyMap<string, Plan<Done>>, UploadFailure>;
+  readonly release?: (file: PreparedFile<Meta>) => Effect.Effect<void>;
 }

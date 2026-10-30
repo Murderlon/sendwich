@@ -14,6 +14,7 @@ Pins live in `package.json` and the `pnpm-workspace.yaml` catalog, and stay exac
 
 - `pnpm check`: lockfile, typecheck, type-aware lint, format check.
 - `pnpm test`: the lint-rule tests in `scripts/*.test.ts`, then every package's tests.
+- `PUPPY_MINIO=1 pnpm --filter puppy exec vitest run test/s3`: runs the `s3Upload` tests in `packages/puppy/test/s3/` against MinIO, which `test/s3/setup.ts` starts with Docker Compose. Without the variable they skip. CI runs them as a separate step after `pnpm test`, because running them beside every package's browser tests on a cold Vite cache timed out the React and Svelte iframes.
 - `pnpm build`: package outputs.
 - `pnpm fix`: rewrites files with Oxfmt and safe Oxlint fixes. Run it only when you intend to rewrite.
 - `pnpm vendor:agent-sources`: populate the source mirrors listed in `.agent_sources/README.md`.
@@ -22,11 +23,11 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Where code goes
 
-puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It has no server side: the backend that receives the upload is the app's. Uploaders for other targets, such as presigned S3 and tus, are later work and will sit beside `httpUpload`. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
+puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It has no server side: what receives the upload is the app's own backend or a bucket the app owns. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
 
 | Entry | Home | Job | May import |
 | --- | --- | --- | --- |
-| `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, the uploader store, the per-file lifecycle, restrictions, retries, progress | nothing |
+| `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, restrictions, retries, progress | nothing |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
 | `puppy/image` | `packages/puppy/src/image/` | `resizeImage` and other transforms | `puppy/client` with `import type` only |
 | `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `packages/<framework>/src/` | Framework bindings over the uploader store | `puppy/client`, `puppy/dom`, their own framework |

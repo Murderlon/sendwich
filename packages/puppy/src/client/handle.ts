@@ -4,6 +4,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { addedOf } from "./lifecycle.js";
+import { atLeastOne } from "./shared.js";
 import type { StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
 import type { Strategy } from "./strategy.js";
@@ -59,8 +60,6 @@ const readerOf = <Input>(
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the link between an optional input and an Input that includes undefined lives in a conditional type no runtime check can name
   return () => given as Input;
 };
-
-const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 const limits = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -127,7 +126,7 @@ export const looseHandle = <Done, Meta, Input>({
           Effect.scoped(
             Effect.gen(function* uploadOnce() {
               const store = yield* openStore({
-                attempts: 1,
+                attempts: defaultAttempts,
                 autoUpload: false,
                 concurrency: 3,
                 ids,

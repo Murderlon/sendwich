@@ -6,6 +6,7 @@
     "dist"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./client": {
       "@puppy/source": "./src/client/index.ts",

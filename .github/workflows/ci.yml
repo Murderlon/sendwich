@@ -30,3 +30,7 @@ jobs:
         run: pnpm check
       - name: Test and build
         run: pnpm test && pnpm build
+      - name: Test s3Upload against MinIO
+        env:
+          PUPPY_MINIO: "1"
+        run: pnpm --filter puppy exec vitest run test/s3

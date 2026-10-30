@@ -59,6 +59,9 @@ const choose: BrowserCommand<[names: string[]]> = (_context, names) =>
 // oxlint-enable typescript/promise-function-async
 
 export default defineConfig({
+  define: {
+    "process.env.PUPPY_MINIO": JSON.stringify(process.env.PUPPY_MINIO ?? ""),
+  },
   resolve: {
     conditions: [
       "@puppy/source",
@@ -73,11 +76,12 @@ export default defineConfig({
     },
   },
   test: {
+    globalSetup: ["test/s3/setup.ts"],
     projects: [
       {
         extends: true,
         test: {
-          exclude: ["test/dom/**", "test/image/**"],
+          exclude: ["test/dom/**", "test/image/**", "test/s3/browser.test.ts"],
           include: ["test/**/*.test.ts"],
           name: "node",
           unstubGlobals: true,
@@ -85,7 +89,10 @@ export default defineConfig({
       },
       {
         extends: true,
-        optimizeDeps: { exclude: ["@effect/vitest"] },
+        optimizeDeps: {
+          exclude: ["@effect/vitest"],
+          include: ["effect/Cause", "effect/Deferred", "fast-check"],
+        },
         test: {
           browser: {
             commands: { choose, chooser },
@@ -99,7 +106,11 @@ export default defineConfig({
             }),
             screenshotFailures: false,
           },
-          include: ["test/dom/**/*.test.ts", "test/image/**/*.test.ts"],
+          include: [
+            "test/dom/**/*.test.ts",
+            "test/image/**/*.test.ts",
+            "test/s3/browser.test.ts",
+          ],
           name: "browser",
         },
       },

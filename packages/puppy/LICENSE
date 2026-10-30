@@ -20,3 +20,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+---
+
+Third-party notices
+
+src/client/sigv4.ts adapts the SigV4 signer, URI escaping, and cryptographic
+helpers from @uppy/aws-s3 (https://github.com/transloadit/uppy), MIT License,
+Copyright (c) 2018 Transloadit. The signer originated in s3mini
+(https://github.com/good-lly/s3mini), by Jølly Good, MIT License,
+Copyright (c) 2026 thinking.tools.
+
+The MIT permission grant and warranty disclaimer above apply to these portions.
+
