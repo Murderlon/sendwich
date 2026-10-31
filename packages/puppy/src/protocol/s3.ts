@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+
 export type S3Request =
   | {
       readonly operation: "putObject";
@@ -74,3 +76,31 @@ export const partsOf = (size: number, partSize: number): readonly Part[] =>
     end: Math.min(size, (index + 1) * partSize),
     start: index * partSize,
   }));
+
+const xmlEntities = new Map([
+  ["&amp;", "&"],
+  ["&apos;", "'"],
+  ["&gt;", ">"],
+  ["&lt;", "<"],
+  ["&quot;", '"'],
+]);
+
+const unescapeXml = (entity: string) => {
+  const code = Number(`0${entity.slice(2, -1)}`);
+
+  return entity[1] === "#" && code <= 0x10_ff_ff
+    ? String.fromCodePoint(code)
+    : (xmlEntities.get(entity) ?? entity);
+};
+
+export const tagOf = (name: string, xml: string) =>
+  Option.fromNullishOr(
+    new RegExp(`<${name}>(?<text>[^<]+)</${name}>`, "u").exec(xml)?.groups?.text
+  ).pipe(
+    Option.map((text) =>
+      text.replaceAll(
+        /&(?:amp|apos|gt|lt|quot|#\d+|#x[\da-f]+);/giu,
+        unescapeXml
+      )
+    )
+  );

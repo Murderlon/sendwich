@@ -10,6 +10,7 @@ import type { EndpointRequest, S3Request, SignRequest } from "#protocol";
 import {
   contentTypeOf,
   objectKey,
+  openResponse,
   partSizeOf,
   partsOf,
   refusalBody,
@@ -17,6 +18,7 @@ import {
   restrictionsOf,
   signResponse,
   startResponse,
+  tagOf,
 } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
@@ -173,34 +175,6 @@ const refusalBy = new Map<number | string, keyof typeof refusals>([
   [429, "busy"],
 ]);
 
-const xmlEntities = new Map([
-  ["&amp;", "&"],
-  ["&apos;", "'"],
-  ["&gt;", ">"],
-  ["&lt;", "<"],
-  ["&quot;", '"'],
-]);
-
-const unescapeXml = (entity: string) => {
-  const code = Number(`0${entity.slice(2, -1)}`);
-
-  return entity[1] === "#" && code <= 0x10_ff_ff
-    ? String.fromCodePoint(code)
-    : (xmlEntities.get(entity) ?? entity);
-};
-
-const tagOf = (name: string, xml: string) =>
-  Option.fromNullishOr(
-    new RegExp(`<${name}>(?<text>[^<]+)</${name}>`, "u").exec(xml)?.groups?.text
-  ).pipe(
-    Option.map((text) =>
-      text.replaceAll(
-        /&(?:amp|apos|gt|lt|quot|#\d+|#x[\da-f]+);/giu,
-        unescapeXml
-      )
-    )
-  );
-
 const errorDocument = /^\s*(?:<\?xml[^>]*\?>\s*)?<Error[\s>]/u;
 
 const completeResult = /<CompleteMultipartUploadResult[\s>/]/u;
@@ -243,6 +217,7 @@ const refusalOf = ({ status, text }: Reply, url: URL, signs: string) => {
 
 interface Opened<Input> {
   readonly uploadId: string;
+  readonly grant: Option.Option<string>;
   readonly input: Input;
   readonly etags: readonly string[];
 }
@@ -261,6 +236,10 @@ const decodeStart = Schema.decodeUnknownResult(
 
 const decodeSigned = Schema.decodeUnknownResult(
   Schema.fromJsonString(signResponse)
+);
+
+const decodeOpen = Schema.decodeUnknownResult(
+  Schema.fromJsonString(openResponse)
 );
 
 const decodeRefusal = Schema.decodeUnknownOption(
@@ -297,7 +276,12 @@ const claimOf = ({ file }: PreparedFile<unknown>) => ({
   type: file.type,
 });
 
-const signMessage = (grant: string, request: S3Request): SignRequest => {
+type SignedOperation = Exclude<
+  S3Request,
+  { readonly operation: "createMultipartUpload" }
+>;
+
+const signMessage = (grant: string, request: SignedOperation): SignRequest => {
   if (request.operation === "uploadPart") {
     return {
       grant,
@@ -308,10 +292,7 @@ const signMessage = (grant: string, request: S3Request): SignRequest => {
     };
   }
 
-  if (
-    request.operation === "putObject" ||
-    request.operation === "createMultipartUpload"
-  ) {
+  if (request.operation === "putObject") {
     return { grant, operation: request.operation, type: "sign" };
   }
 
@@ -412,14 +393,21 @@ export const s3Upload = <
 
   const signWith = (
     held: Held<Input>,
+    grant: Option.Option<string>,
     request: S3Request,
     context: Context
   ) => {
     if (options.endpoint !== undefined) {
+      if (request.operation === "createMultipartUpload") {
+        return Effect.die(
+          new Error("puppy/client opens multipart uploads through the route")
+        );
+      }
+
       return post(
         options.endpoint,
         signMessage(
-          Option.getOrElse(held.grant, () => ""),
+          Option.getOrElse(grant, () => ""),
           request
         ),
         decodeSigned
@@ -445,6 +433,7 @@ export const s3Upload = <
 
   const send = Effect.fnUntraced(function* send(
     held: Held<Input>,
+    grant: Option.Option<string>,
     request: S3Request,
     context: Context,
     body: Blob | string,
@@ -452,6 +441,7 @@ export const s3Upload = <
   ) {
     const { headers: signedHeaders, url } = yield* signWith(
       held,
+      grant,
       request,
       context
     );
@@ -531,6 +521,7 @@ export const s3Upload = <
     if (Option.isNone(open) && !(yield* inParts(file))) {
       const { url } = yield* send(
         held,
+        held.grant,
         { contentType, key: held.key, operation: "putObject" },
         context,
         file,
@@ -546,19 +537,45 @@ export const s3Upload = <
       operation: "createMultipartUpload",
     };
 
-    const started = Option.isSome(open)
-      ? open.value
-      : yield* send(held, create, context, "").pipe(
-          Effect.flatMap(({ reply, url }) =>
-            Effect.fromOption(tagOf("UploadId", reply.text)).pipe(
-              Effect.mapError(() =>
-                serverFailure(
-                  `S3 answered createMultipartUpload of ${placeOf(url)} without an UploadId. Check that ${signs(create)}.`
-                )
-              )
+    const opened = (endpoint: string) =>
+      post(
+        endpoint,
+        { grant: Option.getOrElse(held.grant, () => ""), type: "open" },
+        decodeOpen
+      ).pipe(
+        Effect.tapError(({ error }) =>
+          error.code === "forbidden" ? held.forget : Effect.void
+        ),
+        Effect.map(({ grant, uploadId }) => ({
+          grant: Option.some(grant),
+          uploadId,
+        }))
+      );
+
+    const created = send(held, held.grant, create, context, "").pipe(
+      Effect.flatMap(({ reply, url }) =>
+        Effect.fromOption(tagOf("UploadId", reply.text)).pipe(
+          Effect.mapError(() =>
+            serverFailure(
+              `S3 answered createMultipartUpload of ${placeOf(url)} without an UploadId. Check that ${signs(create)}.`
             )
-          ),
-          Effect.map((uploadId) => ({ etags: [], input, uploadId })),
+          )
+        )
+      ),
+      Effect.map((uploadId) => ({ grant: Option.none<string>(), uploadId }))
+    );
+
+    const started: Opened<Input> = Option.isSome(open)
+      ? open.value
+      : yield* (
+          options.endpoint === undefined ? created : opened(options.endpoint)
+        ).pipe(
+          Effect.map(({ grant, uploadId }) => ({
+            etags: [],
+            grant,
+            input,
+            uploadId,
+          })),
           Effect.tap((value) => Ref.set(held.opened, Option.some(value)))
         );
 
@@ -573,6 +590,7 @@ export const s3Upload = <
 
       const { reply, url } = yield* send(
         held,
+        started.grant,
         { key: held.key, operation: "uploadPart", partNumber, uploadId },
         context,
         file.slice(start, end),
@@ -599,6 +617,7 @@ export const s3Upload = <
 
     const { url } = yield* send(
       held,
+      started.grant,
       { key: held.key, operation: "completeMultipartUpload", uploadId },
       context,
       completion(etags)
@@ -619,10 +638,11 @@ export const s3Upload = <
     const open = yield* Ref.getAndSet(held.value.opened, Option.none());
 
     if (Option.isSome(open)) {
-      const { input, uploadId } = open.value;
+      const { grant, input, uploadId } = open.value;
 
       yield* send(
         held.value,
+        grant,
         { key: held.value.key, operation: "abortMultipartUpload", uploadId },
         { file: prepared.file, input, meta: prepared.meta },
         ""

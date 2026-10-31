@@ -43,7 +43,7 @@ puppy has no server piece for `httpUpload`. The receiver is your backend, in any
 
 ## Upload to S3
 
-`s3Handler` runs in your app's backend as one `POST` route. It checks each batch against your rules, asks your `authorize` function who may upload and under which key, and presigns every S3 request the browser then makes. It stores nothing and calls nothing, so it runs on serverless and edge runtimes.
+`s3Handler` runs in your app's backend as one `POST` route. It checks each batch against your rules, asks your `authorize` function who may upload and under which key, and presigns every S3 request the browser then makes. It stores nothing, and its one request to S3 creates a multipart upload, so it runs on serverless and edge runtimes.
 
 Put the rules in a module both sides import:
 
@@ -97,7 +97,7 @@ const avatar = s3Upload({ ...avatarRules, endpoint: "/api/uploads/avatar" });
 
 ### What the route enforces
 
-The route refuses a batch that breaks `accept`, `maxSize` or `maxFiles`. For each file it accepts, it answers a grant, which holds the key, the size, the content type and the part size, signed with `secret` and valid for 24 hours. Every later request from the browser carries the grant, and the route presigns it for 15 minutes on the granted key with `Content-Length` and `Content-Type` signed. S3 refuses a body of any other length or type, and the route refuses a part number past the granted size.
+The route refuses a batch that breaks `accept`, `maxSize` or `maxFiles`. For each file it accepts, it answers a grant, which holds the key, the size, the content type and the part size, signed with `secret` and valid for 24 hours. Every later request from the browser carries the grant, and the route presigns it on the granted key with `Content-Length` and `Content-Type` signed, for 15 minutes or until the grant expires, whichever comes first. S3 refuses a body of any other length or type, and the route refuses a part number past the granted size. The route creates each multipart upload itself and answers a grant that names it, so parts, completion and abort are signed only for that upload. An earlier upload on the same key cannot be finished under a later grant.
 
 The signed type is the file's media type without parameters, when `accept` names it by type. Otherwise it is `application/octet-stream`, so a file accepted by its extension alone cannot choose how browsers render it. A route without `accept` signs the type the browser declares.
 

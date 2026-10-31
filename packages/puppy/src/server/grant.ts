@@ -12,6 +12,7 @@ export interface Grant {
   readonly type: string;
   readonly partSize: number;
   readonly expires: number;
+  readonly uploadId?: string;
 }
 
 const grantJson = Schema.fromJsonString(
@@ -21,6 +22,7 @@ const grantJson = Schema.fromJsonString(
     partSize: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     type: Schema.String,
+    uploadId: Schema.optionalKey(Schema.NonEmptyString),
   })
 );
 

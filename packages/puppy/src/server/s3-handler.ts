@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 import type {
   FileClaim,
+  OpenRequest,
   RefusalBody,
   Restrictions,
   SignRequest,
@@ -20,6 +21,7 @@ import {
   mediaTypeOf,
   objectKey,
   objectUrl,
+  openRequest,
   partSizeOf,
   partsOf,
   presign,
@@ -31,8 +33,9 @@ import {
   startRequest,
 } from "#protocol";
 
-import type { Grant, GrantRefused } from "./grant.js";
-import { openGrant, sealGrant } from "./grant.js";
+import type { Grant } from "./grant.js";
+import { GrantRefused, openGrant, sealGrant } from "./grant.js";
+import { createUpload } from "./s3.js";
 import type {
   StandardSchemaV1,
   StandardSchemaV1Issue,
@@ -140,6 +143,8 @@ const decodeOptions = Schema.decodeUnknownResult(
 const decodeType = Schema.decodeUnknownEffect(requestType);
 
 const decodeStart = Schema.decodeUnknownEffect(startRequest);
+
+const decodeOpen = Schema.decodeUnknownEffect(openRequest);
 
 const decodeSign = Schema.decodeUnknownEffect(signRequest);
 
@@ -264,10 +269,7 @@ const signedHeadersOf = (
     });
   }
 
-  const headers: Readonly<Record<string, string>> =
-    message.operation === "createMultipartUpload"
-      ? { "content-type": grant.type }
-      : {};
+  const headers: Readonly<Record<string, string>> = {};
 
   return Result.succeed(headers);
 };
@@ -423,10 +425,56 @@ export const s3Handler = <Input = undefined, Context = undefined>(
     return { files: granted };
   });
 
+  const urlLifetimeFor = Effect.fnUntraced(function* urlLifetimeFor(
+    grant: Grant
+  ) {
+    const left = Math.floor(
+      (grant.expires - (yield* Clock.currentTimeMillis)) / 1000
+    );
+
+    return left < 1
+      ? yield* grantRefusal(new GrantRefused({ reason: "expired" }))
+      : Math.min(urlLifetime, left);
+  });
+
+  const open = Effect.fnUntraced(function* open(message: OpenRequest) {
+    const grant = yield* openGrant(secret, scope, message.grant).pipe(
+      Effect.mapError(grantRefusal)
+    );
+
+    const url = yield* presign(yield* signingKey, {
+      ...requestOf({ operation: "createMultipartUpload" }),
+      expiresIn: yield* urlLifetimeFor(grant),
+      headers: { "content-type": grant.type },
+      url: objectUrl(bucket.endpoint, grant.key),
+    });
+
+    const uploadId = yield* createUpload(url, grant);
+
+    return {
+      grant: yield* sealGrant(secret, scope, {
+        ...grant,
+        uploadId,
+      }),
+      uploadId,
+    };
+  });
+
   const sign = Effect.fnUntraced(function* sign(message: SignRequest) {
     const grant = yield* openGrant(secret, scope, message.grant).pipe(
       Effect.mapError(grantRefusal)
     );
+
+    if (
+      message.operation !== "putObject" &&
+      message.uploadId !== grant.uploadId
+    ) {
+      return yield* refuse(
+        403,
+        "forbidden",
+        "The upload grant does not cover this multipart upload. Retry the file to start the upload again."
+      );
+    }
 
     if (message.operation === "putObject" && grant.size > maxPutSize) {
       return yield* refuse(
@@ -440,7 +488,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
 
     const url = yield* presign(yield* signingKey, {
       ...requestOf(message),
-      expiresIn: urlLifetime,
+      expiresIn: yield* urlLifetimeFor(grant),
       headers,
       url: objectUrl(bucket.endpoint, grant.key),
     });
@@ -469,12 +517,16 @@ export const s3Handler = <Input = undefined, Context = undefined>(
 
     const { type } = yield* decodeType(body).pipe(unreadable);
 
-    return type === "start"
-      ? yield* start(
-          yield* decodeStart(body).pipe(unreadable),
-          request,
-          context
-        )
+    if (type === "start") {
+      return yield* start(
+        yield* decodeStart(body).pipe(unreadable),
+        request,
+        context
+      );
+    }
+
+    return type === "open"
+      ? yield* open(yield* decodeOpen(body).pipe(unreadable))
       : yield* sign(yield* decodeSign(body).pipe(unreadable));
   });
 

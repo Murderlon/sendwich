@@ -1,5 +1,7 @@
 export {
   objectKey,
+  openRequest,
+  openResponse,
   refusalBody,
   requestType,
   signRequest,
@@ -10,6 +12,7 @@ export {
 
 export type {
   EndpointRequest,
+  OpenRequest,
   RefusalBody,
   SignRequest,
   StartRequest,
@@ -29,7 +32,7 @@ export type {
   Size,
 } from "./restrictions.js";
 
-export { contentTypeOf, partSizeOf, partsOf, requestOf } from "./s3.js";
+export { contentTypeOf, partSizeOf, partsOf, requestOf, tagOf } from "./s3.js";
 
 export type { Part, RequestLine, S3Request } from "./s3.js";
 

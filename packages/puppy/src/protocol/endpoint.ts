@@ -27,7 +27,7 @@ export const startRequest = Schema.Struct({
 export const signRequest = Schema.Union([
   Schema.Struct({
     grant,
-    operation: Schema.Literals(["putObject", "createMultipartUpload"]),
+    operation: Schema.Literal("putObject"),
     type: Schema.Literal("sign"),
   }),
   Schema.Struct({
@@ -48,11 +48,18 @@ export const signRequest = Schema.Union([
   }),
 ]);
 
-export const requestType = Schema.Struct({
-  type: Schema.Literals(["start", "sign"]),
+export const openRequest = Schema.Struct({
+  grant,
+  type: Schema.Literal("open"),
 });
 
-export type EndpointRequest = StartRequest | SignRequest;
+export const requestType = Schema.Struct({
+  type: Schema.Literals(["start", "open", "sign"]),
+});
+
+export type OpenRequest = typeof openRequest.Type;
+
+export type EndpointRequest = StartRequest | OpenRequest | SignRequest;
 
 export type StartRequest = typeof startRequest.Type;
 
@@ -66,6 +73,11 @@ export const startResponse = Schema.Struct({
       partSize: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     })
   ),
+});
+
+export const openResponse = Schema.Struct({
+  grant,
+  uploadId,
 });
 
 export const signResponse = Schema.Struct({

@@ -8,6 +8,7 @@ import type {
   EndpointRequest,
   SignRequest,
 } from "../../src/protocol/endpoint.js";
+import { openResponse } from "../../src/protocol/endpoint.js";
 import { sign } from "./backend.js";
 
 const minio = "http://localhost:9002/puppy";
@@ -55,6 +56,12 @@ const grantFor = (file: FileClaim) =>
   post({ files: [file], type: "start" }).pipe(
     Effect.flatMap(started),
     Effect.map(({ files }) => files[0].grant),
+    Effect.orDie
+  );
+
+const openFor = (grant: string) =>
+  post({ grant, type: "open" }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(openResponse)),
     Effect.orDie
   );
 
@@ -154,23 +161,13 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
           (_, index) => 97 + (index % 26)
         );
 
-        const grant = yield* grantFor({
-          name: "parts.bin",
-          size,
-          type: "application/octet-stream",
-        });
-
-        const create = yield* signFor({
-          grant,
-          operation: "createMultipartUpload",
-          type: "sign",
-        });
-
-        const opened = yield* send(create, "POST", "");
-
-        const uploadId =
-          /<UploadId>(?<id>[^<]+)<\/UploadId>/u.exec(opened.text)?.groups?.id ??
-          "";
+        const { grant, uploadId } = yield* openFor(
+          yield* grantFor({
+            name: "parts.bin",
+            size,
+            type: "application/octet-stream",
+          })
+        );
 
         const part = (partNumber: number) =>
           signFor({
@@ -234,5 +231,52 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
         expect((yield* stored("server/parts.bin")).body.length).toBe(size);
       })
   );
+
+  it.live(
+    "refuses to complete an earlier upload under a later, smaller grant for the same key",
+    () =>
+      Effect.gen(function* earlierUpload() {
+        const html = "<script>alert(1)</script>";
+
+        const earlier = yield* openFor(
+          yield* grantFor({
+            name: "reused.png",
+            size: html.length,
+            type: "text/html",
+          })
+        );
+
+        const part = yield* signFor({
+          grant: earlier.grant,
+          operation: "uploadPart",
+          partNumber: 1,
+          type: "sign",
+          uploadId: earlier.uploadId,
+        });
+
+        const sent = yield* send(part, "PUT", html);
+
+        const later = yield* grantFor({
+          name: "reused.png",
+          size: 1,
+          type: "image/png",
+        });
+
+        expect(sent.status).toBe(200);
+        expect(
+          yield* post({
+            grant: later,
+            operation: "completeMultipartUpload",
+            type: "sign",
+            uploadId: earlier.uploadId,
+          })
+        ).toStrictEqual({
+          code: "forbidden",
+          message:
+            "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
+        });
+      })
+  );
 });
+
 // oxlint-enable typescript/promise-function-async

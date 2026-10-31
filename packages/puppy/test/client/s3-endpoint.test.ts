@@ -59,8 +59,10 @@ const serve = (
 ) => {
   const seen: Seen[] = [];
 
-  vi.stubGlobal("fetch", (request: Request) =>
-    request
+  vi.stubGlobal("fetch", (input: Request | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+
+    return request
       .clone()
       .text()
       .then((body) => {
@@ -81,8 +83,8 @@ const serve = (
         return url.origin === new URL(app).origin
           ? route(request)
           : s3(request, url);
-      })
-  );
+      });
+  });
 
   return seen;
 };
@@ -183,7 +185,7 @@ describe("s3Upload with endpoint", () => {
   );
 
   it.effect(
-    "resumes a multipart upload under the same grant after S3 fails a part, without starting again",
+    "opens a multipart upload through the route, and resumes it under the same grant after S3 fails a part",
     () =>
       Effect.gen(function* resume() {
         const route = routeFor(() => ({ key: () => "videos/v.bin" }));
@@ -212,7 +214,7 @@ describe("s3Upload with endpoint", () => {
             .map((request) => [typeOf(request), operationOf(request)])
         ).toStrictEqual([
           ["start", ""],
-          ["sign", "createMultipartUpload"],
+          ["open", ""],
           ["sign", "uploadPart"],
           ["sign", "uploadPart"],
           ["sign", "uploadPart"],

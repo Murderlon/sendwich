@@ -113,7 +113,7 @@ node "$S/consumer/s3-handler.mts" --endpoint http://localhost:9002/puppy \
   --access-key-id puppyminio --secret-access-key puppyminiosecret --deny "$S/single.txt"
 ```
 
-A single file shows `route start`, then `route sign putObject`. A multipart file shows one start, `createMultipartUpload`, one `uploadPart` per 5 MiB part and `completeMultipartUpload`, with no second start. Each completes under `verify-handler/<filename>`, and `stored` reads back `200` with the type the grant signed. `--deny` prints only `route start` and an `error` of `forbidden` with `Sign in to upload.`. Reading `location` back needs a public-read bucket, such as the examples bucket below. Against the test bucket it reads `403`.
+A single file shows `route start`, then `route sign putObject`. A multipart file shows one start, `route open`, one `uploadPart` per 5 MiB part and `completeMultipartUpload`, with no second start. Each completes under `verify-handler/<filename>`, and `stored` reads back `200` with the type the grant signed. `--deny` prints only `route start` and an `error` of `forbidden` with `Sign in to upload.`. Reading `location` back needs a public-read bucket, such as the examples bucket below. Against the test bucket it reads `403`.
 
 Stop only this shell's MinIO project, then copy evidence out of `$S` before removing it:
 

@@ -5,10 +5,14 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import type { FileClaim, S3HandlerOptions, UploadBatch } from "puppy/server";
 import { s3Handler } from "puppy/server";
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
 
 import type { EndpointRequest } from "../../src/protocol/endpoint.js";
-import { signResponse, startResponse } from "../../src/protocol/endpoint.js";
+import {
+  openResponse,
+  signResponse,
+  startResponse,
+} from "../../src/protocol/endpoint.js";
 import { advance, fakeTime } from "../client/fixtures.js";
 
 const bucket = {
@@ -83,8 +87,51 @@ const grantOf = Effect.fnUntraced(function* grantOf(
   return files[0].grant;
 });
 
+const s3Calls: string[] = [];
+
+const s3Creates = (reply: () => Response) => {
+  s3Calls.length = 0;
+
+  vi.stubGlobal("fetch", (input: URL, init: RequestInit) => {
+    const url = new URL(input);
+    const type = new Headers(init.headers).get("content-type") ?? "";
+
+    s3Calls.push(
+      `${init.method ?? "GET"} ${url.pathname}?${[...url.searchParams.keys()].filter((name) => !name.startsWith("X-Amz")).join("&")} ${type} ${url.searchParams.get("X-Amz-SignedHeaders") ?? ""}`
+    );
+
+    return Promise.resolve(reply());
+  });
+};
+
+const created = () =>
+  new Response(
+    "<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>"
+  );
+
+const openedOf = Effect.fnUntraced(function* openedOf(
+  handler: (request: Request) => Promise<Response>,
+  file: FileClaim = photo
+) {
+  const grant = yield* grantOf(handler, file);
+
+  s3Creates(created);
+
+  const { json } = yield* post(handler, { grant, type: "open" });
+
+  const opened = yield* Schema.decodeUnknownEffect(openResponse)(json).pipe(
+    Effect.orDie
+  );
+
+  return opened.grant;
+});
+
 const signedOf = (json: Schema.Json) =>
   Schema.decodeUnknownEffect(signResponse)(json).pipe(Effect.orDie);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("s3Handler start", () => {
   it.effect(
@@ -359,12 +406,6 @@ describe("s3Handler sign", () => {
 
   it.effect.each([
     {
-      headers: { "content-type": "image/png" },
-      operation: { operation: "createMultipartUpload" } as const,
-      query: { uploads: "" },
-      signedHeaders: "content-type;host",
-    },
-    {
       headers: {},
       operation: {
         operation: "uploadPart",
@@ -393,11 +434,11 @@ describe("s3Handler sign", () => {
       signedHeaders: "host",
     },
   ])(
-    "presigns $operation.operation of the granted key",
+    "presigns $operation.operation of the opened upload",
     ({ headers, operation, query, signedHeaders }) =>
       Effect.gen(function* signOperation() {
         const handler = avatars();
-        const grant = yield* grantOf(handler);
+        const grant = yield* openedOf(handler);
 
         const { json } = yield* post(handler, {
           grant,
@@ -425,7 +466,7 @@ describe("s3Handler sign", () => {
       Effect.gen(function* pastLastPart() {
         const handler = avatars({ maxSize: "20MiB" });
 
-        const grant = yield* grantOf(handler, {
+        const grant = yield* openedOf(handler, {
           name: "video.png",
           size: 6 * 1024 * 1024,
           type: "image/png",
@@ -510,7 +551,28 @@ describe("s3Handler sign", () => {
     })
   );
 
-  it.effect("refuses a grant 24 hours after it was sealed", () =>
+  it.effect("presigns no URL that outlives its grant", () =>
+    Effect.gen(function* cappedLifetime() {
+      yield* fakeTime;
+
+      const handler = avatars();
+      const grant = yield* grantOf(handler);
+
+      yield* advance(24 * 60 * 60 * 1000 - 60_000);
+
+      const { json } = yield* post(handler, {
+        grant,
+        operation: "putObject",
+        type: "sign",
+      });
+
+      const signed = yield* signedOf(json);
+
+      expect(new URL(signed.url).searchParams.get("X-Amz-Expires")).toBe("60");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("refuses a grant in the last second of its 24 hours", () =>
     Effect.gen(function* expired() {
       yield* fakeTime;
 
@@ -523,10 +585,10 @@ describe("s3Handler sign", () => {
         type: "sign",
       });
 
-      yield* advance(24 * 60 * 60 * 1000 - 1);
+      yield* advance(24 * 60 * 60 * 1000 - 1000);
       expect((yield* sign).status).toBe(200);
 
-      yield* advance(1);
+      yield* advance(1000);
       expect(yield* sign).toStrictEqual({
         json: {
           code: "forbidden",
@@ -536,6 +598,81 @@ describe("s3Handler sign", () => {
         status: 403,
       });
     }).pipe(Effect.scoped)
+  );
+});
+
+describe("s3Handler open", () => {
+  it.effect(
+    "creates the multipart upload at S3 with the granted type, and seals its upload id into a new grant",
+    () =>
+      Effect.gen(function* openUpload() {
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
+
+        s3Creates(created);
+
+        const { json, status } = yield* post(handler, { grant, type: "open" });
+
+        expect(status).toBe(200);
+        expect(json).toMatchObject({ uploadId: "up-1" });
+        expect(s3Calls).toStrictEqual([
+          "POST /avatars/user-1/me.png?uploads image/png content-type;host",
+        ]);
+      })
+  );
+
+  it.effect.each([
+    {
+      grantFor: grantOf,
+      name: "a grant from start, which names no upload",
+    },
+    {
+      grantFor: openedOf,
+      name: "the grant of another upload",
+    },
+  ])("refuses to sign a part of up-2 with $name", ({ grantFor }) =>
+    Effect.gen(function* foreignUpload() {
+      const handler = avatars();
+      const grant = yield* grantFor(handler, photo);
+
+      expect(
+        yield* post(handler, {
+          grant,
+          operation: "uploadPart",
+          partNumber: 1,
+          type: "sign",
+          uploadId: "up-2",
+        })
+      ).toStrictEqual({
+        json: {
+          code: "forbidden",
+          message:
+            "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
+        },
+        status: 403,
+      });
+    })
+  );
+
+  it.effect("rethrows S3's refusal to create the upload", () =>
+    Effect.gen(function* createRefused() {
+      const handler = avatars();
+      const grant = yield* grantOf(handler);
+
+      s3Creates(
+        () =>
+          new Response("<Error><Code>AccessDenied</Code></Error>", {
+            status: 403,
+          })
+      );
+
+      const failure = yield* thrown(handler, { grant, type: "open" });
+
+      expect(failure).toMatchObject({
+        message:
+          "puppy s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
+      });
+    })
   );
 });
 
