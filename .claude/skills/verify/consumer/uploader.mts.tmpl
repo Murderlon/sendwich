@@ -83,7 +83,10 @@ if (values["cancel-ms"] !== undefined) {
     const target = uploader.getSnapshot().files.find((file) => file.status === "uploading");
 
     console.log(`${stamp()} cancel ${target?.name ?? "nothing uploading"}`);
-    uploader.cancel(target?.id);
+
+    if (target !== undefined) {
+      uploader.cancel(target.id);
+    }
   }, Number(values["cancel-ms"]));
 }
 
@@ -92,7 +95,8 @@ if (values["destroy-ms"] !== undefined) {
     console.log(`${stamp()} destroy (${emissions} emissions so far)`);
     uploader.destroy();
     setTimeout(() => {
-      console.log(`${stamp()} emissions after destroy: ${emissions}`);
+      console.log(`${stamp()} emissions after destroy: ${emissions}, upload() still pending`);
+      process.exit(0);
     }, 500);
   }, Number(values["destroy-ms"]));
 }

@@ -8,13 +8,15 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     click: { multiple: true, type: "string" },
+    "click-after": { multiple: true, type: "string" },
+    cookie: { multiple: true, type: "string" },
     list: { default: "#attachments-files", type: "string" },
-    "offline-ms": { type: "string" },
     ready: { type: "string" },
     out: { default: ".", type: "string" },
     target: { default: "#attachments-drop", type: "string" },
     "timeout-ms": { default: "30000", type: "string" },
     url: { type: "string" },
+    "wait-for": { type: "string" },
   },
 });
 
@@ -37,11 +39,16 @@ const context = await browser.newContext({
   recordVideo: { dir: values.out, size: { height: 720, width: 1280 } },
   viewport: { height: 720, width: 1280 },
 });
+const url = values.url ?? "http://localhost:5173";
+
+await context.addCookies(
+  (values.cookie ?? []).map((pair) => ({ name: pair.split("=")[0] ?? pair, url, value: pair.slice(pair.indexOf("=") + 1) }))
+);
 const page = await context.newPage();
 
 page.on("console", (message) => say(`console ${message.type()}: ${message.text()}`));
 page.on("pageerror", (error) => say(`pageerror ${error.message}`));
-await page.goto(values.url ?? "http://localhost:5173");
+await page.goto(url);
 
 if (values.ready !== undefined) {
   await page.locator(values.ready).waitFor({ state: "attached" });
@@ -119,20 +126,30 @@ const folderDrop = async (root: string) => {
 };
 
 const listed = () =>
-  page.locator(`${values.list} li`).evaluateAll((items) =>
-    items.map((item) => `${item.getAttribute("data-state")} ${item.querySelector("strong")?.textContent ?? ""} ${item.querySelector("code")?.textContent ?? ""} ${item.querySelector("span")?.textContent ?? ""}`)
-  );
+  page
+    .locator(`${values.list} li`)
+    .evaluateAll((items) =>
+      items.map((item) => {
+        const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+        const words: string[] = [];
 
-const alerts = () => page.locator("[role=alert]").allTextContents();
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          words.push(node.textContent?.trim() ?? "");
+        }
+
+        return `${item.getAttribute("data-state")} ${words.filter((word) => word !== "").join(" ")}`;
+      })
+    );
+
+const alerts = async () => (await page.locator("[role=alert]").allTextContents()).filter((text) => text.trim() !== "");
 
 const watch = async (expected: number) => {
   const deadline = Date.now() + Number(values["timeout-ms"]);
   let last = "";
 
-  if (values["offline-ms"] !== undefined) {
-    setTimeout(() => {
-      void context.setOffline(true).then(() => say("network offline"));
-    }, Number(values["offline-ms"]));
+  for (const selector of values["click-after"] ?? []) {
+    await page.locator(selector).click();
+    say(`clicked ${selector}`);
   }
 
   while (Date.now() < deadline) {
@@ -144,7 +161,17 @@ const watch = async (expected: number) => {
       last = now;
     }
 
-    const settled = items.length >= expected && items.every((item) => /^(complete|failed|canceled) /u.test(item));
+    const waited = values["wait-for"] === undefined ? null : page.locator(values["wait-for"]);
+
+    if (waited !== null && (await waited.count()) > 0) {
+      const link = waited.locator("a");
+      const href = (await link.count()) > 0 ? await link.first().getAttribute("href") : "";
+
+      say(`found ${values["wait-for"]}: ${await waited.first().innerText()} ${href ?? ""}`);
+      return;
+    }
+
+    const settled = waited === null && items.length >= expected && items.every((item) => /^(complete|failed|canceled) /u.test(item));
 
     if (settled) {
       return;
@@ -160,8 +187,14 @@ if (action === "drop") {
   await cdpDrop(paths);
   await watch(paths.flatMap(walk).length);
 } else if (action === "pick") {
-  await page.keyboard.press("Tab");
-  say(`focused ${await page.evaluate(() => document.activeElement?.id ?? "")}`);
+  for (let presses = 1; presses <= 30; presses += 1) {
+    await page.keyboard.press("Tab");
+
+    if (await target.evaluate((element) => element.contains(document.activeElement))) {
+      say(`focused ${values.target} after ${presses} Tab presses`);
+      break;
+    }
+  }
   const chooser = page.waitForEvent("filechooser");
 
   await page.keyboard.press("Enter");
@@ -202,7 +235,9 @@ if (action === "drop") {
 } else if (action === "a11y") {
   say(`accessibility tree\n${await page.locator("body").ariaSnapshot()}`);
 } else {
-  say("usage: drive.mts --url <playground> --out <dir> [--click <selector>]... drop|pick|folder|paste|submit|a11y [paths]");
+  say(
+    "usage: drive.mts --url <page> --out <dir> [--target <sel>] [--list <sel>] [--ready <sel>] [--wait-for <sel>] [--cookie name=value]... [--click <sel>]... [--click-after <sel>]... [--timeout-ms <n>] drop|pick|folder|paste|submit|a11y [paths]"
+  );
 }
 
 await page.screenshot({ fullPage: true, path: join(values.out, `${action}.png`) });

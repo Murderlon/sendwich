@@ -54,15 +54,19 @@ if (values["abort-ms"] !== undefined) {
   setTimeout(() => controller.abort(), Number(values["abort-ms"]));
 }
 
-const result = await photos.upload(files, {
-  onProgress: ({ percent }) => console.log(`progress ${percent}%`),
-  signal: controller.signal,
-});
+try {
+  const result = await photos.upload(files, {
+    onProgress: ({ percent }) => console.log(`progress ${percent}%`),
+    signal: controller.signal,
+  });
 
-console.log(
-  JSON.stringify(
-    result,
-    (key, value) => (value instanceof File ? `File(${value.name})` : value),
-    2
-  )
-);
+  console.log(
+    JSON.stringify(
+      result,
+      (key, value) => (value instanceof File ? `File(${value.name})` : value),
+      2
+    )
+  );
+} catch (error) {
+  console.log(`upload() rejected: ${(error as Error).name}: ${(error as Error).message}`);
+}
