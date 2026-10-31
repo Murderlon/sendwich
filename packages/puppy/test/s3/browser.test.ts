@@ -137,6 +137,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
               endpoint,
               region: "us-east-1",
             },
+            name: "routed",
             secret: "a test secret that is at least 32 bytes long",
           });
 

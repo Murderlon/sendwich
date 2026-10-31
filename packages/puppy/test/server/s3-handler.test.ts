@@ -29,7 +29,7 @@ const secret = "a test secret that is at least 32 bytes long";
 const photo: FileClaim = { name: "me.png", size: 10, type: "image/png" };
 
 const avatars = (
-  overrides: Partial<S3HandlerOptions<undefined, undefined>> = {}
+  overrides: Partial<S3HandlerOptions<undefined, undefined, unknown>> = {}
 ) =>
   s3Handler({
     accept: ["image/*"],
@@ -40,6 +40,7 @@ const avatars = (
     bucket,
     maxFiles: 2,
     maxSize: "1MB",
+    name: "avatars",
     secret,
     ...overrides,
   });
@@ -49,6 +50,7 @@ type Body = EndpointRequest | { readonly raw: string };
 const unlimited = s3Handler({
   authorize: () => ({ key: (file) => `files/${file.name}`, owner: "user-1" }),
   bucket,
+  name: "files",
   secret,
 });
 
@@ -263,6 +265,7 @@ describe("s3Handler start", () => {
                 owner: locals.user,
               },
         bucket,
+        name: "avatars",
         secret,
       });
 
@@ -298,6 +301,7 @@ describe("s3Handler start", () => {
           input: Schema.toStandardSchemaV1(
             Schema.Struct({ projectId: Schema.NumberFromString })
           ),
+          name: "projects",
           secret,
         });
 
@@ -906,6 +910,28 @@ describe("s3Handler options", () => {
     );
   });
 
+  it.each([
+    {
+      make: () => avatars({ name: "" }),
+      message:
+        'puppy s3Handler options are not valid: it is empty. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
+      name: "an empty name",
+    },
+    {
+      make: () =>
+        s3Handler(
+          // SAFETY: the test passes the options a JavaScript caller could leave the name out of.
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges options the types reject
+          { authorize: () => ({ deny: "No" }), bucket, secret } as never
+        ),
+      message:
+        'puppy s3Handler options are not valid: name is missing. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
+      name: "no name",
+    },
+  ])("throws a TypeError for $name", ({ make, message }) => {
+    expect(make).toThrow(new TypeError(message));
+  });
+
   it.effect.each([
     { name: "neither key nor deny", returned: { allow: true } },
     { name: "a key without an owner", returned: { key: () => "a" } },
@@ -1049,6 +1075,10 @@ describe("s3Handler verify", () => {
   it.effect.each([
     { name: "another accept list", overrides: { accept: ["image/png"] } },
     { name: "another maxSize", overrides: { maxSize: "2MB" as const } },
+    {
+      name: "the same rules and another name",
+      overrides: { name: "logos" },
+    },
   ])(
     "refuses a token sealed by a route with $name as forbidden",
     ({ overrides }) =>
@@ -1061,11 +1091,20 @@ describe("s3Handler verify", () => {
       })
   );
 
-  it.effect.each(["sign", "open"] as const)(
-    "refuses to %s with a grant from a route with other rules",
-    (type) =>
-      Effect.gen(function* otherRulesSign() {
-        const grant = yield* grantOf(avatars({ maxSize: "2MB" }));
+  it.effect.each(
+    (["sign", "open"] as const).flatMap((type) => [
+      { other: "other rules", overrides: { maxSize: "2MB" as const }, type },
+      {
+        other: "the same rules and another name",
+        overrides: { name: "logos" },
+        type,
+      },
+    ])
+  )(
+    "refuses to $type with a grant from a route with $other",
+    ({ overrides, type }) =>
+      Effect.gen(function* otherRoute() {
+        const grant = yield* grantOf(avatars(overrides));
 
         s3Replies(created);
 
@@ -1193,6 +1232,279 @@ describe("s3Handler verify", () => {
         )
       );
     })
+  );
+});
+
+interface Locals {
+  readonly user: string;
+}
+
+const confirming = (
+  onUploaded: NonNullable<
+    S3HandlerOptions<undefined, Locals, unknown>["onUploaded"]
+  >
+) =>
+  s3Handler({
+    accept: ["image/*"],
+    authorize: (_batch, locals: Locals) => ({
+      key: (file) => `avatars/${locals.user}/${file.name}`,
+      owner: locals.user,
+    }),
+    bucket,
+    maxSize: "1MB",
+    name: "avatars",
+    onUploaded,
+    secret,
+  });
+
+const startedAt = Effect.fnUntraced(function* startedAt(
+  handler: ReturnType<typeof confirming>
+) {
+  const response = yield* Effect.promise(() =>
+    handler(requestOf({ files: [photo], type: "start" }), { user: "user-1" })
+  );
+
+  const { json } = yield* answer(response);
+
+  const { files } = yield* Schema.decodeUnknownEffect(startResponse)(json).pipe(
+    Effect.orDie
+  );
+
+  return files[0]?.grant ?? "";
+});
+
+const completedAt = (
+  handler: ReturnType<typeof confirming>,
+  grant: string,
+  request = requestOf({ grant, type: "complete" })
+) =>
+  Effect.promise(() => handler(request, { user: "user-2" })).pipe(
+    Effect.flatMap(answer)
+  );
+
+const confirmsAt = (handler: (request: Request) => Promise<Response>) =>
+  post(handler, { files: [photo], type: "start" }).pipe(
+    Effect.flatMap(({ json }) =>
+      Schema.decodeUnknownEffect(startResponse)(json)
+    ),
+    Effect.map(({ complete }) => complete),
+    Effect.orDie
+  );
+
+describe("s3Handler complete", () => {
+  it.effect(
+    "answers complete: true at start only when the route has onUploaded",
+    () =>
+      Effect.gen(function* advertise() {
+        expect([
+          yield* confirmsAt(avatars()),
+          yield* confirmsAt(avatars({ onUploaded: () => ({ saved: true }) })),
+        ]).toStrictEqual([false, true]);
+      })
+  );
+
+  it.effect(
+    "runs onUploaded once with the stored object, the grant's owner, the request and the route's context, and answers its data",
+    () =>
+      Effect.gen(function* confirm() {
+        const onUploaded = vi.fn(
+          (
+            uploaded: Parameters<
+              NonNullable<
+                S3HandlerOptions<undefined, Locals, unknown>["onUploaded"]
+              >
+            >[0],
+            _locals: Locals
+          ) => Promise.resolve({ saved: uploaded.object.key })
+        );
+
+        const handler = confirming(onUploaded);
+        const grant = yield* startedAt(handler);
+        const request = requestOf({ grant, type: "complete" });
+
+        s3Replies(pngObject);
+
+        expect(yield* completedAt(handler, grant, request)).toStrictEqual({
+          json: { data: { saved: "avatars/user-1/me.png" } },
+          status: 200,
+        });
+        expect(s3Calls).toStrictEqual(["HEAD /avatars/user-1/me.png?  host"]);
+        expect(
+          onUploaded.mock.calls.map(([uploaded, locals]) => [
+            uploaded.object,
+            uploaded.owner,
+            uploaded.request === request,
+            locals,
+          ])
+        ).toStrictEqual([
+          [
+            { key: "avatars/user-1/me.png", size: 10, type: "image/png" },
+            "user-1",
+            true,
+            { user: "user-2" },
+          ],
+        ]);
+
+        const [uploaded] = onUploaded.mock.calls[0] ?? [];
+
+        const read = new URL(
+          yield* Effect.promise(
+            () => uploaded?.url("avatars/user-1/me.png") ?? Promise.resolve("")
+          )
+        );
+
+        expect([
+          read.pathname,
+          read.searchParams.get("X-Amz-Expires"),
+        ]).toStrictEqual(["/avatars/user-1/me.png", "3600"]);
+      })
+  );
+
+  it.effect.each([
+    {
+      message:
+        "The upload grant is not valid for this route. Retry the file to start the upload again.",
+      name: "a grant whose payload was edited",
+      tamper: (grant: string) =>
+        `${grant.slice(0, 4)}${grant[4] === "x" ? "y" : "x"}${grant.slice(5)}`,
+      wait: 0,
+    },
+    {
+      message:
+        "The upload grant expired. Retry the file to start the upload again.",
+      name: "a grant 24 hours old",
+      tamper: (grant: string) => grant,
+      wait: 24 * 60 * 60 * 1000,
+    },
+  ])(
+    "refuses $name as forbidden, without asking S3 or running onUploaded",
+    ({ message, tamper, wait }) =>
+      Effect.gen(function* refused() {
+        yield* fakeTime;
+
+        const onUploaded = vi.fn(() => ({ saved: true }));
+        const handler = confirming(onUploaded);
+        const grant = yield* startedAt(handler);
+
+        s3Replies(pngObject);
+        yield* advance(wait);
+
+        expect(yield* completedAt(handler, tamper(grant))).toStrictEqual({
+          json: { code: "forbidden", message },
+          status: 403,
+        });
+        expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect.each([
+    {
+      message:
+        "S3 holds no object at avatars/user-1/me.png to match the upload, so the file uploads again.",
+      name: "no object",
+      reply: stored({}, 404),
+    },
+    {
+      message:
+        "The object S3 holds at avatars/user-1/me.png does not match the upload, so the file uploads again.",
+      name: "an object of another size",
+      reply: stored({ "content-length": "11", "content-type": "image/png" }),
+    },
+    {
+      message:
+        "The object S3 holds at avatars/user-1/me.png does not match the upload, so the file uploads again.",
+      name: "an object of another type",
+      reply: stored({ "content-length": "10", "content-type": "image/jpeg" }),
+    },
+  ])(
+    "answers 409 not_stored when S3 holds $name at the key, without running onUploaded",
+    ({ message, reply }) =>
+      Effect.gen(function* notStored() {
+        const onUploaded = vi.fn(() => ({ saved: true }));
+        const handler = confirming(onUploaded);
+        const grant = yield* startedAt(handler);
+
+        s3Replies(reply);
+
+        expect(yield* completedAt(handler, grant)).toStrictEqual({
+          json: { code: "not_stored", message },
+          status: 409,
+        });
+        expect(onUploaded.mock.calls).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
+    "rethrows what onUploaded throws, so the framework logs it and answers 500",
+    () =>
+      Effect.gen(function* rethrow() {
+        const failure = new Error("the database is down");
+
+        const handler = confirming(() => {
+          throw failure;
+        });
+
+        const grant = yield* startedAt(handler);
+
+        s3Replies(pngObject);
+
+        expect(
+          yield* settled(() =>
+            handler(requestOf({ grant, type: "complete" }), { user: "user-1" })
+          )
+        ).toBe(failure);
+      })
+  );
+
+  it.effect(
+    "refuses a grant from a route with the same rules and another name, without running its onUploaded",
+    () =>
+      Effect.gen(function* otherRoute() {
+        const onUploaded = vi.fn(() => ({ logo: true }));
+
+        const logos = avatars({
+          authorize: () => ({ deny: "Only admins set the logo." }),
+          name: "logos",
+          onUploaded,
+        });
+
+        const grant = yield* grantOf(avatars());
+
+        s3Replies(pngObject);
+
+        expect(yield* post(logos, { grant, type: "complete" })).toStrictEqual({
+          json: {
+            code: "forbidden",
+            message:
+              "The upload grant is not valid for this route. Retry the file to start the upload again.",
+          },
+          status: 403,
+        });
+        expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
+      })
+  );
+
+  it.effect(
+    "answers 400 bad_input to a complete message at a route without onUploaded, without asking S3",
+    () =>
+      Effect.gen(function* noHook() {
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
+
+        s3Replies(pngObject);
+
+        expect(yield* post(handler, { grant, type: "complete" })).toStrictEqual(
+          {
+            json: {
+              code: "bad_input",
+              message:
+                "This route has no onUploaded, so it confirms no upload. Pass onUploaded to s3Handler to record each finished upload, or point the endpoint option of s3Upload at the route that has it.",
+            },
+            status: 400,
+          }
+        );
+        expect(s3Calls).toStrictEqual([]);
+      })
   );
 });
 

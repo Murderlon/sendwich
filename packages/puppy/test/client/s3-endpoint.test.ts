@@ -30,6 +30,7 @@ const routeFor = (authorize: () => Authorization) =>
       region: "us-east-1",
     },
     maxSize: "20MiB",
+    name: "avatars",
     secret: "a test secret that is at least 32 bytes long",
   });
 

@@ -53,19 +53,31 @@ export const openRequest = Schema.Struct({
   type: Schema.Literal("open"),
 });
 
+export const completeRequest = Schema.Struct({
+  grant,
+  type: Schema.Literal("complete"),
+});
+
 export const requestType = Schema.Struct({
-  type: Schema.Literals(["start", "open", "sign"]),
+  type: Schema.Literals(["start", "open", "sign", "complete"]),
 });
 
 export type OpenRequest = typeof openRequest.Type;
 
-export type EndpointRequest = StartRequest | OpenRequest | SignRequest;
+export type CompleteRequest = typeof completeRequest.Type;
+
+export type EndpointRequest =
+  | StartRequest
+  | OpenRequest
+  | SignRequest
+  | CompleteRequest;
 
 export type StartRequest = typeof startRequest.Type;
 
 export type SignRequest = typeof signRequest.Type;
 
 export const startResponse = Schema.Struct({
+  complete: Schema.Boolean,
   files: Schema.Array(
     Schema.Struct({
       grant,
@@ -85,10 +97,19 @@ export const signResponse = Schema.Struct({
   url: Schema.URLFromString,
 });
 
+export const completeResponse = Schema.Struct({
+  data: Schema.optionalKey(Schema.Unknown),
+});
+
+export interface RouteTypes<Input, Data> {
+  readonly "~puppy"?: { readonly input: Input; readonly data: Data };
+}
+
 const refusalCodes = [
   "bad_input",
   "forbidden",
   "invalid_type",
+  "not_stored",
   "too_large",
 ] as const;
 

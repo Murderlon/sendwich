@@ -261,15 +261,20 @@ const endpointRefusal = (reply: Reply, place: string): UploadError =>
         retryable,
       };
     },
-    onSome: (body): UploadError =>
-      body.code === "forbidden" || body.code === "bad_input"
-        ? {
-            code: body.code,
-            data: body,
-            message: body.message,
-            retryable: false,
-          }
-        : { code: body.code, message: body.message, retryable: false },
+    onSome: (body): UploadError => {
+      if (body.code === "forbidden" || body.code === "bad_input") {
+        return {
+          code: body.code,
+          data: body,
+          message: body.message,
+          retryable: false,
+        };
+      }
+
+      return body.code === "not_stored"
+        ? { code: "server", message: body.message, retryable: true }
+        : { code: body.code, message: body.message, retryable: false };
+    },
   });
 
 const claimOf = ({ file }: PreparedFile<unknown>) => ({

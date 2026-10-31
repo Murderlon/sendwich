@@ -23,6 +23,7 @@ const handler = s3Handler({
     endpoint: minio,
     region: "us-east-1",
   },
+  name: "server",
   secret: "a test secret that is at least 32 bytes long",
 });
 

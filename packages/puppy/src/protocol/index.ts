@@ -1,4 +1,6 @@
 export {
+  completeRequest,
+  completeResponse,
   objectKey,
   openRequest,
   openResponse,
@@ -11,9 +13,11 @@ export {
 } from "./endpoint.js";
 
 export type {
+  CompleteRequest,
   EndpointRequest,
   OpenRequest,
   RefusalBody,
+  RouteTypes,
   SignRequest,
   StartRequest,
 } from "./endpoint.js";

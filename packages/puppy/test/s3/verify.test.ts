@@ -26,6 +26,7 @@ const routeNaming = (key: (name: string) => string) =>
       endpoint: minio,
       region: "us-east-1",
     },
+    name: "notes",
     secret: "a test secret that is at least 32 bytes long",
   });
 

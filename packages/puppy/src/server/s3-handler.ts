@@ -8,16 +8,19 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type {
+  CompleteRequest,
   FileClaim,
   OpenRequest,
   RefusalBody,
   Restrictions,
+  RouteTypes,
   SignRequest,
   Size,
   StartRequest,
 } from "#protocol";
 import {
   acceptList,
+  completeRequest,
   contentTypeOf,
   mediaTypeOf,
   objectKey,
@@ -43,7 +46,7 @@ import type {
 } from "./standard-schema.js";
 import { UploadRefusedError } from "./upload-refused.js";
 import type { VerifiedUpload } from "./verify.js";
-import { verifyUpload } from "./verify.js";
+import { storedUpload, verifyUpload } from "./verify.js";
 
 export interface S3Keys {
   readonly accessKeyId: string;
@@ -71,33 +74,51 @@ export type Authorization =
     }
   | { readonly deny: string; readonly key?: never; readonly owner?: never };
 
-export interface S3HandlerOptions<Input, Context> {
+type ReadUrl = (
+  key: string,
+  options?: { readonly expiresIn?: number | undefined }
+) => Promise<string>;
+
+export interface Uploaded {
+  readonly object: VerifiedUpload;
+  readonly owner: string;
+  readonly request: Request;
+  readonly url: ReadUrl;
+}
+
+export interface S3HandlerOptions<Input, Context, Data = never, Sent = Input> {
+  readonly name: string;
   readonly accept?: readonly string[];
   readonly maxSize?: Size;
   readonly maxFiles?: number;
   readonly bucket: S3Bucket;
   readonly secret: string;
-  readonly input?: StandardSchemaV1<unknown, Input>;
+  readonly input?: StandardSchemaV1<Sent, Input>;
   readonly authorize: (
     batch: UploadBatch<Input>,
     context: Context
   ) => Authorization | Promise<Authorization>;
+  readonly onUploaded?: (
+    uploaded: Uploaded,
+    context: Context
+  ) => Data | Promise<Data>;
 }
 
 type ContextArgument<Context> = undefined extends Context
   ? [context?: Context]
   : [context: Context];
 
-export interface S3Handler<Context> {
+export interface S3Handler<
+  Context,
+  Input = undefined,
+  Data = never,
+> extends RouteTypes<Input, Data> {
   (request: Request, ...context: ContextArgument<Context>): Promise<Response>;
   readonly verify: (
     token: string,
     check: { readonly owner: string }
   ) => Promise<VerifiedUpload>;
-  readonly url: (
-    key: string,
-    options?: { readonly expiresIn?: number | undefined }
-  ) => Promise<string>;
+  readonly url: ReadUrl;
 }
 
 const minimumSecretBytes = 32;
@@ -121,6 +142,9 @@ const decodeKeys = Schema.decodeUnknownEffect(s3Keys);
 const maxObjectSize = 5 * 1024 ** 4;
 
 const maxPutSize = 5 * 1024 ** 3;
+
+const nameEachRoute =
+  'Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.';
 
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
@@ -151,6 +175,14 @@ const decodeOptions = Schema.decodeUnknownResult(
       Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
     ),
     maxSize: Schema.optionalKey(sizeBytes),
+    name: Schema.String.check(
+      Schema.makeFilter(
+        (name: string) => name !== "" || `it is empty. ${nameEachRoute}`
+      )
+    ).annotateKey({ messageMissingKey: `name is missing. ${nameEachRoute}` }),
+    onUploaded: Schema.optionalKey(
+      Schema.declare(Predicate.isFunction, { expected: "a function" })
+    ),
     secret: Schema.String.check(
       Schema.makeFilter(
         (secret: string) =>
@@ -168,6 +200,8 @@ const decodeStart = Schema.decodeUnknownEffect(startRequest);
 const decodeOpen = Schema.decodeUnknownEffect(openRequest);
 
 const decodeSign = Schema.decodeUnknownEffect(signRequest);
+
+const decodeComplete = Schema.decodeUnknownEffect(completeRequest);
 
 const isKeyFunction = (value: unknown): value is (file: FileClaim) => string =>
   Predicate.isFunction(value);
@@ -321,9 +355,14 @@ const grantRefusal = ({ reason }: GrantRefused) =>
       : "The upload grant is not valid for this route. Retry the file to start the upload again."
   );
 
-export const s3Handler = <Input = undefined, Context = undefined>(
-  options: S3HandlerOptions<Input, Context>
-): S3Handler<Context> => {
+export const s3Handler = <
+  Input = undefined,
+  Context = undefined,
+  Data = never,
+  Sent = Input,
+>(
+  options: S3HandlerOptions<Input, Context, Data, Sent>
+): S3Handler<Context, Sent, Data> => {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -335,6 +374,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
   const restrictions = restrictionsOf(parsed);
 
   const scope = JSON.stringify([
+    parsed.name,
     bucket.endpoint.href,
     restrictions.accept.toSorted(Order.String),
     parsed.maxSize ?? null,
@@ -363,6 +403,38 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       }),
     };
   });
+
+  const signedUrl = Effect.fnUntraced(function* signedUrl(
+    key: string,
+    reading: { readonly expiresIn?: number | undefined } = {}
+  ) {
+    const named = decodeKey(key);
+
+    if (Result.isFailure(named)) {
+      return yield* misuse(
+        `url got the key ${JSON.stringify(key)}. Pass a non-empty object key without . or .. segments, such as the key verify answered.`
+      );
+    }
+
+    const read = decodeReadOptions(reading);
+
+    if (Result.isFailure(read)) {
+      return yield* misuse(
+        `url options are not valid: ${read.failure.message}`
+      );
+    }
+
+    const url = yield* presign(yield* signingKey, {
+      expiresIn: read.success.expiresIn ?? readLifetime,
+      method: "GET",
+      url: objectUrl(bucket.endpoint, named.success),
+    });
+
+    return url.href;
+  });
+
+  const readUrl: ReadUrl = (key, reading) =>
+    Effect.runPromise(signedUrl(key, reading));
 
   const inputOf = (message: StartRequest): Effect.Effect<Input, Refusal> => {
     const schema = options.input;
@@ -461,7 +533,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       files.map((file) => grantFile(key, owner, file, now))
     );
 
-    return { files: granted };
+    return { complete: options.onUploaded !== undefined, files: granted };
   });
 
   const urlLifetimeFor = Effect.fnUntraced(function* urlLifetimeFor(
@@ -540,6 +612,52 @@ export const s3Handler = <Input = undefined, Context = undefined>(
     };
   });
 
+  const complete = Effect.fnUntraced(function* complete(
+    message: CompleteRequest,
+    request: Request,
+    context: Context
+  ) {
+    const { onUploaded } = options;
+
+    if (onUploaded === undefined) {
+      return yield* refuse(
+        400,
+        "bad_input",
+        "This route has no onUploaded, so it confirms no upload. Pass onUploaded to s3Handler to record each finished upload, or point the endpoint option of s3Upload at the route that has it."
+      );
+    }
+
+    const grant = yield* openGrant(secret, scope, message.grant).pipe(
+      Effect.mapError(grantRefusal)
+    );
+
+    const object = yield* storedUpload(
+      { endpoint: bucket.endpoint, signingKey },
+      grant
+    ).pipe(
+      Effect.mapError(({ code }) =>
+        refuse(
+          409,
+          "not_stored",
+          code === "not_found"
+            ? `S3 holds no object at ${grant.key} to match the upload, so the file uploads again.`
+            : `The object S3 holds at ${grant.key} does not match the upload, so the file uploads again.`
+        )
+      )
+    );
+
+    const data = yield* Effect.promise(() =>
+      Promise.resolve(
+        onUploaded(
+          { object, owner: grant.owner, request, url: readUrl },
+          context
+        )
+      )
+    );
+
+    return { data };
+  });
+
   const handle = Effect.fnUntraced(function* handle(
     request: Request,
     context: Context
@@ -563,38 +681,17 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       );
     }
 
+    if (type === "complete") {
+      return yield* complete(
+        yield* decodeComplete(body).pipe(unreadable),
+        request,
+        context
+      );
+    }
+
     return type === "open"
       ? yield* open(yield* decodeOpen(body).pipe(unreadable))
       : yield* sign(yield* decodeSign(body).pipe(unreadable));
-  });
-
-  const signedUrl = Effect.fnUntraced(function* signedUrl(
-    key: string,
-    reading: { readonly expiresIn?: number | undefined } = {}
-  ) {
-    const named = decodeKey(key);
-
-    if (Result.isFailure(named)) {
-      return yield* misuse(
-        `url got the key ${JSON.stringify(key)}. Pass a non-empty object key without . or .. segments, such as the key verify answered.`
-      );
-    }
-
-    const read = decodeReadOptions(reading);
-
-    if (Result.isFailure(read)) {
-      return yield* misuse(
-        `url options are not valid: ${read.failure.message}`
-      );
-    }
-
-    const url = yield* presign(yield* signingKey, {
-      expiresIn: read.success.expiresIn ?? readLifetime,
-      method: "GET",
-      url: objectUrl(bucket.endpoint, named.success),
-    });
-
-    return url.href;
   });
 
   const route = (request: Request, ...rest: ContextArgument<Context>) =>
@@ -613,8 +710,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
     );
 
   return Object.assign(route, {
-    url: (key: string, reading?: { readonly expiresIn?: number | undefined }) =>
-      Effect.runPromise(signedUrl(key, reading)),
+    url: readUrl,
     verify: (token: string, check: { readonly owner: string }) =>
       Effect.runPromise(
         verifyUpload(

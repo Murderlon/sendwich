@@ -18,5 +18,6 @@ export const avatars = s3Handler({
     };
   },
   bucket,
+  name: "avatars",
   secret,
 });

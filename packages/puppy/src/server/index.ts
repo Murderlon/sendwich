@@ -9,6 +9,7 @@ export type {
   S3HandlerOptions,
   S3Keys,
   UploadBatch,
+  Uploaded,
 } from "./s3-handler.js";
 
 export type { VerifiedUpload } from "./verify.js";

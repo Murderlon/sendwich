@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import type { SigningKey } from "#protocol";
 import { objectUrl, presign } from "#protocol";
 
+import type { Grant } from "./grant.js";
 import { openGrant } from "./grant.js";
 import { headObject } from "./s3.js";
 import type { UploadRefusedError } from "./upload-refused.js";
@@ -17,11 +18,14 @@ export interface VerifiedUpload {
   readonly type: string;
 }
 
-interface Verifier {
-  readonly secret: string;
-  readonly scope: string;
+interface Bucket {
   readonly endpoint: URL;
   readonly signingKey: Effect.Effect<SigningKey>;
+}
+
+interface Verifier extends Bucket {
+  readonly secret: string;
+  readonly scope: string;
 }
 
 class Unverified extends Data.TaggedError("Unverified")<{
@@ -39,6 +43,42 @@ const decodeCheck = Schema.decodeUnknownResult(
 
 const unverified = (code: UploadRefusedError["code"], message: string) =>
   new Unverified({ code, message });
+
+export const storedUpload = Effect.fnUntraced(function* storedUpload(
+  { endpoint, signingKey }: Bucket,
+  grant: Grant
+) {
+  const stored = yield* headObject(
+    yield* presign(yield* signingKey, {
+      expiresIn: headLifetime,
+      method: "HEAD",
+      url: objectUrl(endpoint, grant.key),
+    }),
+    grant.key
+  );
+
+  if (Option.isNone(stored)) {
+    return yield* unverified(
+      "not_found",
+      `S3 has no object at ${grant.key}, so the upload has not finished. Save the upload once the file is complete, or upload it again.`
+    );
+  }
+
+  const { length, type } = stored.value;
+
+  if (length !== String(grant.size) || type !== grant.type) {
+    return yield* unverified(
+      "conflict",
+      `The object at ${grant.key} holds ${length ?? "an unknown number of"} bytes of ${type ?? "no type"}, and the upload was granted ${grant.size} bytes of ${grant.type}, so another upload replaced it. Upload the file again.`
+    );
+  }
+
+  return {
+    key: grant.key,
+    size: grant.size,
+    type: grant.type,
+  } satisfies VerifiedUpload;
+});
 
 export const verifyUpload = Effect.fnUntraced(function* verifyUpload(
   { endpoint, scope, secret, signingKey }: Verifier,
@@ -85,34 +125,5 @@ export const verifyUpload = Effect.fnUntraced(function* verifyUpload(
     );
   }
 
-  const stored = yield* headObject(
-    yield* presign(yield* signingKey, {
-      expiresIn: headLifetime,
-      method: "HEAD",
-      url: objectUrl(endpoint, grant.key),
-    }),
-    grant.key
-  );
-
-  if (Option.isNone(stored)) {
-    return yield* unverified(
-      "not_found",
-      `S3 has no object at ${grant.key}, so the upload has not finished. Save the upload once the file is complete, or upload it again.`
-    );
-  }
-
-  const { length, type } = stored.value;
-
-  if (length !== String(grant.size) || type !== grant.type) {
-    return yield* unverified(
-      "conflict",
-      `The object at ${grant.key} holds ${length ?? "an unknown number of"} bytes of ${type ?? "no type"}, and the upload was granted ${grant.size} bytes of ${grant.type}, so another upload replaced it. Upload the file again.`
-    );
-  }
-
-  return {
-    key: grant.key,
-    size: grant.size,
-    type: grant.type,
-  } satisfies VerifiedUpload;
+  return yield* storedUpload({ endpoint, signingKey }, grant);
 });
