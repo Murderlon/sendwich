@@ -27,7 +27,7 @@ The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, erro
 
 Every transition checks the file's current status and does nothing when it does not match. A response that lands after a cancel finds the file `canceled` and changes nothing (**Make Operations Idempotent**).
 
-`status` is `busy` while any file is `preparing`, `queued` or `uploading`. It is `idle` when there is no file or a file waits in `idle`. Otherwise every file is settled and it is `done`.
+`status` is `busy` while any file is `preparing`, `queued` or `uploading`. It is `idle` when there is no file or a file waits in `idle`. Otherwise every file is settled and it is `complete`.
 
 ## Commands
 
