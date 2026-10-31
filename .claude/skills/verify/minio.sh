@@ -22,7 +22,7 @@ else
   echo "$file" > "$dir/$project.compose"
   docker compose --progress quiet -p "$project" -f "$file" up -d --wait minio
   docker compose -p "$project" -f "$file" exec -T minio \
-    sh -c "mc mb --ignore-existing local/$bucket && mc anonymous set download local/$bucket" > /dev/null
+    sh -c "mc mb --ignore-existing local/$bucket" > /dev/null
 fi
 
 echo "minio ready at http://localhost:$port/$bucket"

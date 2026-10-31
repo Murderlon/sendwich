@@ -26,4 +26,4 @@ services:
     entrypoint:
       - sh
       - -c
-      - mc mb --ignore-existing local/playground && mc anonymous set download local/playground
+      - mc mb --ignore-existing local/playground

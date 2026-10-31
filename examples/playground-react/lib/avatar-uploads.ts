@@ -1,0 +1,23 @@
+import { s3Handler } from "puppy/server";
+
+import { avatarRules } from "./rules";
+import { bucket, secret } from "./s3";
+import { currentUser } from "./session";
+
+export const avatars = s3Handler({
+  ...avatarRules,
+  authorize: async () => {
+    const user = await currentUser();
+
+    if (user === null) {
+      return { deny: "Sign in to upload an avatar." };
+    }
+
+    return {
+      key: () => `avatars/${user.id}/${crypto.randomUUID()}`,
+      owner: user.id,
+    };
+  },
+  bucket,
+  secret,
+});

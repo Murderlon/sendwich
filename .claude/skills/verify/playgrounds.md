@@ -2,14 +2,14 @@
 
 Run Setup in SKILL.md and `"$V/browser.sh" "$S"`, and read browser.md for `drive.mts`. Each playground resolves `puppy` and its binding to `dist`. Each has its own `api/upload` route, which logs `received ...` and answers without storing the file, so no harness is needed. Read the playground's components for its markup.
 
-Each playground's avatar uploads to S3 through an `s3Handler` route at `/api/uploads/avatar`. That route stores into the public `playground` bucket on port 9010. Start the bucket first:
+Each playground's avatar uploads to S3 through an `s3Handler` route at `/api/uploads/avatar`. That route stores into the private `playground` bucket on port 9010. Start the bucket first:
 
 ```sh
 "$V/minio.sh" "$S" examples                       # reuses a MinIO already on 9010
 cd "$S/browser" && F="$S/files"
 ```
 
-A stored avatar shows `#saved-avatar`, which reads `Stored in S3 at avatars/demo-user/<uuid>` and links to the object. `curl -sI <href>` answers 200 with `image/webp`. The cookie `signed-out=1` makes the route refuse with `Sign in to upload an avatar.`.
+When an avatar completes, its component posts the file's token once to `POST /api/me/avatar`, which calls `verify` with the signed-in user as owner and answers `{ key, url }`. `#saved-avatar` then reads `Saved as avatars/demo-user/<uuid>` and shows an `img` whose `src` is the presigned URL. `curl -sI <src>` answers 200 with `image/webp`, and the same object without a signature answers 403. A refused save shows its message in a `role="alert"`. The cookie `signed-out=1` makes the route refuse with `Sign in to upload an avatar.`.
 
 ## Svelte (SvelteKit, adapter-node)
 

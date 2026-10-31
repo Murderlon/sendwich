@@ -23,13 +23,13 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Where code goes
 
-puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It never receives an upload: what receives the bytes is the app's own backend or a bucket the app owns. Its one server piece, `s3Handler`, runs in a TypeScript backend to authorize uploads and presign them; it stores nothing, and its only outbound request creates a multipart upload. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
+puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It never receives an upload: what receives the bytes is the app's own backend or a bucket the app owns. Its one server piece, `s3Handler`, runs in a TypeScript backend to authorize uploads, presign them, and verify finished ones; it stores nothing, and its only outbound requests create a multipart upload or send the `HEAD` that `verify` reads. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
 
 | Entry | Home | Job | May import |
 | --- | --- | --- | --- |
 | `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. The rules every end must agree on: restriction matching and size parsing, the S3 request shapes and part layout, SigV4 presigning | nothing |
 | `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, retries, progress | `#protocol` |
-| `puppy/server` | `packages/puppy/src/server/` | `s3Handler`: the route that authorizes a batch, seals a grant per file, and presigns each S3 request within it | `#protocol` |
+| `puppy/server` | `packages/puppy/src/server/` | `s3Handler`: the route that authorizes a batch, seals a grant per file, and presigns each S3 request within it, plus `verify` and `url` for the app's backend | `#protocol` |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
 | `puppy/image` | `packages/puppy/src/image/` | `resizeImage` and other transforms | `puppy/client` with `import type` only |
 | `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `packages/<framework>/src/` | Framework bindings over the uploader store | `puppy/client`, `puppy/dom`, their own framework |
@@ -51,7 +51,7 @@ Use these words in code, tests, and errors with these meanings.
 - **Handle**: what `httpUpload(options)` returns: `upload(files)` for one batch, and `uploader()` for a stateful store.
 - **Uploader**: the stateful client store a binding renders. Its file state is the `UploadFile` union, keyed on `status`.
 - **Input** is per batch and **meta** is per file. Both reach the request through the `headers` and `fields` callbacks.
-- **Grant**: what `s3Handler` answers per file at the start of a batch: the key, size, content type and part size, signed with the route's secret and valid for 24 hours. Opening a multipart upload answers a new grant that also names its upload id. Every later sign request carries a grant, and the route presigns only within it.
+- **Grant**: what `s3Handler` answers per file at the start of a batch: the key, owner, size, content type and part size, signed with the route's secret over its bucket endpoint and per-file rules, and valid for 24 hours. Opening a multipart upload answers a new grant that also names its upload id. Every later sign request carries a grant, and the route presigns only within it. The client result carries the start grant as `token`, which `verify` checks against the owner and the stored object.
 
 ## Project law
 

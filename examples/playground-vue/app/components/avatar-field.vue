@@ -2,7 +2,8 @@
 import { useDropzone, useUploader } from "@puppy/vue";
 import { resizeImage } from "puppy/image";
 
-import { avatar as handle } from "~/lib/upload";
+import type { SavedAvatar } from "~/lib/upload";
+import { avatar as handle, saveAvatar } from "~/lib/upload";
 
 const avatar = useUploader(handle, {
   autoUpload: true,
@@ -11,6 +12,34 @@ const avatar = useUploader(handle, {
 });
 
 const { rootProps, inputProps } = useDropzone(avatar, { required: true });
+
+const sent = new Set<string>();
+
+const saved = ref<{ readonly id: string; readonly answer: SavedAvatar } | null>(
+  null
+);
+
+watchEffect(() => {
+  const [file] = avatar.files;
+
+  if (file?.status !== "complete" || sent.has(file.id)) {
+    return;
+  }
+
+  sent.add(file.id);
+
+  const save = async () => {
+    saved.value = { answer: await saveAvatar(file.result.token), id: file.id };
+  };
+
+  void save();
+});
+
+const answer = computed(() =>
+  saved.value !== null && saved.value.id === avatar.files[0]?.id
+    ? saved.value.answer
+    : null
+);
 </script>
 
 <template>
@@ -35,9 +64,10 @@ const { rootProps, inputProps } = useDropzone(avatar, { required: true });
       </button>
     </li>
   </ul>
-  <p v-if="avatar.files[0]?.status === 'complete'" id="saved-avatar">
-    Stored in S3 as {{ avatar.files[0].result.key }}
+  <p v-if="answer?.url" id="saved-avatar">
+    Saved as {{ answer.key }} <img :src="answer.url" alt="Your avatar" />
   </p>
+  <p v-if="answer?.message" role="alert">{{ answer.message }}</p>
   <p v-if="avatar.files[0]?.status === 'failed'" role="alert">
     {{ avatar.files[0].error.message }}
   </p>

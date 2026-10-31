@@ -81,9 +81,12 @@ const result = await s3Upload({
 
 console.log(JSON.stringify(result, null, 2));
 
-for (const { result: stored } of result.completed) {
-  const response = await platformFetch(stored.location);
-  console.log(`stored ${stored.key} ${response.status} ${response.headers.get("content-type")}`);
+for (const { result: done } of result.completed) {
+  const upload = await route.verify(done.token, { owner: "verify-user" });
+  console.log(`verified ${upload.key} ${upload.size} ${upload.type}`);
+
+  const response = await platformFetch(await route.url(upload.key));
+  console.log(`stored ${upload.key} ${response.status} ${response.headers.get("content-type")}`);
 }
 
 const expected = values.deny ? 0 : files.length;
