@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive puppy the way an app developer does. Build the package, install the packed tarball into a scratch Node consumer, and upload with httpUpload against the live receiver or s3Upload against MinIO. Drive the vanilla playground in Chromium with Playwright for puppy/dom and the bindings. Use to prove an upload, client or DOM change on the real built artifact, not in unit tests.
+description: Drive puppy the way an app developer does. Build the package, install the packed tarball into a scratch Node consumer, and upload with httpUpload against the live receiver, or with s3Upload against MinIO, signing in the browser or through an s3Handler route. Drive the vanilla playground in Chromium with Playwright for puppy/dom and the bindings. Use to prove an upload, client or DOM change on the real built artifact, not in unit tests.
 ---
 
 # Verify puppy end to end
@@ -101,6 +101,20 @@ node "$S/consumer/s3.mts" --endpoint http://localhost:9002/puppy \
 
 `--region` defaults to `us-east-1`. Each run must print `progress 100%` and one completed file with `result.key` equal to `verify/<filename>` and `result.location` equal to `http://localhost:9002/puppy/verify/<filename>`. Success also requires `failed: []`, `rejections: []`, `error: null`, and exit code 0. Save both transcripts. The lane exits nonzero for an unsuccessful batch.
 
+`s3-handler.mts` is app code that builds an `s3Handler` route from `puppy/server` in the same process and points `s3Upload({ endpoint })` at it. A stub on `fetch` hands the route's URL to the handler and every other request to the platform, so the bytes still go to MinIO. It prints `authorize <name> <type>` once per batch, `route <type> [<operation>]` per route call, progress, the result JSON, and `stored <key> <status> <content-type>` read back from each `location`.
+
+```sh
+printf 'hello s3Handler\n' > "$S/single.txt"
+node "$S/consumer/s3-handler.mts" --endpoint http://localhost:9002/puppy \
+  --access-key-id puppyminio --secret-access-key puppyminiosecret "$S/single.txt"
+node "$S/consumer/s3-handler.mts" --endpoint http://localhost:9002/puppy \
+  --access-key-id puppyminio --secret-access-key puppyminiosecret --multipart "$S/multipart.bin"
+node "$S/consumer/s3-handler.mts" --endpoint http://localhost:9002/puppy \
+  --access-key-id puppyminio --secret-access-key puppyminiosecret --deny "$S/single.txt"
+```
+
+A single file shows `route start`, then `route sign putObject`. A multipart file shows one start, `createMultipartUpload`, one `uploadPart` per 5 MiB part and `completeMultipartUpload`, with no second start. Each completes under `verify-handler/<filename>`, and `stored` reads back `200` with the type the grant signed. `--deny` prints only `route start` and an `error` of `forbidden` with `Sign in to upload.`. Reading `location` back needs a public-read bucket, such as the examples bucket below. Against the test bucket it reads `403`.
+
 Stop only this shell's MinIO project, then copy evidence out of `$S` before removing it:
 
 ```sh
@@ -147,6 +161,16 @@ node drive.mts --url "$PG" --out "$OUT" --click "#detach" --timeout-ms 1500 drop
 
 Stop the playground with the harness: `kill "$(cat "$S/vite.pid")"`.
 
+### Playground avatars on S3
+
+In the Next, SvelteKit and Nuxt playgrounds, the avatar uploads to S3 through an `s3Handler` route at `/api/uploads/avatar`, while attachments still post to `/api/upload`. Start the examples bucket before driving an avatar. It serves a public-read `playground` bucket on port 9010, so `#saved-avatar` links to the stored object:
+
+```sh
+docker compose -p puppy-playground -f examples/compose.minio.yaml up -d
+```
+
+A finished avatar shows `#saved-avatar` with `Stored in S3 at <key>`, linking to `http://localhost:9010/playground/avatars/demo-user/<uuid>`. Fetching that link answers `200` with `image/webp`. Send the cookie `signed-out=1` to make each avatar route deny with `Sign in to upload an avatar.`. Stop the bucket with `docker compose -p puppy-playground -f examples/compose.minio.yaml down --volumes`.
+
 ### Svelte playground
 
 `examples/playground-svelte` is a SvelteKit app with adapter-node whose `src/routes/api/upload/+server.ts` reads the multipart body and answers `{ caption, id, name, size, ticketId }` without storing the file, so it needs no harness. It builds against the built `dist`, so run `pnpm build` first. Its origin is fixed at build time (`PLAYGROUND_ORIGIN`, default `http://127.0.0.1:4173`), so serve it on that address:
@@ -157,7 +181,7 @@ cd examples/playground-svelte
 BODY_SIZE_LIMIT=Infinity PORT=4173 HOST=127.0.0.1 node build &   # drop BODY_SIZE_LIMIT for adapter-node's 512K default
 ```
 
-`/` renders a click-root `.drop` with paste on the document, `preview: true` and `resizeImage({ maxWidth: 2048 })`, a list whose items carry `data-state` and a `.status` line (`<status>: <code>, <message>` when failed, `complete: <result JSON>` when done), Cancel, Retry, Remove, and Upload. The "Show the uploader" checkbox unmounts it. `/two` renders two uploaders. For SSR hydration warnings use `pnpm exec vite dev --port 5174 --host 127.0.0.1`; production builds never print them.
+`/` renders the S3 avatar, a click root `#avatar-drop` with auto upload and a 512 px WebP resize, then the attachments: a click-root `.drop` with paste on the document, `preview: true` and `resizeImage({ maxWidth: 2048 })`, a list whose items carry `data-state` and a `.status` line (`<status>: <code>, <message>` when failed, `complete: <result JSON>` when done), Cancel, Retry, Remove, and Upload. The "Show the uploader" checkbox unmounts it. `/two` renders two uploaders. For SSR hydration warnings use `pnpm exec vite dev --port 5174 --host 127.0.0.1`; production builds never print them.
 
 ### Vue playground (Nuxt)
 
@@ -170,7 +194,7 @@ timeout 60 sh -c 'until grep -q "Ready in" "$1/nuxt.log"; do sleep 0.5; done' sh
 ```
 
 - The page is server-rendered. Pass `--ready "[data-hydrated=true]"` to `drive.mts` so it acts only after hydration. A drop before hydration lands on inert server HTML.
-- Attachments (`#attachments-drop`, list `#attachments-files`) is a `noClick` root with its own `browse` button, paste on the document, captions, Cancel, Retry, and an Upload button (no auto upload). The Ticket field changes the `input` read at upload time. "Unmount attachments" toggles the component. Avatar (`#avatar-drop`, list `#avatar-files`) is a click root on an `image/*` handle with auto upload that resizes to a 512 px WebP and shows the `preview: true` image inside the root.
+- Attachments (`#attachments-drop`, list `#attachments-files`) is a `noClick` root with its own `browse` button, paste on the document, captions, Cancel, Retry, and an Upload button (no auto upload). The Ticket field changes the `input` read at upload time. "Unmount attachments" toggles the component. Avatar (`#avatar-drop`, list `#avatar-files`) is a click root on the S3 `image/*` handle with auto upload that resizes to a 512 px WebP, shows the `preview: true` image inside the root, and shows `#saved-avatar` once stored.
 - To fail a file, answer its POST from Playwright with `page.route("**/api/upload", ...)`.
 
 Stop it with `kill "$(cat "$S/nuxt.pid")"`.
@@ -184,7 +208,7 @@ pnpm --filter puppy build && pnpm --filter @puppy/react build
 pnpm --filter playground-react dev > "$S/next.log" 2>&1 &   # http://localhost:3001
 ```
 
-The avatar root is `.avatar-drop` (click root, paste on the document) with auto upload, a 512 px WebP resize and a preview, and `#saved-avatar` shows the receiver's JSON once it completes. The attachments form lists files as `li[data-state]` with a caption input, Retry and Remove, and its submit uploads the list. `Unmount attachments` toggles the form for unmount lanes. To fail one file, answer its POST from Playwright with `page.route("**/api/upload", ...)`, since the uploader makes one attempt by default. Stop the server with `pkill -f "next dev --port 3001"` from a shell whose own command line does not contain that string.
+The avatar root is `.avatar-drop` (click root, paste on the document) with auto upload, a 512 px WebP resize and a preview, and `#saved-avatar` links to the stored S3 object once it completes. The attachments form lists files as `li[data-state]` with a caption input, Retry and Remove, and its submit uploads the list. `Unmount attachments` toggles the form for unmount lanes. To fail one file, answer its POST from Playwright with `page.route("**/api/upload", ...)`, since the uploader makes one attempt by default. Stop the server with `pkill -f "next dev --port 3001"` from a shell whose own command line does not contain that string.
 
 ## Evidence
 

@@ -1,0 +1,93 @@
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { parseArgs } from "node:util";
+
+import { s3Upload } from "puppy/client";
+import { s3Handler } from "puppy/server";
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    "access-key-id": { type: "string" },
+    deny: { default: false, type: "boolean" },
+    endpoint: { type: "string" },
+    multipart: { default: false, type: "boolean" },
+    region: { default: "us-east-1", type: "string" },
+    "secret-access-key": { type: "string" },
+  },
+});
+
+if (
+  !values.endpoint ||
+  !values["access-key-id"] ||
+  !values["secret-access-key"] ||
+  positionals.length === 0
+) {
+  throw new Error(
+    "Usage: s3-handler.mts --endpoint <bucket-url> --access-key-id <key> --secret-access-key <secret> [--region <region>] [--multipart] [--deny] <files...>"
+  );
+}
+
+const route = s3Handler({
+  authorize: ({ files }) => {
+    console.log(`authorize ${files.map(({ name, type }) => `${name} ${type}`).join(", ")}`);
+    return values.deny
+      ? { deny: "Sign in to upload." }
+      : { key: (file) => `verify-handler/${file.name}` };
+  },
+  bucket: {
+    credentials: {
+      accessKeyId: values["access-key-id"],
+      secretAccessKey: values["secret-access-key"],
+    },
+    endpoint: values.endpoint,
+    region: values.region,
+  },
+  secret: "verify secret that is at least 32 bytes long",
+});
+
+const app = "https://app.verify.test/api/uploads";
+const platformFetch = globalThis.fetch;
+
+globalThis.fetch = (input, init) => {
+  const request = new Request(input, init);
+
+  if (request.url !== app) {
+    return platformFetch(request);
+  }
+
+  return request
+    .clone()
+    .text()
+    .then((body) => {
+      const said = /"type":"(\w+)"/u.exec(body)?.[1];
+      const operation = /"operation":"(\w+)"/u.exec(body)?.[1];
+      console.log(`route ${said}${operation ? ` ${operation}` : ""}`);
+      return route(request);
+    });
+};
+
+const files = positionals.map(
+  (path) =>
+    new File([readFileSync(path)], basename(path), { type: "text/plain" })
+);
+
+const result = await s3Upload({
+  endpoint: app,
+  multipart: values.multipart,
+}).upload(files, {
+  onProgress: ({ percent }) => console.log(`progress ${percent}%`),
+});
+
+console.log(JSON.stringify(result, null, 2));
+
+for (const { result: stored } of result.completed) {
+  const response = await platformFetch(stored.location);
+  console.log(`stored ${stored.key} ${response.status} ${response.headers.get("content-type")}`);
+}
+
+const expected = values.deny ? 0 : files.length;
+
+if (result.completed.length !== expected || result.failed.length > 0) {
+  process.exitCode = 1;
+}

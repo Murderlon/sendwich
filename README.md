@@ -2,13 +2,14 @@
 
 puppy uploads files from the browser over plain HTTP, to your own backend or straight to an S3 bucket. The backend can be written in any language. puppy handles the client side: restrictions, previews, transforms, progress, retries and cancel, plus headless bindings for React, Vue and Svelte. What the backend does with the file is up to it.
 
-`s3Upload` sends files straight to S3-compatible storage through URLs presigned for each request, by your backend or in the browser from temporary credentials. puppy has no uploader for resumable tus uploads yet.
+`s3Upload` sends files straight to S3-compatible storage through URLs presigned for each request. In a TypeScript backend, `s3Handler` from `puppy/server` is the route that authorizes the upload and presigns it. A backend in another language presigns with its own S3 SDK. puppy has no uploader for resumable tus uploads yet.
 
 ## Packages
 
 | Import | What it gives you |
 | --- | --- |
 | `puppy/client` | `httpUpload` and `s3Upload`, each with the one-shot upload and the stateful uploader |
+| `puppy/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them |
 | `puppy/dom` | `dropzone`, `fileInput` and `paste` for vanilla pages |
 | `puppy/image` | `resizeImage`, a transform that resizes and compresses before upload |
 | `@puppy/react`, `@puppy/vue` | `useUploader` and `useDropzone` |
@@ -38,7 +39,73 @@ Each file is one request. The default is a multipart `POST` with the file in the
 
 `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
+puppy has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.
+
 ## Upload to S3
+
+`s3Handler` runs in your app's backend as one `POST` route. It checks each batch against your rules, asks your `authorize` function who may upload and under which key, and presigns every S3 request the browser then makes. It stores nothing and calls nothing, so it runs on serverless and edge runtimes.
+
+Put the rules in a module both sides import:
+
+```ts
+export const avatarRules = {
+  accept: ["image/*"],
+  maxFiles: 1,
+  maxSize: "4MB",
+} as const;
+```
+
+Mount the route. This one is a Next route handler:
+
+```ts
+import { s3Handler } from "puppy/server";
+
+const avatarUploads = s3Handler({
+  ...avatarRules,
+  bucket: {
+    endpoint: "https://my-bucket.s3.eu-west-1.amazonaws.com",
+    region: "eu-west-1",
+    credentials: {
+      accessKeyId: process.env.S3_ACCESS_KEY_ID,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+    },
+  },
+  secret: process.env.PUPPY_SECRET,
+  authorize: async ({ files, input, request }) => {
+    const user = await currentUser();
+    if (!user) return { deny: "Sign in to upload an avatar." };
+    return { key: () => `avatars/${user.id}/${crypto.randomUUID()}` };
+  },
+});
+
+export const POST = (request: Request) => avatarUploads(request);
+```
+
+Point `s3Upload` at it:
+
+```ts
+import { s3Upload } from "puppy/client";
+
+const avatar = s3Upload({ ...avatarRules, endpoint: "/api/uploads/avatar" });
+```
+
+`authorize` runs once per batch with the files' names, sizes and types, the batch `input`, and the `Request`. It returns `{ key }`, a function that names each file's object, or `{ deny }`, the message the browser shows as a `forbidden` error. Anything it throws reaches your framework unchanged. A route that gets its session from the framework passes it as the handler's second argument, and `authorize` receives it as its second argument. In SvelteKit that is `({ request, locals }) => avatarUploads(request, locals)`. In Nuxt, pass what your server middleware put on `event.context`.
+
+`input` takes a Standard Schema, such as a Zod, Valibot or Effect schema. The route parses `input` with it before `authorize` runs and refuses input that does not match with `bad_input`.
+
+`secret` signs the grants the route hands out. Use at least 32 random bytes, such as the output of `openssl rand -base64 32`. `bucket.endpoint` is the bucket's own URL, either its virtual-hosted name or the service URL with the bucket as the first path segment. `credentials` may also be a function, which the route calls before each signature, for credentials that rotate.
+
+### What the route enforces
+
+The route refuses a batch that breaks `accept`, `maxSize` or `maxFiles`. For each file it accepts, it answers a grant, which holds the key, the size, the content type and the part size, signed with `secret` and valid for 24 hours. Every later request from the browser carries the grant, and the route presigns it for 15 minutes on the granted key with `Content-Length` and `Content-Type` signed. S3 refuses a body of any other length or type, and the route refuses a part number past the granted size.
+
+The signed type is the file's media type without parameters, when `accept` names it by type. Otherwise it is `application/octet-stream`, so a file accepted by its extension alone cannot choose how browsers render it. A route without `accept` signs the type the browser declares.
+
+Until its grant expires, the browser that holds it can upload to the granted key again, with the same size and type. Copy an object to its final key before you process it, or wait for the grant to expire.
+
+### Sign each request yourself
+
+Without `s3Handler`, give `s3Upload` a `sign` function, and presign each request in your own backend, in any language:
 
 ```ts
 import { type S3SignedRequest, s3Upload } from "puppy/client";
@@ -60,11 +127,13 @@ const videos = s3Upload({
 const { completed } = await videos.upload(input.files);
 ```
 
-`s3Upload` returns the same handle as `httpUpload`, and each complete file resolves to `{ key, location }`. It calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request.
+`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request. `key` names the object from `{ file, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries.
 
-`key` names the object from `{ file, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is 5 MiB, or a ten-thousandth of the file when that is larger, so no file needs more than 10,000 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
+### Uploads, parts and retries
 
-`s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, so `retry` resumes from the first part it did not send. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
+`s3Upload` returns the same handle as `httpUpload`, and each complete file resolves to `{ key, location }`. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is 5 MiB, or a ten-thousandth of the file when that is larger, so no file needs more than 10,000 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
+
+`s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
 
 ### Sign in the browser
 
@@ -106,7 +175,7 @@ The browser sends every request to the bucket itself, so the bucket needs CORS r
 ]
 ```
 
-`PUT` sends a file or a part, `POST` creates and completes a multipart upload, and `DELETE` aborts one. Add each header your backend signs to `AllowedHeaders`. Multipart uploads read the `ETag` of every part, so they fail without `ExposeHeaders`.
+`PUT` sends a file or a part, `POST` creates and completes a multipart upload, and `DELETE` aborts one. `s3Handler` signs only `Content-Type` beside the length, which browsers set themselves. With your own `sign`, add each header your backend signs to `AllowedHeaders`. Multipart uploads read the `ETag` of every part, so they fail without `ExposeHeaders`.
 
 Add a lifecycle rule with `AbortIncompleteMultipartUpload` to the bucket. The browser cannot abort every multipart upload it starts. A tab closed mid-upload leaves one open, and so does a cancel while the create request is in flight. S3 keeps the parts of an open upload, and bills for them, until something aborts it.
 
@@ -171,7 +240,13 @@ A lost connection is `network`, and a transform that throws is `transform`. Uplo
 
 ## Working on puppy
 
-Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. The playgrounds in `examples/` each pair a binding with a minimal receiver in the same framework.
+Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. The playgrounds in `examples/` each pair a binding with a minimal receiver in the same framework. In the Next, SvelteKit and Nuxt playgrounds, the avatar goes to S3 through an `s3Handler` route, so start the bucket first:
+
+```sh
+docker compose -f examples/compose.minio.yaml up -d
+```
+
+It serves a public-read `playground` bucket on port 9010. A `signed-out=1` cookie makes the avatar routes deny.
 
 The `s3Upload` tests start MinIO on port 9002 with Docker Compose. `pnpm test` skips them unless you set `PUPPY_MINIO=1`. CI runs them in their own step, after the other tests:
 

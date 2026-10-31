@@ -51,6 +51,7 @@ Use these words in code, tests, and errors with these meanings.
 - **Handle**: what `httpUpload(options)` returns: `upload(files)` for one batch, and `uploader()` for a stateful store.
 - **Uploader**: the stateful client store a binding renders. Its file state is the `UploadFile` union, keyed on `status`.
 - **Input** is per batch and **meta** is per file. Both reach the request through the `headers` and `fields` callbacks.
+- **Grant**: what `s3Handler` answers per file at the start of a batch: the key, size, content type and part size, signed with the route's secret and valid for 24 hours. Every later sign request carries it, and the route presigns only within it.
 
 ## Project law
 
