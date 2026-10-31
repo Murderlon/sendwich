@@ -2,8 +2,8 @@ import { s3Upload } from "puppy/client";
 import type {
   S3Object,
   S3Request,
+  S3SignOptions,
   S3UploadContext,
-  S3UploadOptions,
   S3SignedRequest,
   UploadHandle,
 } from "puppy/client";
@@ -30,7 +30,7 @@ describe("s3Upload", () => {
   });
 
   it("hands sign one request per S3 operation and the typed context, and takes a value or a Promise back", () => {
-    type Sign = S3UploadOptions<Caption, Album>["sign"];
+    type Sign = S3SignOptions<Caption, Album>["sign"];
 
     expectTypeOf<Parameters<Sign>>().toEqualTypeOf<
       [request: S3Request, context: S3UploadContext<Caption, Album>]
@@ -42,13 +42,13 @@ describe("s3Upload", () => {
 
   it("names the key from the context without the signal", () => {
     expectTypeOf<
-      Parameters<NonNullable<S3UploadOptions<Caption, Album>["key"]>>
+      Parameters<NonNullable<S3SignOptions<Caption, Album>["key"]>>
     >().toEqualTypeOf<
       [context: Omit<S3UploadContext<Caption, Album>, "signal">]
     >();
   });
 
-  it("takes httpUpload's restriction options, and requires sign", () => {
+  it("takes httpUpload's restriction options, and requires sign or endpoint", () => {
     expectTypeOf(s3Upload).toBeCallableWith({
       accept: ["image/*"],
       maxFiles: 10,
@@ -62,7 +62,22 @@ describe("s3Upload", () => {
       multipart: true,
       sign: () => ({ url }),
     });
+    expectTypeOf(s3Upload).toBeCallableWith({
+      accept: ["image/*"],
+      endpoint: "/api/uploads/avatar",
+      maxSize: "4MB",
+    });
     // @ts-expect-error -- every upload needs a signed URL.
     expectTypeOf(s3Upload).toBeCallableWith({ maxFiles: 1 });
+    // @ts-expect-error -- the s3Handler route signs, so sign does not go with endpoint.
+    expectTypeOf(s3Upload).toBeCallableWith({
+      endpoint: "/api",
+      sign: () => ({ url }),
+    });
+    // @ts-expect-error -- the s3Handler route names the key, so key does not go with endpoint.
+    expectTypeOf(s3Upload).toBeCallableWith({
+      endpoint: "/api",
+      key: () => "a",
+    });
   });
 });

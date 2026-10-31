@@ -428,7 +428,22 @@ describe("s3Upload's callbacks", () => {
 
 describe("s3Upload options", () => {
   it.each([
-    [{}, 'puppy s3Upload options are not valid: Missing key\n  at ["sign"]'],
+    [
+      {},
+      "puppy s3Upload options are not valid: pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself",
+    ],
+    [
+      { endpoint: "/api/uploads", sign: presigned },
+      "puppy s3Upload options are not valid: pass endpoint or sign, not both",
+    ],
+    [
+      { endpoint: "/api/uploads", key: () => "a" },
+      "puppy s3Upload options are not valid: leave key out with endpoint, because the authorize function of the s3Handler route names each object",
+    ],
+    [
+      { endpoint: "" },
+      'puppy s3Upload options are not valid: Expected a value with a length of at least 1\n  at ["endpoint"]',
+    ],
     [
       { key: "photos", sign: presigned },
       'puppy s3Upload options are not valid: Expected a function\n  at ["key"]',

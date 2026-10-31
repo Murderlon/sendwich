@@ -81,7 +81,13 @@ const send = (request: Request): Effect.Effect<Reply, UploadFailure> =>
 
 export const placeOf = (url: URL) => `${url.origin}${url.pathname}`;
 
-const fetchUpload: Transport = ({ body, credentials, headers, method, url }) =>
+export const fetchUpload: Transport = ({
+  body,
+  credentials,
+  headers,
+  method,
+  url,
+}) =>
   Effect.try({
     catch: (cause) =>
       serverFailure(

@@ -270,7 +270,11 @@ export interface S3UploadContext<Meta, Input> {
   readonly signal: AbortSignal;
 }
 
-export interface S3UploadOptions<Meta, Input> extends RestrictionOptions {
+interface S3UploadCommon extends RestrictionOptions {
+  readonly multipart?: boolean | ((file: File) => boolean);
+}
+
+export interface S3SignOptions<Meta, Input> extends S3UploadCommon {
   readonly sign: (
     request: S3Request,
     context: S3UploadContext<Meta, Input>
@@ -278,5 +282,15 @@ export interface S3UploadOptions<Meta, Input> extends RestrictionOptions {
   readonly key?: (
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;
-  readonly multipart?: boolean | ((file: File) => boolean);
+  readonly endpoint?: never;
 }
+
+export interface S3EndpointOptions extends S3UploadCommon {
+  readonly endpoint: string;
+  readonly sign?: never;
+  readonly key?: never;
+}
+
+export type S3UploadOptions<Meta, Input> =
+  | S3SignOptions<Meta, Input>
+  | S3EndpointOptions;

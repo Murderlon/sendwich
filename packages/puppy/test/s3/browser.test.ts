@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { s3Upload, signWithCredentials } from "puppy/client";
+import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
@@ -114,6 +115,79 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             );
           }
         }).pipe(Effect.scoped),
+      30_000
+    );
+
+    it.live.each([
+      { multipart: false, name: "routed.txt", size: 23 },
+      { multipart: true, name: "routed.bin", size: 6 * 1024 * 1024 + 5 },
+    ])(
+      "uploads $name through an s3Handler route with the type the grant signed",
+      ({ multipart, name, size }) =>
+        Effect.gen(function* uploadThroughRoute() {
+          const route = s3Handler({
+            authorize: () => ({ key: (file) => `routed/${file.name}` }),
+            bucket: {
+              credentials: {
+                accessKeyId: credentials.accessKeyId,
+                secretAccessKey: credentials.secretAccessKey,
+              },
+              endpoint,
+              region: "us-east-1",
+            },
+            secret: "a test secret that is at least 32 bytes long",
+          });
+
+          const platformFetch = globalThis.fetch;
+          const app = "https://app.puppy.test/api/uploads";
+
+          vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+            const request = new Request(input, init);
+
+            if (request.url === app) {
+              return route(request);
+            }
+
+            // @effect-diagnostics-next-line globalFetch:off -- requests other than the route's go to MinIO through the platform fetch
+            return platformFetch(request);
+          });
+
+          const bytes = Uint8Array.from(
+            { length: size },
+            (_, index) => 97 + (index % 26)
+          );
+
+          const outcome = yield* Effect.promise(() =>
+            s3Upload({ endpoint: app, multipart }).upload([
+              new File([bytes], name, { type: "text/plain" }),
+            ])
+          );
+
+          expect(outcome.failed).toStrictEqual([]);
+          expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
+            { key: `routed/${name}`, location: `${endpoint}/routed/${name}` },
+          ]);
+
+          const url = yield* presign(
+            { ...credentials, region: "us-east-1" },
+            {
+              expiresIn: 60,
+              method: "GET",
+              url: objectUrl(new URL(endpoint), `routed/${name}`),
+            }
+          );
+
+          const response = yield* Effect.promise(() =>
+            // @effect-diagnostics-next-line globalFetchInEffect:off -- the browser integration test reads the stored object through platform fetch
+            platformFetch(url)
+          );
+
+          expect([
+            response.status,
+            response.headers.get("content-type"),
+            (yield* Effect.promise(() => response.arrayBuffer())).byteLength,
+          ]).toStrictEqual([200, "text/plain", size]);
+        }),
       30_000
     );
   }

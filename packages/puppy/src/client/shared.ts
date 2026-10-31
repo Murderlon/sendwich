@@ -95,5 +95,10 @@ export const perFile = <A>() => {
       })
     );
 
-  return { find, get };
+  const forget = ({ file, id }: PreparedFile<unknown>) =>
+    Effect.sync(() => {
+      known.get(file)?.delete(id);
+    });
+
+  return { find, forget, get };
 };

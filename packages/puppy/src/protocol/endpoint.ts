@@ -8,7 +8,7 @@ export const objectKey = Schema.NonEmptyString.check(
 
 const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-export const fileClaim = Schema.Struct({
+const fileClaim = Schema.Struct({
   name: Schema.String,
   size: byteCount,
   type: Schema.String,
@@ -48,13 +48,11 @@ export const signRequest = Schema.Union([
   }),
 ]);
 
-export const endpointRequest = Schema.Union([startRequest, signRequest]);
-
 export const requestType = Schema.Struct({
   type: Schema.Literals(["start", "sign"]),
 });
 
-export type EndpointRequest = typeof endpointRequest.Type;
+export type EndpointRequest = StartRequest | SignRequest;
 
 export type StartRequest = typeof startRequest.Type;
 
@@ -70,16 +68,12 @@ export const startResponse = Schema.Struct({
   ),
 });
 
-export type StartResponse = typeof startResponse.Type;
-
 export const signResponse = Schema.Struct({
   headers: Schema.Record(Schema.String, Schema.String),
-  url: Schema.String,
+  url: Schema.URLFromString,
 });
 
-export type SignResponse = typeof signResponse.Type;
-
-export const refusalCodes = [
+const refusalCodes = [
   "bad_input",
   "forbidden",
   "invalid_type",
