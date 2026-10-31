@@ -7,7 +7,7 @@ This file is the repo law for agents and contributors. `research/` holds design 
 Pins live in `package.json` and the `pnpm-workspace.yaml` catalog, and stay exact. Use pnpm for every install.
 
 - Every internal module is written with Effect v4: `#protocol`, the client internals, the DOM layer and the image transforms. Effect Schema parses each boundary, fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. Only the public API consumers call is plain JavaScript: Promises, callbacks, and framework-native state. No Effect type appears in a public export. Bundle budgets are measured on the Effect build and never bought by removing Effect.
-- TypeScript is patched by `@effect/tsgo` in `prepare`, so the Effect diagnostics in `tsconfig.base.json` fail `tsc`. Escape hatch for a real boundary: `// @effect-diagnostics-next-line <rule>:off -- <reason>`.
+- TypeScript is patched by `@effect/tsgo` in `prepare`, so the Effect diagnostics in `tsconfig.base.json` fail `tsc`. Escape hatch for a real boundary: `// @effect-diagnostics-next-line <rule>:off -- <reason>`. The examples are plain app code, so they extend `examples/tsconfig.base.json`, which drops the plugin.
 - Oxlint with Ultracite, the vendored anti-slop rules in `tools/oxlint/anti-slop/`, and the repo plugins in `scripts/oxlint-plugin-*.ts`. Oxfmt formats.
 
 ## Commands

@@ -17,7 +17,6 @@ export const TicketAttachments = ({
 
   return (
     <form
-      // @effect-diagnostics-next-line asyncFunction:off -- app code awaits the upload in a form action
       action={async () => {
         await uploader.upload();
       }}

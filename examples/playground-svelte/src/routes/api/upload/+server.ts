@@ -1,6 +1,5 @@
 import type { RequestHandler } from "./$types.js";
 
-// @effect-diagnostics-next-line asyncFunction:off -- SvelteKit request handlers are async functions
 export const POST: RequestHandler = async ({ request }) => {
   const form = await request.formData();
   const file = form.get("file");
@@ -14,7 +13,6 @@ export const POST: RequestHandler = async ({ request }) => {
 
   return Response.json({
     caption: form.get("caption"),
-    // @effect-diagnostics-next-line cryptoRandomUUID:off -- the example backend is plain app code that names each received file
     id: crypto.randomUUID(),
     name: file.name,
     size: file.size,

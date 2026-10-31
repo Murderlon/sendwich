@@ -421,7 +421,6 @@ export const s3Upload = <
     const { sign } = options;
 
     return called(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the sign option may answer with a value or a Promise
       (signal) => sign(request, { ...context, signal }),
       signProblem(request),
       [

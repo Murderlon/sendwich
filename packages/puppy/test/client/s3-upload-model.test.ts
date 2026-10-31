@@ -111,7 +111,6 @@ const bytesOf = (index: number) => {
   return bytes;
 };
 
-// oxlint-disable promise/avoid-new -- the fake S3 holds each request until a command answers it, or until the client aborts it
 const fakeS3 = (resuming: (key: string) => boolean) => {
   const uploads = new Map<string, StoredUpload>();
   const objects = new Map<string, Uint8Array>();
@@ -151,53 +150,46 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
     return new Response(null, { status: 204 });
   };
 
-  vi.stubGlobal(
-    "fetch",
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the fake S3 answers fetch with a Promise it settles later
-    (request: Request): Promise<Response> => {
-      const url = new URL(request.url);
-      const key = url.pathname.slice(1);
-      const uploadId = url.searchParams.get("uploadId");
-      const partNumber = Number(url.searchParams.get("partNumber"));
+  vi.stubGlobal("fetch", (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const key = url.pathname.slice(1);
+    const uploadId = url.searchParams.get("uploadId");
+    const partNumber = Number(url.searchParams.get("partNumber"));
 
-      if (request.method === "DELETE") {
-        return Promise.resolve(abort(uploadId ?? ""));
-      }
-
-      const operation = operationOf(request.method, url.searchParams);
-
-      if (
-        operation === "part" &&
-        acknowledged.has(`${uploadId}#${partNumber}`)
-      ) {
-        violations.push(
-          `part ${partNumber} of ${uploadId} re-sent after S3 acknowledged it`
-        );
-      }
-
-      // @effect-diagnostics-next-line newPromise:off -- the fake S3 holds each request until a command answers it, or until the client aborts it
-      return new Promise((resolve, reject) => {
-        const entry: Pending = {
-          answer: resolve,
-          key,
-          operation,
-          partNumber,
-          request,
-          uploadId,
-        };
-
-        pending.push(entry);
-        request.signal.addEventListener(
-          "abort",
-          () => {
-            without(pending, entry);
-            reject(new Error("The client aborted the request"));
-          },
-          { once: true }
-        );
-      });
+    if (request.method === "DELETE") {
+      return Promise.resolve(abort(uploadId ?? ""));
     }
-  );
+
+    const operation = operationOf(request.method, url.searchParams);
+
+    if (operation === "part" && acknowledged.has(`${uploadId}#${partNumber}`)) {
+      violations.push(
+        `part ${partNumber} of ${uploadId} re-sent after S3 acknowledged it`
+      );
+    }
+
+    // @effect-diagnostics-next-line newPromise:off -- the fake S3 holds each request until a command answers it, or until the client aborts it
+    return new Promise((resolve, reject) => {
+      const entry: Pending = {
+        answer: resolve,
+        key,
+        operation,
+        partNumber,
+        request,
+        uploadId,
+      };
+
+      pending.push(entry);
+      request.signal.addEventListener(
+        "abort",
+        () => {
+          without(pending, entry);
+          reject(new Error("The client aborted the request"));
+        },
+        { once: true }
+      );
+    });
+  });
 
   const accept = (entry: Pending, bytes: Uint8Array): Response => {
     const upload = uploads.get(entry.uploadId ?? "");
@@ -271,10 +263,7 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
 
   return {
     answer: (entry: Pending) =>
-      Effect.promise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-        () => entry.request.arrayBuffer()
-      ).pipe(
+      Effect.promise(() => entry.request.arrayBuffer()).pipe(
         Effect.flatMap((body) =>
           Effect.sync(() => {
             without(pending, entry);
@@ -305,7 +294,6 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
     violations,
   };
 };
-// oxlint-enable promise/avoid-new
 
 const settle = Effect.repeat(Effect.yieldNow, { times: 60 });
 

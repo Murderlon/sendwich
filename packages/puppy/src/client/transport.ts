@@ -59,7 +59,6 @@ type XhrConstructor = new () => XhrLike;
 const send = (request: Request): Effect.Effect<Reply, UploadFailure> =>
   Effect.tryPromise({
     catch: () => networkFailure,
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fetch's Promise to tryPromise
     try: (signal) =>
       // @effect-diagnostics-next-line globalFetchInEffect:off -- the transport is the platform fetch, read when an upload starts so SSR imports touch no global
       fetch(new Request(request, { signal })),

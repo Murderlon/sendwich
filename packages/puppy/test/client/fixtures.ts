@@ -189,11 +189,7 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
 export const run = <Args extends readonly unknown[], A>(
   call: (...args: Args) => Promise<A>,
   ...args: Args
-): Effect.Effect<A> =>
-  Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the client's Promise to Effect
-    () => call(...args)
-  );
+): Effect.Effect<A> => Effect.promise(() => call(...args));
 
 interface Watched<Snapshot> {
   readonly subscribe: (listener: (snapshot: Snapshot) => void) => () => void;
@@ -238,12 +234,10 @@ export const fakeTime = Effect.acquireRelease(
 );
 
 export const advance = (millis: number) =>
-  Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the fake timers' Promise to Effect
-    () => vi.advanceTimersByTimeAsync(millis)
-  ).pipe(Effect.andThen(quiet));
+  Effect.promise(() => vi.advanceTimersByTimeAsync(millis)).pipe(
+    Effect.andThen(quiet)
+  );
 
-// oxlint-disable promise/avoid-new -- a step the test releases by hand needs a Promise it resolves later
 export const gate = <A>() => {
   const opened: ((value: A) => void)[] = [];
 
@@ -261,7 +255,6 @@ export const gate = <A>() => {
     promise,
   };
 };
-// oxlint-enable promise/avoid-new
 
 export const rethrown = Effect.gen(function* captureMicrotasks() {
   const thrown: unknown[] = [];
@@ -293,10 +286,8 @@ interface Job<A> {
   readonly settle: (failure: string | null) => void;
 }
 
-// oxlint-disable promise/avoid-new -- fast-check awaits each property run, and the queue worker settles the Promise from the test fiber
 const enqueue =
   <A>(jobs: Queue.Queue<Job<A>>) =>
-  // oxlint-disable-next-line typescript/promise-function-async -- fast-check awaits each property run, and the queue worker settles it from the test fiber
   (value: A): Promise<void> =>
     // @effect-diagnostics-next-line newPromise:off -- fast-check awaits each property run, and the queue worker settles it from the test fiber
     new Promise((resolve, reject) => {
@@ -311,7 +302,6 @@ const enqueue =
         value,
       });
     });
-// oxlint-enable promise/avoid-new
 
 export const modelCheck = <A>(
   arbitrary: fc.Arbitrary<A>,
@@ -338,8 +328,7 @@ export const modelCheck = <A>(
       Effect.forkScoped
     );
 
-    yield* Effect.promise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands fast-check's Promise to Effect
-      () => fc.assert(fc.asyncProperty(arbitrary, enqueue(jobs)), parameters)
+    yield* Effect.promise(() =>
+      fc.assert(fc.asyncProperty(arbitrary, enqueue(jobs)), parameters)
     );
   });

@@ -11,7 +11,6 @@ const png = Buffer.from(
   "base64"
 );
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the command only hands Playwright's Promises to Effect and Effect's to Vitest
 const chooseFiles: BrowserCommand<[names: string[], timeout: number]> = (
   { page },
   names,
@@ -34,7 +33,6 @@ const chooseFiles: BrowserCommand<[names: string[], timeout: number]> = (
       return { multiple: chooser.isMultiple() };
     }).pipe(Effect.option, Effect.map(Option.getOrNull))
   );
-// oxlint-enable typescript/promise-function-async
 
 export default defineConfig({
   resolve: {

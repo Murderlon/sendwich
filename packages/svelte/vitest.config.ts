@@ -15,10 +15,7 @@ import type { FixtureProps } from "./test/upload.js";
 
 const load = <Module>(server: ViteDevServer, id: string) =>
   Effect.map(
-    Effect.promise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands Vite's Promise to Effect
-      () => server.ssrLoadModule(id)
-    ),
+    Effect.promise(() => server.ssrLoadModule(id)),
     // SAFETY: every id passed to load names a module whose exports match Module.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ssrLoadModule returns an untyped module record
     (module) => module as Module
@@ -54,15 +51,13 @@ const receiver: Plugin = {
       Effect.runFork(
         bodyOf(request).pipe(
           Effect.flatMap((body) =>
-            Effect.promise(
-              // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-              () =>
-                new Response(new Uint8Array(body), {
-                  headers: {
-                    "content-type": request.headers["content-type"] ?? "",
-                  },
-                  // oxlint-disable-next-line typescript/no-deprecated -- the receiver reads multipart the way a small backend would, with the platform's own parser
-                }).formData()
+            Effect.promise(() =>
+              new Response(new Uint8Array(body), {
+                headers: {
+                  "content-type": request.headers["content-type"] ?? "",
+                },
+                // oxlint-disable-next-line typescript/no-deprecated -- the receiver reads multipart the way a small backend would, with the platform's own parser
+              }).formData()
             )
           ),
           Effect.flatMap((form) =>
@@ -88,7 +83,6 @@ const receiver: Plugin = {
 
 const toUpload = (url: URL) => url.pathname.startsWith("/api/upload");
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these commands only hand Playwright's and Vite's Promises to Effect and Effect's to Vitest
 const renderOnServer: BrowserCommand<[fixture: string, props: FixtureProps]> = (
   { project },
   fixture,
@@ -159,7 +153,6 @@ const unroute: BrowserCommand = ({ page }) =>
   Effect.runPromise(
     Effect.promise(() => page.unrouteAll({ behavior: "ignoreErrors" }))
   );
-// oxlint-enable typescript/promise-function-async
 
 export default defineConfig({
   plugins: [svelte(), receiver],

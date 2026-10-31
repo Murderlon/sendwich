@@ -55,7 +55,6 @@ const requestOf = (body: Body) =>
     method: "POST",
   });
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand the handler's and the response's Promises to Effect
 const answer = (response: Response) =>
   Effect.promise(() =>
     response.json().then(Schema.decodeUnknownPromise(Schema.Json))
@@ -888,4 +887,3 @@ describe("s3Handler options", () => {
       })
   );
 });
-// oxlint-enable typescript/promise-function-async

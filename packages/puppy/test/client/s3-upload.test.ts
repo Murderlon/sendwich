@@ -18,20 +18,17 @@ const bucket = "https://photos.s3.us-east-1.amazonaws.com";
 const serve = (answer: (index: number) => Response) => {
   const seen: Seen[] = [];
 
-  vi.stubGlobal(
-    "fetch",
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only chains the body's Promise into the answer
-    (request: Request) =>
-      request.text().then((body) => {
-        seen.push({
-          body,
-          headers: Object.fromEntries(request.headers),
-          method: request.method,
-          url: request.url,
-        });
+  vi.stubGlobal("fetch", (request: Request) =>
+    request.text().then((body) => {
+      seen.push({
+        body,
+        headers: Object.fromEntries(request.headers),
+        method: request.method,
+        url: request.url,
+      });
 
-        return answer(seen.length - 1);
-      })
+      return answer(seen.length - 1);
+    })
   );
 
   return seen;
@@ -58,7 +55,6 @@ describe("s3Upload(...).upload", () => {
         >({
           key: ({ file, input, meta }) =>
             `${input.album}/${meta.caption ?? "none"}/${file.name}`,
-          // oxlint-disable-next-line typescript/promise-function-async -- the test proves sign may answer with a Promise
           sign: (request, { file, input, meta, signal }) => {
             signed.push([request, file.name, input, meta, signal.aborted]);
 
@@ -332,10 +328,8 @@ describe("a refused S3 upload", () => {
     "fails network, retryable, naming the bucket's CORS rules when S3 never answers",
     () =>
       Effect.gen(function* uploadUnreachable() {
-        vi.stubGlobal(
-          "fetch",
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only rejects like a browser's CORS failure
-          () => Promise.reject(new TypeError("Failed to fetch"))
+        vi.stubGlobal("fetch", () =>
+          Promise.reject(new TypeError("Failed to fetch"))
         );
 
         const uploader = notes().uploader({ retry: { attempts: 1 } });

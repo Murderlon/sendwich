@@ -94,7 +94,6 @@ describe("httpUpload(...).upload", () => {
         const controller = new AbortController();
         const signals: AbortSignal[] = [];
 
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch answers like the platform's
         vi.stubGlobal("fetch", (request: Request) => {
           signals.push(request.signal);
           controller.abort();
@@ -120,7 +119,6 @@ describe("httpUpload(...).upload", () => {
         const controller = new AbortController();
         const cancelled: unknown[] = [];
 
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch answers like the platform's
         vi.stubGlobal("fetch", () =>
           Promise.resolve(
             new Response(

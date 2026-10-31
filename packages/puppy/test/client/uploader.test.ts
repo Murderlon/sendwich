@@ -88,10 +88,7 @@ describe("httpUpload(...).uploader", () => {
         sender.add([textFile("a.txt", "text/plain")]);
         yield* poll(() => sender.getSnapshot().files.length === 2);
 
-        const results = yield* run(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the listener's upload() Promises to Effect
-          () => Promise.all(uploads)
-        );
+        const results = yield* run(() => Promise.all(uploads));
 
         once(resetter, () => {
           resetter.reset();
@@ -851,7 +848,6 @@ describe("httpUpload(...).uploader", () => {
           const signals: AbortSignal[] = [];
 
           const uploader = gallery().uploader({
-            // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the hook hands back a Promise the test never settles
             onBeforeUpload: ({ signal }) => {
               signals.push(signal);
 
@@ -1043,7 +1039,6 @@ describe("httpUpload(...).uploader", () => {
 
         const uploader = gallery().uploader({
           autoUpload: true,
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the transform hands back a gate's Promise
           transform: (file) => {
             started.push(file.name);
 

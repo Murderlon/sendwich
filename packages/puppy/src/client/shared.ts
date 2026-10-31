@@ -41,7 +41,6 @@ export function called<A, B>(
 ) {
   const answer = Effect.tryPromise({
     catch: (cause) => problem(messageOf(cause)),
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the option may answer with a value or a Promise
     try: (signal) => Promise.resolve(run(signal)),
   });
 

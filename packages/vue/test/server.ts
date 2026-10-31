@@ -18,13 +18,11 @@ const bodyOf = (request: IncomingMessage) =>
 const formOf = (request: IncomingMessage) =>
   bodyOf(request).pipe(
     Effect.flatMap((body) =>
-      Effect.promise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-        () =>
-          new Response(new Uint8Array(body), {
-            headers: { "content-type": request.headers["content-type"] ?? "" },
-            // oxlint-disable-next-line typescript/no-deprecated -- the receiver reads multipart the way a small backend would, with the platform's own parser
-          }).formData()
+      Effect.promise(() =>
+        new Response(new Uint8Array(body), {
+          headers: { "content-type": request.headers["content-type"] ?? "" },
+          // oxlint-disable-next-line typescript/no-deprecated -- the receiver reads multipart the way a small backend would, with the platform's own parser
+        }).formData()
       )
     )
   );
@@ -53,7 +51,6 @@ export const testServer = () => {
 
   return {
     events,
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and handle only returns Effect.runPromise's Promise to the middleware
     handle: (request: IncomingMessage, response: ServerResponse) => {
       response.once("close", () => {
         if (!response.writableFinished) {

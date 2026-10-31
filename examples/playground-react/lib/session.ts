@@ -4,7 +4,6 @@ export interface User {
   readonly id: string;
 }
 
-// @effect-diagnostics-next-line asyncFunction:off -- Next reads cookies through an async function
 export const currentUser = async (): Promise<User | null> => {
   const jar = await cookies();
 

@@ -82,22 +82,19 @@ export const assumeRole = Effect.gen(function* getTemporaryCredentials() {
 
   const signature = createHmac("sha256", key).update(toSign).digest("hex");
 
-  const response = yield* Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands fetch's Promise to Effect
-    () =>
-      // @effect-diagnostics-next-line globalFetchInEffect:off -- the integration backend calls MinIO's STS endpoint through platform fetch
-      fetch("http://localhost:9002/", {
-        body,
-        headers: {
-          authorization: `AWS4-HMAC-SHA256 Credential=stsuser/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-          "content-type": "application/x-www-form-urlencoded",
-          "x-amz-date": datetime,
-        },
-        method: "POST",
-      })
+  const response = yield* Effect.promise(() =>
+    // @effect-diagnostics-next-line globalFetchInEffect:off -- the integration backend calls MinIO's STS endpoint through platform fetch
+    fetch("http://localhost:9002/", {
+      body,
+      headers: {
+        authorization: `AWS4-HMAC-SHA256 Credential=stsuser/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+        "content-type": "application/x-www-form-urlencoded",
+        "x-amz-date": datetime,
+      },
+      method: "POST",
+    })
   );
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands the response's Promise to Effect
   const xml = yield* Effect.promise(() => response.text());
 
   if (response.status !== 200) {

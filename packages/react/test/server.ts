@@ -23,12 +23,10 @@ const bodyOf = (incoming: IncomingMessage) =>
 const formOf = (incoming: IncomingMessage) =>
   bodyOf(incoming).pipe(
     Effect.flatMap((body) =>
-      Effect.promise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-        () =>
-          new Response(new Uint8Array(body), {
-            headers: { "content-type": incoming.headers["content-type"] ?? "" },
-          }).formData()
+      Effect.promise(() =>
+        new Response(new Uint8Array(body), {
+          headers: { "content-type": incoming.headers["content-type"] ?? "" },
+        }).formData()
       )
     )
   );

@@ -29,7 +29,6 @@ const stepOf = (request: S3Request) =>
     ? `uploadPart ${request.partNumber}`
     : request.operation;
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand fetch's and the response's Promises to Effect and to s3Upload
 const stored = (key: string) =>
   Effect.gen(function* readBack() {
     const url = yield* sign("GET", key);
@@ -239,4 +238,3 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
     );
   }
 );
-// oxlint-enable typescript/promise-function-async

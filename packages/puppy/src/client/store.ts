@@ -168,10 +168,7 @@ const revoke = (urls: Iterable<string>) => {
 const previewOf = (file: File, preview: Exclude<PreviewOption, false>) =>
   preview === true
     ? Effect.succeedSome<Blob>(file)
-    : Effect.tryPromise(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the lazy import's Promise to Effect
-        () => import("./thumbnail.js")
-      ).pipe(
+    : Effect.tryPromise(() => import("./thumbnail.js")).pipe(
         Effect.flatMap((thumbnails) =>
           thumbnails.thumbnail(file, preview.size)
         ),
@@ -437,7 +434,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
         const output = yield* Effect.tryPromise({
           catch: (cause) => transformFailure(source, cause),
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and a transform may return a File, a Blob or a Promise of either
           try: (signal) => Promise.resolve(transform(input, { signal })),
         });
 
@@ -513,7 +509,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
     return Effect.tryPromise({
       catch: (cause) => new HookFailure({ cause }),
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and onBeforeUpload may answer with a value or a Promise
       try: (signal) => Promise.resolve(hook({ files, input, signal })),
     }).pipe(
       Effect.map((verdict) => verdict !== false),
@@ -797,7 +792,6 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
         store.listeners.delete(listener);
       };
     },
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromiseWith's Promise to the caller
     upload: () =>
       Effect.runPromiseWith(services)(
         FiberSet.run(commands, store.upload).pipe(

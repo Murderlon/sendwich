@@ -47,7 +47,6 @@ const decode = (file: File) =>
         new ImageFailure({
           message: `${file.name} is not a readable ${file.type} image`,
         }),
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the decoder's Promise to Effect
       try: () => createImageBitmap(file, { imageOrientation: "from-image" }),
     })
   ).pipe(
@@ -89,7 +88,6 @@ const encodeOffscreen = (bitmap: ImageBitmap, target: Target) => {
     Effect.andThen(
       Effect.tryPromise({
         catch: encodeFailure,
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the encoder's Promise to Effect
         try: () =>
           canvas.convertToBlob(
             target.quality === undefined
@@ -172,7 +170,6 @@ const resize = (options: ResizeOptions, file: File) =>
 
 export const resizeImage =
   (options: ResizeOptions = {}): Transform =>
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and a transform hands Effect.runPromise's Promise to the uploader
   (file, { signal }) =>
     decodable.has(file.type) && options.skipIf?.(file) !== true
       ? Effect.runPromise(resize(options, file), { signal })

@@ -116,7 +116,6 @@ export const looseHandle = <Done, Meta, Input>({
   const ids = Ref.makeUnsafe(0);
 
   return {
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands Effect.runPromise's Promise to the caller
     upload: (
       files: Iterable<File | DroppedFile>,
       batch: BatchSettings<Meta, Input> = {}

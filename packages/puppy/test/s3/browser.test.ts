@@ -21,7 +21,6 @@ const signRequest = signWithCredentials({
   region: "us-east-1",
 });
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these boundaries hand platform and signer Promises to Effect
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -192,4 +191,3 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
     );
   }
 );
-// oxlint-enable typescript/promise-function-async

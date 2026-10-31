@@ -52,7 +52,6 @@ const noise = (width: number, height: number) => {
   return pixels;
 };
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 export const imageOf = (
   name: string,
   width: number,
@@ -77,7 +76,6 @@ export const bytesOf = (blob: Blob) =>
   Effect.promise(() => blob.arrayBuffer()).pipe(
     Effect.map((buffer) => new Uint8Array(buffer))
   );
-// oxlint-enable typescript/promise-function-async
 
 const exifOrientation = (orientation: number) =>
   new Uint8Array([

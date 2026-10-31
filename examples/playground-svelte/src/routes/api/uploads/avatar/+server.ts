@@ -15,7 +15,6 @@ const avatarUploads = s3Handler({
     }
 
     return {
-      // @effect-diagnostics-next-line cryptoRandomUUID:off -- the example names each avatar with a random id
       key: () => `avatars/${user.id}/${crypto.randomUUID()}`,
     };
   },
@@ -23,6 +22,5 @@ const avatarUploads = s3Handler({
   secret,
 });
 
-// oxlint-disable-next-line typescript/promise-function-async -- the route hands the Promise s3Handler answers with to SvelteKit
 export const POST: RequestHandler = ({ locals, request }) =>
   avatarUploads(request, locals);

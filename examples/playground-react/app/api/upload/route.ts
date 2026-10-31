@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line asyncFunction:off -- Next route handlers are async functions
 export const POST = async (request: Request) => {
   const form = await request.formData();
   const file = form.get("file");
@@ -19,7 +18,6 @@ export const POST = async (request: Request) => {
   );
 
   return Response.json({
-    // @effect-diagnostics-next-line cryptoRandomUUID:off -- the example backend is plain app code that names each received file
     id: crypto.randomUUID(),
     name: file.name,
     size: file.size,

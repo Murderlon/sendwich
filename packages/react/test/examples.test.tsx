@@ -33,7 +33,6 @@ declare module "vitest/browser" {
   }
 }
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 const server = {
   fault: (failPosts: number, holdPosts: boolean) =>
     Effect.promise(() => commands.faultServer(failPosts, holdPosts)),
@@ -55,7 +54,6 @@ const browser = {
   keyboard: (keys: string) => Effect.promise(() => userEvent.keyboard(keys)),
   tab: Effect.promise(() => userEvent.tab()),
 };
-// oxlint-enable typescript/promise-function-async
 
 const eventually = <A,>(read: () => A, done: (value: A) => boolean) =>
   Effect.repeat(Effect.sleep("10 millis"), {
@@ -330,7 +328,6 @@ describe("attachments", () => {
         yield* server.reset;
         const saves: (readonly [string, readonly string[]])[] = [];
 
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stand-in server action only resolves
         const saveAttachments = (ticketId: string, ids: readonly string[]) => {
           saves.push([ticketId, ids]);
 
@@ -416,7 +413,6 @@ describe("attachments", () => {
       const { container, unmount } = yield* mount(
         <TicketAttachments
           ticketId="t-3"
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stand-in server action only resolves
           saveAttachments={() => Promise.resolve()}
         />
       );

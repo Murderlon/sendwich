@@ -15,7 +15,6 @@ class NoChooser extends Data.TaggedError("NoChooser") {}
 
 let held: FileChooser | null = null;
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the commands only hand Playwright's Promises to Effect and Effect's to Vitest
 const chooser: BrowserCommand<[timeout: number]> = ({ page }, timeout) =>
   Effect.runPromise(
     Effect.gen(function* awaitChooser() {
@@ -56,7 +55,6 @@ const choose: BrowserCommand<[names: string[]]> = (_context, names) =>
       );
     })
   );
-// oxlint-enable typescript/promise-function-async
 
 export default defineConfig({
   define: {

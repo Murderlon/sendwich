@@ -30,7 +30,6 @@ const TestServer = Schema.Struct({
   ),
 });
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand Playwright's and Vite's Promises to Effect and Effect's to Vitest
 const chooseFiles: BrowserCommand<[names: string[], timeout: number]> = (
   { page },
   names,
@@ -94,7 +93,6 @@ const uploadServer = (): Plugin => ({
   },
   name: "puppy-vue-test-server",
 });
-// oxlint-enable typescript/promise-function-async
 
 export default defineConfig({
   define: {

@@ -20,9 +20,8 @@ describe("server rendering", () => {
           requests.push(request instanceof Request ? request.url : request);
         });
 
-        const html = yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands Vue's Promise to Effect
-          () => renderToString(createSSRApp(Attachments, { ticketId: "T-1" }))
+        const html = yield* Effect.promise(() =>
+          renderToString(createSSRApp(Attachments, { ticketId: "T-1" }))
         );
 
         expect([

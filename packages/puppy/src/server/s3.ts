@@ -21,16 +21,13 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
         cause,
         message: `puppy s3Handler could not reach S3 at ${url.origin} to create the multipart upload of ${grant.key}. Check bucket.endpoint.`,
       }),
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands fetch's Promise to Effect
     try: () =>
       // @effect-diagnostics-next-line globalFetchInEffect:off -- the route opens the multipart upload itself, through the platform fetch, so the upload id is bound to the grant
       fetch(url, {
         headers: { "content-type": grant.type },
         method: "POST",
-      }).then(
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this callback chains the body's Promise
-        (response) =>
-          response.text().then((text) => ({ status: response.status, text }))
+      }).then((response) =>
+        response.text().then((text) => ({ status: response.status, text }))
       ),
   }).pipe(Effect.orDie);
 

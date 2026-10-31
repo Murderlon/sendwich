@@ -142,7 +142,6 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
         }
       };
     },
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and upload only hands the uploader's Promise to the caller
     upload: () => live().upload(),
   };
 };

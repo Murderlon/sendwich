@@ -25,19 +25,14 @@ const run = (
   file: File,
   signal = new AbortController().signal
 ) =>
-  Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
-    () => Promise.resolve(resizeImage(options)(file, { signal }))
-  );
+  Effect.promise(() => Promise.resolve(resizeImage(options)(file, { signal })));
 
 const failureOf = (options: ResizeOptions, file: File) =>
   Effect.exit(
-    Effect.tryPromise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
-      () =>
-        Promise.resolve(
-          resizeImage(options)(file, { signal: new AbortController().signal })
-        )
+    Effect.tryPromise(() =>
+      Promise.resolve(
+        resizeImage(options)(file, { signal: new AbortController().signal })
+      )
     )
   ).pipe(Effect.map((exit) => Exit.isFailure(exit) && String(exit.cause)));
 
@@ -45,7 +40,6 @@ const encodeWithoutWebp = () => {
   vi.stubGlobal(
     "OffscreenCanvas",
     class WithoutWebp extends OffscreenCanvas {
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub returns the real encoder's Promise
       override convertToBlob(options?: ImageEncodeOptions) {
         return super.convertToBlob(
           options?.type === "image/webp"
@@ -248,14 +242,12 @@ describe("resizeImage", () => {
       controller.abort();
 
       const exit = yield* Effect.exit(
-        Effect.tryPromise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
-          () =>
-            Promise.resolve(
-              resizeImage({ maxWidth: 10 })(photo, {
-                signal: controller.signal,
-              })
-            )
+        Effect.tryPromise(() =>
+          Promise.resolve(
+            resizeImage({ maxWidth: 10 })(photo, {
+              signal: controller.signal,
+            })
+          )
         )
       );
 
@@ -269,24 +261,18 @@ describe("resizeImage", () => {
       Effect.gen(function* abortsDecode() {
         const photo = yield* imageOf("photo.png", 40, 20, "image/png");
 
-        const bitmap = yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the decoder's Promise to Effect
-          () => createImageBitmap(photo)
-        );
+        const bitmap = yield* Effect.promise(() => createImageBitmap(photo));
 
         const close = vi.spyOn(bitmap, "close");
         const decoders: ((decoded: ImageBitmap) => void)[] = [];
 
-        // oxlint-disable promise/avoid-new -- a decoder the test releases by hand needs a Promise it resolves later
         const decode = vi.fn(
-          // oxlint-disable-next-line typescript/promise-function-async -- the stub stands in for createImageBitmap, which returns a bare Promise
           () =>
             // @effect-diagnostics-next-line newPromise:off -- a decoder the test releases by hand needs a Promise it resolves later
             new Promise<ImageBitmap>((resolve) => {
               decoders.push(resolve);
             })
         );
-        // oxlint-enable promise/avoid-new
 
         vi.stubGlobal("createImageBitmap", decode);
 
@@ -296,23 +282,19 @@ describe("resizeImage", () => {
           resizeImage({ maxWidth: 10 })(photo, { signal: controller.signal })
         );
 
-        yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands Vitest's Promise to Effect
-          () =>
-            vi.waitFor(() => {
-              expect(decode).toHaveBeenCalledOnce();
-            })
+        yield* Effect.promise(() =>
+          vi.waitFor(() => {
+            expect(decode).toHaveBeenCalledOnce();
+          })
         );
 
         controller.abort();
 
-        const settledAs = yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the transform's Promise to Effect
-          () =>
-            resized.then(
-              () => "resolved",
-              () => "rejected"
-            )
+        const settledAs = yield* Effect.promise(() =>
+          resized.then(
+            () => "resolved",
+            () => "rejected"
+          )
         ).pipe(Effect.timeoutOption("1 second"));
 
         for (const resolve of decoders) {

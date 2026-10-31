@@ -65,15 +65,10 @@ const recordFrom = <Meta, Input>(
   context: Context<Meta, Input>,
   problem: (detail: string) => UploadFailure
 ) =>
-  called(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the option may answer with a value or a Promise
-    (signal) => run({ ...context, signal }),
-    problem,
-    [
-      Schema.Record(Schema.String, Schema.String),
-      "it did not return an object of string values",
-    ]
-  );
+  called((signal) => run({ ...context, signal }), problem, [
+    Schema.Record(Schema.String, Schema.String),
+    "it did not return an object of string values",
+  ]);
 
 const fieldsProblem = (detail: string) =>
   serverFailure(
@@ -235,7 +230,6 @@ export const httpUpload = <
           ) as Result
         )
       : called(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and result may answer with a value or a Promise
           () => result(responseOf(reply)),
           (detail) =>
             serverFailure(
@@ -256,9 +250,8 @@ export const httpUpload = <
       const custom =
         errorMessage === undefined
           ? Option.none<string | undefined>()
-          : yield* Effect.tryPromise(
-              // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and errorMessage may answer with a value or a Promise
-              () => Promise.resolve(errorMessage(responseOf(reply)))
+          : yield* Effect.tryPromise(() =>
+              Promise.resolve(errorMessage(responseOf(reply)))
             ).pipe(Effect.option);
 
       const message = custom.pipe(

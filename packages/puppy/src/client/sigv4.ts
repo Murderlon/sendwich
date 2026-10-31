@@ -71,7 +71,6 @@ export const signWithCredentials = (
               cause,
               message: `The credentials option of signWithCredentials threw: ${messageOf(cause)}. Fix the callback so it returns current S3 credentials.`,
             }),
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and credentials may return a value or a Promise
           try: () => Promise.resolve(options.credentials()),
         });
 
@@ -128,7 +127,6 @@ export const signWithCredentials = (
     return { url: url.href };
   });
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the public signer returns Effect's Promise
   return (request) =>
     Effect.runPromise(
       sign(request).pipe(

@@ -52,7 +52,6 @@ const s3Answer = (request: Request, url: URL) => {
   });
 };
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the fetch stubs only chain the bodies' and the route's Promises
 const serve = (
   route: (request: Request) => Promise<Response>,
   s3: (request: Request, url: URL) => Response = s3Answer
@@ -286,4 +285,3 @@ describe("s3Upload with endpoint", () => {
       }).pipe(Effect.scoped)
   );
 });
-// oxlint-enable typescript/promise-function-async

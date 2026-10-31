@@ -73,6 +73,7 @@ export default defineConfig({
     "jsdoc/require-returns-description": "off",
     "no-comments/no-comments": "error",
     "oxc/no-accumulating-spread": "error",
+    "promise/avoid-new": "off",
     "puppy-boundaries/browser-globals": "error",
     "puppy-boundaries/known-zone": "error",
     "puppy-boundaries/zone-imports": "error",
@@ -80,6 +81,7 @@ export default defineConfig({
     "puppy-patterns/no-module-level-mutable-state": "error",
     "puppy-patterns/no-shared-pending-cache": "error",
     "puppy-patterns/shared-waiters": "error",
+    "typescript/promise-function-async": "off",
     "unicorn/throw-new-error": "off",
   },
 });

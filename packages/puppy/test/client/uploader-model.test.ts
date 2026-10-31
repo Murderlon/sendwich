@@ -127,10 +127,8 @@ const without = <A>(list: A[], entry: A) => {
   }
 };
 
-// oxlint-disable promise/avoid-new -- a transform held until the model releases it, or until the store aborts it, needs a Promise settled from outside
 const heldTransform =
   (preparing: Preparing[]): Transform =>
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the transform contract returns a Promise
   (file, { signal }) =>
     // @effect-diagnostics-next-line newPromise:off -- the model releases the transform by hand, and the store's signal rejects it
     new Promise<File>((resolve, reject) => {
@@ -152,7 +150,6 @@ const heldTransform =
         { once: true }
       );
     });
-// oxlint-enable promise/avoid-new
 
 const settle = Effect.repeat(Effect.yieldNow, { times: 60 });
 
@@ -561,10 +558,7 @@ const runSequence = (sequence: Sequence) =>
 
     const watch = (upload: ReturnType<typeof uploader.upload>) =>
       Effect.forkChild(
-        Effect.tryPromise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
-          () => upload
-        ).pipe(
+        Effect.tryPromise(() => upload).pipe(
           Effect.ignore,
           Effect.ensuring(
             Effect.sync(() => {

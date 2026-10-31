@@ -28,7 +28,6 @@ const pngBytes = Uint8Array.from(
 
 const png = (name: string) => new File([pngBytes], name, { type: "image/png" });
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's and Svelte's Promises to Effect
 const browser = {
   click: (target: Element) => Effect.promise(() => userEvent.click(target)),
   failNextPost: (status: number) =>
@@ -49,7 +48,6 @@ afterEach(() => {
 
   return commands.unroute();
 });
-// oxlint-enable typescript/promise-function-async
 
 const one = <E extends Element>(
   selector: string,

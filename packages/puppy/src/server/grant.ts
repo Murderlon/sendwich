@@ -35,7 +35,6 @@ export class GrantRefused extends Data.TaggedError("GrantRefused")<{
 }> {}
 
 const hmacKey = (secret: string) =>
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands WebCrypto's Promise to Effect
   Effect.promise(() =>
     globalThis.crypto.subtle.importKey(
       "raw",
@@ -57,7 +56,6 @@ export const sealGrant = Effect.fnUntraced(function* sealGrant(
   const key = yield* hmacKey(secret);
   const payload = Base64Url.encode(encodeGrant(grant));
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands WebCrypto's Promise to Effect
   const signature = yield* Effect.promise(() =>
     globalThis.crypto.subtle.sign("HMAC", key, signed(scope, payload))
   );
@@ -84,7 +82,6 @@ export const openGrant = Effect.fnUntraced(function* openGrant(
 
   const key = yield* hmacKey(secret);
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands WebCrypto's Promise to Effect
   const valid = yield* Effect.promise(() =>
     globalThis.crypto.subtle.verify(
       "HMAC",

@@ -23,7 +23,6 @@ declare module "vitest/browser" {
 
 const Events = Schema.Array(Schema.String);
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 const browser = {
   choose: (names: string[], timeout: number) =>
     Effect.promise(() => commands.chooseFiles(names, timeout)),
@@ -41,7 +40,6 @@ const browser = {
     Effect.promise(() => renderToString(app)),
   tab: Effect.promise(() => userEvent.tab()),
 };
-// oxlint-enable typescript/promise-function-async
 
 const choosing = (names: string[], timeout: number) =>
   Effect.gen(function* startChooser() {
@@ -470,7 +468,6 @@ describe("useUploader", () => {
 
       const outcome = yield* Effect.tryPromise({
         catch: (cause) => (cause instanceof Error ? cause.message : "unknown"),
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands upload()'s Promise to Effect
         try: () => Promise.resolve(uploader?.upload()),
       }).pipe(
         Effect.as("resolved"),

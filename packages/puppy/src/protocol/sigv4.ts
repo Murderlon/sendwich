@@ -51,14 +51,12 @@ const hmac = Effect.fnUntraced(function* hmacSha256(
   const encoder = new TextEncoder();
   const { subtle } = globalThis.crypto;
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands WebCrypto's Promise to Effect
   const secret = yield* Effect.promise(() =>
     subtle.importKey("raw", key, { hash: "SHA-256", name: "HMAC" }, false, [
       "sign",
     ])
   );
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands WebCrypto's Promise to Effect
   return yield* Effect.promise(() =>
     subtle.sign("HMAC", secret, encoder.encode(content))
   );
@@ -123,7 +121,6 @@ export const presign = Effect.fnUntraced(function* presignRequest(
     "UNSIGNED-PAYLOAD",
   ].join("\n");
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands WebCrypto's Promise to Effect
   const hash = yield* Effect.promise(() =>
     globalThis.crypto.subtle.digest(
       "SHA-256",

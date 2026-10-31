@@ -54,7 +54,6 @@ const pngBase64 =
 
 const png = (name: string) => new File(["png"], name, { type: "image/png" });
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 const browser = {
   choose: (names: string[]) => Effect.promise(() => commands.choose(names)),
   chooser: (timeout: number) => Effect.promise(() => commands.chooser(timeout)),
@@ -66,7 +65,6 @@ const browser = {
   keyboard: (keys: string) => Effect.promise(() => userEvent.keyboard(keys)),
   tab: Effect.promise(() => userEvent.tab()),
 };
-// oxlint-enable typescript/promise-function-async
 
 const choosing = (timeout: number) =>
   Effect.gen(function* startChooser() {

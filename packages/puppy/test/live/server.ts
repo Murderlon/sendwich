@@ -39,7 +39,7 @@ const plainResponse = (request: Request) =>
 
     const received = type.startsWith("multipart/form-data")
       ? yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async, typescript/no-deprecated -- the Effect diagnostics forbid async functions, and the plain receiver reads multipart the way a small backend would, with the platform's own parser
+          // oxlint-disable-next-line typescript/no-deprecated -- the plain receiver reads multipart the way a small backend would, with the platform's own parser
           () => request.formData()
         ).pipe(
           Effect.map((form) =>
@@ -48,10 +48,9 @@ const plainResponse = (request: Request) =>
             )
           )
         )
-      : yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-          () => request.arrayBuffer()
-        ).pipe(Effect.map((body) => [`raw ${type} ${body.byteLength}`]));
+      : yield* Effect.promise(() => request.arrayBuffer()).pipe(
+          Effect.map((body) => [`raw ${type} ${body.byteLength}`])
+        );
 
     say(
       `plain ${request.method} ${received.join(" ")} idempotency=${key} auth=${request.headers.has("authorization") ? "yes" : "no"}`
@@ -140,10 +139,7 @@ const server = createServer((incoming, outgoing) => {
   Effect.runFork(
     handle(incoming).pipe(
       Effect.flatMap((response) =>
-        Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the body's Promise to Effect
-          () => response.text()
-        ).pipe(
+        Effect.promise(() => response.text()).pipe(
           Effect.flatMap((text) =>
             Effect.sync(() => {
               say(

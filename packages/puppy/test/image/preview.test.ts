@@ -22,7 +22,6 @@ afterEach(() => {
 const pdf = () =>
   new File(["%PDF-1.7"], "doc.pdf", { type: "application/pdf" });
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks only hand the browser's Promises to Effect
 const fetched = (url: string) =>
   Effect.tryPromise(() =>
     // @effect-diagnostics-next-line globalFetchInEffect:off -- the test reads the object URL the way an img element would
@@ -31,7 +30,6 @@ const fetched = (url: string) =>
     Effect.flatMap((response) => Effect.tryPromise(() => response.blob())),
     Effect.option
   );
-// oxlint-enable typescript/promise-function-async
 
 const previewOf = (uploader: PhotoUploader, name: string) =>
   settled(

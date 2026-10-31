@@ -39,7 +39,6 @@ const started = Schema.decodeUnknownEffect(
   })
 );
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand the handler's, fetch's and the response's Promises to Effect
 const post = (body: EndpointRequest) =>
   Effect.promise(() =>
     handler(
@@ -278,5 +277,3 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
       })
   );
 });
-
-// oxlint-enable typescript/promise-function-async

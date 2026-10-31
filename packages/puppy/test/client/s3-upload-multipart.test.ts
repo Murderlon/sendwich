@@ -54,22 +54,19 @@ const s3Answer = (uploadId: string, { method, url }: Seen) => {
 const serve = (answer: (seen: Seen, index: number) => Response) => {
   const seen: Seen[] = [];
 
-  vi.stubGlobal(
-    "fetch",
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only chains the body's Promise into the answer
-    (request: Request) =>
-      request.text().then((text) => {
-        const entry: Seen = {
-          body: text.length > 1024 ? text.length : text,
-          headers: Object.fromEntries(request.headers),
-          method: request.method,
-          url: request.url,
-        };
+  vi.stubGlobal("fetch", (request: Request) =>
+    request.text().then((text) => {
+      const entry: Seen = {
+        body: text.length > 1024 ? text.length : text,
+        headers: Object.fromEntries(request.headers),
+        method: request.method,
+        url: request.url,
+      };
 
-        seen.push(entry);
+      seen.push(entry);
 
-        return answer(entry, seen.length - 1);
-      })
+      return answer(entry, seen.length - 1);
+    })
   );
 
   return seen;

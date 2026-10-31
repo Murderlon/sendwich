@@ -7,7 +7,6 @@ import { assumeRole, sign, signRequest } from "./backend.js";
 
 const minio = "http://localhost:9002/puppy";
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand fetch's and the response's Promises to Effect and to s3Upload
 const stored = (key: string) =>
   Effect.gen(function* readBack() {
     const url = yield* sign("GET", key);
@@ -136,4 +135,3 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
       })
   );
 });
-// oxlint-enable typescript/promise-function-async

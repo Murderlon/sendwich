@@ -73,7 +73,6 @@ const put: S3Request = {
   operation: "putObject",
 };
 
-// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand public signer and assertion Promises to Effect
 it.live(
   "signs a PUT and an uploadPart with literal URLs at the public clock boundary",
   () =>
@@ -319,4 +318,3 @@ it.live.prop(
       }
     })
 );
-// oxlint-enable typescript/promise-function-async

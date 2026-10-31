@@ -301,10 +301,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
 
   const signingKey = Effect.gen(function* signingKey() {
     const keys = Predicate.isFunction(credentials)
-      ? yield* Effect.promise(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and credentials may answer with a value or a Promise
-          () => Promise.resolve(credentials())
-        ).pipe(
+      ? yield* Effect.promise(() => Promise.resolve(credentials())).pipe(
           Effect.flatMap(decodeKeys),
           Effect.catchTag("SchemaError", ({ message }) =>
             misuse(
@@ -333,9 +330,8 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       return Effect.succeed(undefined as Input);
     }
 
-    return Effect.promise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and validate may answer with a value or a Promise
-      () => Promise.resolve(schema["~standard"].validate(message.input))
+    return Effect.promise(() =>
+      Promise.resolve(schema["~standard"].validate(message.input))
     ).pipe(
       Effect.flatMap((result) =>
         result.issues === undefined
@@ -397,10 +393,8 @@ export const s3Handler = <Input = undefined, Context = undefined>(
 
     const input = yield* inputOf(message);
 
-    const answer = yield* Effect.promise(
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and authorize may answer with a value or a Promise
-      () =>
-        Promise.resolve(options.authorize({ files, input, request }, context))
+    const answer = yield* Effect.promise(() =>
+      Promise.resolve(options.authorize({ files, input, request }, context))
     );
 
     const authorization = decodeAuthorization(answer);
@@ -507,7 +501,6 @@ export const s3Handler = <Input = undefined, Context = undefined>(
   ) {
     const body: unknown = yield* Effect.tryPromise({
       catch: () => badBody("the body is not JSON"),
-      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands the body's Promise to Effect
       try: () => request.json(),
     });
 
@@ -530,7 +523,6 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       : yield* sign(yield* decodeSign(body).pipe(unreadable));
   });
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the handler returns Effect's Promise to the framework
   return (request, ...rest) =>
     Effect.runPromise(
       handle(

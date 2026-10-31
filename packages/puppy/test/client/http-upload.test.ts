@@ -24,7 +24,6 @@ interface Seen {
   readonly credentials: string;
 }
 
-// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the part reader only chains the file's text Promise
 const partOf = ([name, value]: [string, string | File]): Promise<Part> =>
   Predicate.isString(value)
     ? Promise.resolve({ file: null, name, value })
@@ -34,7 +33,6 @@ const partOf = ([name, value]: [string, string | File]): Promise<Part> =>
         value: text,
       }));
 
-// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the reader only chains the request body's Promises
 const seenOf = (request: Request): Promise<Seen> => {
   const multipart =
     request.headers.get("content-type")?.startsWith("multipart/form-data") ??
@@ -53,7 +51,6 @@ const seenOf = (request: Request): Promise<Seen> => {
     ? request
         // oxlint-disable-next-line typescript/no-deprecated -- the test reads the multipart body the way a backend would, with the platform's own parser
         .formData()
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this step only gathers the part Promises
         .then((form) => Promise.all([...form.entries()].map(partOf)))
         .then((parts) => ({ ...base, body: null, parts }))
     : request.text().then((body) => ({ ...base, body, parts: null }));
@@ -68,11 +65,9 @@ const serve = (answer: Answer) => {
   const seen: Seen[] = [];
   const types: (string | null)[] = [];
 
-  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the stub only chains the request reader's Promise into the answer
   const fetch = (request: Request) => {
     types.push(request.headers.get("content-type"));
 
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the answer may be a Response or a Promise of one
     return seenOf(request).then((entry) => {
       seen.push(entry);
 
@@ -99,7 +94,6 @@ interface Album {
   readonly albumId: string;
 }
 
-// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the reader only chains the body's Promise into the decoder
 const photoOf = (response: Response): Promise<Photo> =>
   response.json().then(Schema.decodeUnknownPromise(PhotoBody));
 
@@ -439,7 +433,6 @@ describe("a refused standalone upload", () => {
       );
 
       const explained = httpUpload({
-        // oxlint-disable-next-line typescript/promise-function-async -- the test proves errorMessage may answer with a Promise
         errorMessage: (response: Response) =>
           response
             .text()
@@ -465,10 +458,8 @@ describe("a refused standalone upload", () => {
     "fails network, retryable, naming CORS when the request never answers",
     () =>
       Effect.gen(function* uploadUnreachable() {
-        vi.stubGlobal(
-          "fetch",
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch only rejects like a browser's CORS failure
-          () => Promise.reject(new TypeError("Failed to fetch"))
+        vi.stubGlobal("fetch", () =>
+          Promise.reject(new TypeError("Failed to fetch"))
         );
 
         const outcome = yield* run(httpUpload({ url: endpoint }).upload, [
@@ -521,7 +512,6 @@ describe("httpUpload(...).uploader", () => {
 
             return { built: String(built), key: idempotencyKey };
           },
-          // oxlint-disable-next-line typescript/promise-function-async -- the test proves the headers option may answer with a Promise
           headers: ({ idempotencyKey }) => {
             tokens += 1;
 
@@ -624,8 +614,6 @@ describe("httpUpload options", () => {
   });
 });
 
-// oxlint-disable promise/avoid-new -- a request that never answers needs a Promise settled only by the abort signal
-// oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch hands back a Promise that settles only when the client aborts
 const stalled = (request: Request): Promise<Response> =>
   // @effect-diagnostics-next-line newPromise:off -- the stalled request settles only from the request's abort signal
   new Promise((_resolve, reject) => {
@@ -638,13 +626,8 @@ const stalled = (request: Request): Promise<Response> =>
     );
   });
 
-// oxlint-enable promise/avoid-new
-
 const advance = (millis: number) =>
-  Effect.promise(
-    // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk only hands the fake timers' Promise to Effect
-    () => vi.advanceTimersByTimeAsync(millis)
-  );
+  Effect.promise(() => vi.advanceTimersByTimeAsync(millis));
 
 describe("the standalone stall timeout", () => {
   it.live(
@@ -654,7 +637,6 @@ describe("the standalone stall timeout", () => {
         const started = yield* Deferred.make<boolean>();
 
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this fetch hands back the stalled request's Promise
         vi.stubGlobal("fetch", (request: Request) => {
           Deferred.doneUnsafe(started, Effect.succeed(true));
 
@@ -743,17 +725,14 @@ const xhrOver = (fetch: (request: Request) => Promise<Response>) => {
           method: this.method,
         })
       )
-        .then(
-          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the fake hands the body's Promise on like a browser's XHR
-          (response) => {
-            this.status = response.status;
-            this.responseHeaders = [...response.headers]
-              .map(([name, value]) => `${name}: ${value}`)
-              .join("\r\n");
+        .then((response) => {
+          this.status = response.status;
+          this.responseHeaders = [...response.headers]
+            .map(([name, value]) => `${name}: ${value}`)
+            .join("\r\n");
 
-            return response.text();
-          }
-        )
+          return response.text();
+        })
         .then((text) => {
           this.responseText = text;
           this.listeners.get("progress")?.(504);
