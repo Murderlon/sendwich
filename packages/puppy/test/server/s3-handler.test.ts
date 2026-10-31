@@ -134,6 +134,29 @@ afterEach(() => {
 
 describe("s3Handler start", () => {
   it.effect(
+    "splits a file into 200 parts, at least 5 MiB and at most 5 GiB each",
+    () =>
+      Effect.gen(function* startLargeUploads() {
+        const { json } = yield* post(unlimited, {
+          files: [
+            { name: "clip.mp4", size: 500 * 1024 ** 2, type: "video/mp4" },
+            { name: "film.mp4", size: 5 * 1024 ** 3, type: "video/mp4" },
+            { name: "archive.tar", size: 5 * 1024 ** 4, type: "" },
+          ],
+          type: "start",
+        });
+
+        const { files } = yield* Schema.decodeUnknownEffect(startResponse)(
+          json
+        ).pipe(Effect.orDie);
+
+        expect(files.map(({ partSize }) => partSize)).toStrictEqual([
+          5_242_880, 26_843_546, 5_368_709_120,
+        ]);
+      })
+  );
+
+  it.effect(
     "grants each file the key authorize names, with the part size for its size",
     () =>
       Effect.gen(function* startUpload() {

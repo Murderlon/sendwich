@@ -63,8 +63,10 @@ export const contentTypeOf = (type: string) =>
 
 const MiB = 1024 * 1024;
 
+const GiB = 1024 * MiB;
+
 export const partSizeOf = (size: number) =>
-  Math.max(5 * MiB, Math.ceil(size / 10_000));
+  Math.min(5 * GiB, Math.max(5 * MiB, Math.ceil(size / 200)));
 
 export interface Part {
   readonly start: number;

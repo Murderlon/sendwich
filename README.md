@@ -131,7 +131,7 @@ const { completed } = await videos.upload(input.files);
 
 ### Uploads, parts and retries
 
-`s3Upload` returns the same handle as `httpUpload`, and each complete file resolves to `{ key, location }`. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is 5 MiB, or a ten-thousandth of the file when that is larger, so no file needs more than 10,000 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
+`s3Upload` returns the same handle as `httpUpload`, and each complete file resolves to `{ key, location }`. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is a two-hundredth of the file, at least 5 MiB and at most 5 GiB, so a file up to 1 TiB uploads in at most 200 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
 
 `s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
 
