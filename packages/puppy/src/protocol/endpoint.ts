@@ -78,7 +78,7 @@ export type SignRequest = typeof signRequest.Type;
 
 export const startResponse = Schema.Struct({
   complete: Schema.Boolean,
-  files: Schema.Array(
+  files: Schema.NonEmptyArray(
     Schema.Struct({
       grant,
       key: objectKey,

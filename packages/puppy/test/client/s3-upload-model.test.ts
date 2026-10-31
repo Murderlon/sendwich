@@ -1,10 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
+import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
+import type { S3UploadOptions } from "puppy/client";
 import { s3Upload } from "puppy/client";
 import { vi } from "vitest";
 
+import type { RefusalBody, SignRequest } from "../../src/protocol/endpoint.js";
+import {
+  completeRequest,
+  openRequest,
+  signRequest,
+  startRequest,
+} from "../../src/protocol/endpoint.js";
 import {
   advance,
   fakeTime,
@@ -31,12 +40,26 @@ const attempts = 2;
 
 const partSize = 5 * 1024 * 1024;
 
-const handleOf = () =>
-  s3Upload({
-    key: ({ file }) => file.name,
-    multipart: true,
-    sign: presignedFor,
-  });
+type Mode = "sign" | "route" | "route with onUploaded";
+
+const route = "https://app.example.com/api/uploads";
+
+const inParts = (file: File) => Number(file.name.slice(1)) % 2 === 0;
+
+const handleOf = (mode: Mode) => {
+  const options: S3UploadOptions<
+    Readonly<Record<string, never>>,
+    undefined
+  > = mode === "sign"
+    ? {
+        key: ({ file }) => file.name,
+        multipart: inParts,
+        sign: presignedFor,
+      }
+    : { endpoint: route, multipart: inParts };
+
+  return s3Upload(options);
+};
 
 type Uploader = ReturnType<ReturnType<typeof handleOf>["uploader"]>;
 
@@ -50,7 +73,7 @@ const resumable: ReadonlySet<Status> = new Set([
 ]);
 
 interface Pending {
-  readonly operation: "create" | "part" | "complete";
+  readonly operation: "create" | "put" | "part" | "complete" | "confirm";
   readonly key: string;
   readonly uploadId: string | null;
   readonly partNumber: number;
@@ -97,7 +120,66 @@ const operationOf = (method: string, query: URLSearchParams) => {
     return "create";
   }
 
-  return method === "PUT" ? "part" : "complete";
+  if (method === "PUT") {
+    return query.has("partNumber") ? "part" : "put";
+  }
+
+  return "complete";
+};
+
+const routeMessage = Schema.Union([
+  startRequest,
+  openRequest,
+  signRequest,
+  completeRequest,
+]);
+
+type RouteMessage = typeof routeMessage.Type;
+
+const decodeMessage = Schema.decodeUnknownSync(routeMessage);
+
+const refusal = (status: number, body: RefusalBody) =>
+  Response.json(body, { status });
+
+const confirmRefusals = {
+  busy: () => new Response("busy", { status: 503 }),
+  denied: () =>
+    refusal(403, {
+      code: "forbidden",
+      message:
+        "The upload grant expired. Retry the file to start the upload again.",
+    }),
+  gone: () =>
+    refusal(409, {
+      code: "not_stored",
+      message:
+        "S3 holds no object at the key to match the upload, so the file uploads again.",
+    }),
+} as const satisfies Record<Failure, () => Response>;
+
+const presignedAt = (key: string, message: SignRequest) => {
+  if (message.operation === "putObject") {
+    return presignedFor({
+      contentType: "video/mp4",
+      key,
+      operation: message.operation,
+    });
+  }
+
+  if (message.operation === "uploadPart") {
+    return presignedFor({
+      key,
+      operation: message.operation,
+      partNumber: message.partNumber,
+      uploadId: message.uploadId,
+    });
+  }
+
+  return presignedFor({
+    key,
+    operation: message.operation,
+    uploadId: message.uploadId,
+  });
 };
 
 const partList =
@@ -111,12 +193,116 @@ const bytesOf = (index: number) => {
   return bytes;
 };
 
-const fakeS3 = (resuming: (key: string) => boolean) => {
+const fakeS3 = (mode: Mode, resuming: (key: string) => boolean) => {
   const uploads = new Map<string, StoredUpload>();
   const objects = new Map<string, Uint8Array>();
   const pending: Pending[] = [];
   const acknowledged = new Set<string>();
   const violations: string[] = [];
+  const grants = new Map<string, { readonly key: string; refused: boolean }>();
+  const stored = new Set<string>();
+  const confirmed = new Map<string, unknown>();
+
+  const store = (key: string, object: Uint8Array) => {
+    if (!Buffer.from(object).equals(bytesOf(Number(key.slice(1))))) {
+      violations.push(`object ${key} differs from the file's bytes`);
+    }
+
+    objects.set(key, object);
+    stored.add(key);
+  };
+
+  const opened = (key: string) => {
+    const uploadId = `up-${uploads.size + 1}`;
+
+    uploads.set(uploadId, { key, parts: new Map(), state: "open" });
+
+    return uploadId;
+  };
+
+  const granted = (grant: string, type: string) => {
+    const known = grants.get(grant);
+
+    if (known === undefined || known.refused) {
+      violations.push(`${type} with the refused grant ${grant}`);
+    }
+
+    return known?.key ?? "";
+  };
+
+  const answerRoute = (
+    request: Request,
+    message: RouteMessage
+  ): Response | Promise<Response> => {
+    switch (message.type) {
+      case "start": {
+        return Response.json({
+          complete: mode === "route with onUploaded",
+          files: message.files.map(({ name }) => {
+            const grant = `g${grants.size + 1}`;
+
+            grants.set(grant, { key: name, refused: false });
+
+            return { grant, key: name, partSize };
+          }),
+        });
+      }
+
+      case "open": {
+        return Response.json({
+          grant: message.grant,
+          uploadId: opened(granted(message.grant, "open")),
+        });
+      }
+
+      case "sign": {
+        const key = granted(message.grant, "sign");
+
+        if (message.operation !== "abortMultipartUpload" && stored.has(key)) {
+          violations.push(`${message.operation} of ${key} after S3 stored it`);
+        }
+
+        return Response.json({
+          headers: {},
+          url: presignedAt(key, message).url,
+        });
+      }
+
+      case "complete": {
+        const key = granted(message.grant, "complete");
+
+        if (mode !== "route with onUploaded") {
+          violations.push(`complete of ${key} at a route without onUploaded`);
+        }
+
+        // @effect-diagnostics-next-line newPromise:off -- the fake route holds each complete message until a command answers it, or until the client aborts it
+        return new Promise<Response>((resolve, reject) => {
+          const entry: Pending = {
+            answer: resolve,
+            key,
+            operation: "confirm",
+            partNumber: 0,
+            request,
+            uploadId: message.grant,
+          };
+
+          pending.push(entry);
+          request.signal.addEventListener(
+            "abort",
+            () => {
+              without(pending, entry);
+              reject(new Error("The client aborted the request"));
+            },
+            { once: true }
+          );
+        });
+      }
+
+      default: {
+        return absurd(message);
+      }
+    }
+  };
 
   const abort = (uploadId: string) => {
     const upload = uploads.get(uploadId);
@@ -153,6 +339,15 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
   vi.stubGlobal("fetch", (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const key = url.pathname.slice(1);
+
+    if (request.url === route) {
+      return request
+        .clone()
+        .json()
+        .then(decodeMessage)
+        .then((message) => answerRoute(request, message));
+    }
+
     const uploadId = url.searchParams.get("uploadId");
     const partNumber = Number(url.searchParams.get("partNumber"));
 
@@ -166,6 +361,10 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
       violations.push(
         `part ${partNumber} of ${uploadId} re-sent after S3 acknowledged it`
       );
+    }
+
+    if (operation !== "complete" && stored.has(key)) {
+      violations.push(`${operation} of ${key} re-sent after S3 stored it`);
     }
 
     // @effect-diagnostics-next-line newPromise:off -- the fake S3 holds each request until a command answers it, or until the client aborts it
@@ -194,14 +393,26 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
   const accept = (entry: Pending, bytes: Uint8Array): Response => {
     const upload = uploads.get(entry.uploadId ?? "");
 
-    if (entry.operation === "create") {
-      const uploadId = `up-${uploads.size + 1}`;
+    if (entry.operation === "confirm") {
+      if (!objects.has(entry.key)) {
+        violations.push(`complete of ${entry.key} before S3 stored it`);
+      }
 
-      uploads.set(uploadId, {
-        key: entry.key,
-        parts: new Map(),
-        state: "open",
-      });
+      const data = { confirmed: `${entry.key} with ${entry.uploadId}` };
+
+      confirmed.set(entry.key, data);
+
+      return Response.json({ data });
+    }
+
+    if (entry.operation === "put") {
+      store(entry.key, bytes);
+
+      return new Response(null, { headers: { ETag: '"whole"' } });
+    }
+
+    if (entry.operation === "create") {
+      const uploadId = opened(entry.key);
 
       return new Response(
         s3Xml(
@@ -245,13 +456,7 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
       return s3Error("InvalidPart", 400);
     }
 
-    const object = Buffer.concat(parts);
-
-    if (!object.equals(bytesOf(Number(entry.key.slice(1))))) {
-      violations.push(`object ${entry.key} differs from the file's bytes`);
-    }
-
-    objects.set(entry.key, object);
+    store(entry.key, Buffer.concat(parts));
     upload.state = "completed";
 
     return new Response(
@@ -271,9 +476,30 @@ const fakeS3 = (resuming: (key: string) => boolean) => {
           })
         )
       ),
+    confirmed,
     fail: (entry: Pending, failure: Failure) =>
       Effect.sync(() => {
         without(pending, entry);
+
+        if (entry.operation === "confirm") {
+          if (failure !== "busy") {
+            const grant = grants.get(entry.uploadId ?? "");
+
+            if (grant !== undefined) {
+              grant.refused = true;
+            }
+
+            stored.delete(entry.key);
+          }
+
+          if (failure === "gone") {
+            objects.delete(entry.key);
+          }
+
+          entry.answer(confirmRefusals[failure]());
+
+          return;
+        }
 
         const upload = uploads.get(entry.uploadId ?? "");
 
@@ -360,11 +586,21 @@ const drive = (
   }
 };
 
-const runSequence = (commands: readonly Command[]) =>
+const runSequence = ({
+  commands,
+  mode,
+}: {
+  readonly mode: Mode;
+  readonly commands: readonly Command[];
+}) =>
   Effect.gen(function* runCommands() {
     let destroyed = false;
     let named = 1;
-    const uploader = handleOf().uploader({ concurrency, retry: { attempts } });
+
+    const uploader = handleOf(mode).uploader({
+      concurrency,
+      retry: { attempts },
+    });
 
     const canResume = (key: string) =>
       !destroyed &&
@@ -372,7 +608,7 @@ const runSequence = (commands: readonly Command[]) =>
         .getSnapshot()
         .files.some((file) => file.name === key && resumable.has(file.status));
 
-    const s3 = fakeS3(canResume);
+    const s3 = fakeS3(mode, canResume);
 
     for (const command of commands) {
       const pick = "pick" in command ? command.pick : 0;
@@ -406,7 +642,37 @@ const runSequence = (commands: readonly Command[]) =>
           ),
         `${label}: S3 stores an object for every completed file`
       ).toStrictEqual([]);
-      expect(s3.violations, label).toStrictEqual([]);
+      expect(
+        uploader
+          .getSnapshot()
+          .files.flatMap((file) =>
+            file.status === "complete"
+              ? [
+                  [
+                    file.name,
+                    "data" in file.result ? file.result.data : "no data",
+                  ],
+                ]
+              : []
+          ),
+        `${label}: a file completes through a route only with the data its complete message answered`
+      ).toStrictEqual(
+        uploader
+          .getSnapshot()
+          .files.flatMap((file) =>
+            file.status === "complete"
+              ? [
+                  [
+                    file.name,
+                    mode === "route with onUploaded"
+                      ? (s3.confirmed.get(file.name) ?? "never confirmed")
+                      : "no data",
+                  ],
+                ]
+              : []
+          )
+      );
+      expect(s3.violations.join("\n"), label).toBe("");
     }
 
     destroyed = true;
@@ -420,7 +686,7 @@ const runSequence = (commands: readonly Command[]) =>
       "every upload is completed or aborted after destroy"
     ).toStrictEqual([]);
     expect(s3.pending, "destroy stops every request").toStrictEqual([]);
-    expect(s3.violations, "destroy").toStrictEqual([]);
+    expect(s3.violations.join("\n"), "destroy").toBe("");
   });
 
 const pick = fc.nat({ max: 7 });
@@ -467,28 +733,83 @@ const started: readonly Command[] = [
   { kind: "answer", pick: 0 },
 ];
 
-const examples: [readonly Command[]][] = [
-  [[...started, { kind: "cancel", pick: 0 }]],
+const answered = (times: number): readonly Command[] =>
+  Array.from({ length: times }, () => ({ kind: "answer", pick: 0 }) as const);
+
+const confirming: readonly (readonly Command[])[] = [
+  [{ count: 1, kind: "add" }, { kind: "upload" }, ...answered(1)],
   [
-    [
-      ...started,
-      { failure: "denied", kind: "fail", pick: 0 },
-      { kind: "remove", pick: 0 },
-    ],
+    { count: 1, kind: "add" },
+    { kind: "reset" },
+    { count: 1, kind: "add" },
+    { kind: "upload" },
+    ...answered(3),
   ],
-  [[...started, { kind: "reset" }]],
-  [[...started, { failure: "denied", kind: "fail", pick: 0 }]],
 ];
 
-describe("generated s3Upload multipart model", () => {
+const examples: [Sequence][] = [
+  ...(
+    [
+      [...started, { kind: "cancel", pick: 0 }],
+      [
+        ...started,
+        { failure: "denied", kind: "fail", pick: 0 },
+        { kind: "remove", pick: 0 },
+      ],
+      [...started, { kind: "reset" }],
+      [...started, { failure: "denied", kind: "fail", pick: 0 }],
+    ] satisfies readonly Command[][]
+  ).map((commands): [Sequence] => [{ commands, mode: "sign" }]),
+  ...(["busy", "denied", "gone"] as const).flatMap((failure) =>
+    confirming.flatMap((stored) =>
+      (
+        [
+          [
+            ...stored,
+            { failure, kind: "fail", pick: 0 },
+            { kind: "elapse" },
+            { kind: "retry", pick: 0 },
+            { kind: "elapse" },
+            ...answered(4),
+          ],
+          [
+            ...stored,
+            { failure, kind: "fail", pick: 0 },
+            { kind: "remove", pick: 0 },
+          ],
+        ] satisfies readonly Command[][]
+      ).map((commands): [Sequence] => [
+        { commands, mode: "route with onUploaded" },
+      ])
+    )
+  ),
+];
+
+interface Sequence {
+  readonly mode: Mode;
+  readonly commands: readonly Command[];
+}
+
+describe("generated s3Upload model", () => {
   it.live(
-    "keeps every part S3 acknowledged, and aborts every upload a dropped file leaves open but never one a file can resume or has completed",
+    "keeps every part S3 acknowledged, never re-sends a stored file's bytes, completes a routed file only with the data its complete message answered, and aborts every upload a dropped file leaves open but never one a file can resume or has completed",
     () =>
       Effect.gen(function* generated() {
         yield* fakeTime;
 
         yield* modelCheck(
-          fc.array(command, { maxLength: 32, minLength: 1, size: "max" }),
+          fc.record({
+            commands: fc.array(command, {
+              maxLength: 32,
+              minLength: 1,
+              size: "max",
+            }),
+            mode: fc.constantFrom<Mode>(
+              "sign",
+              "route",
+              "route with onUploaded"
+            ),
+          }),
           runSequence,
           { examples, numRuns: 1000 }
         );

@@ -1,5 +1,7 @@
+import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type {
+  S3ConfirmedObject,
   S3EndpointObject,
   S3Object,
   S3Request,
@@ -9,6 +11,7 @@ import type {
   S3SignedRequest,
   UploadHandle,
 } from "puppy/client";
+import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Caption {
@@ -22,6 +25,51 @@ interface Album {
 type NoMeta = Readonly<Record<string, never>>;
 
 const url = "https://photos.s3.us-east-1.amazonaws.com/a.png?X-Amz-Signature=s";
+
+const routeOptions = {
+  authorize: () => ({ key: () => "a", owner: "user-1" }),
+  bucket: {
+    credentials: { accessKeyId: "a", secretAccessKey: "b" },
+    endpoint: "https://photos.s3.us-east-1.amazonaws.com",
+    region: "us-east-1",
+  },
+  name: "albums",
+  secret: "a test secret that is at least 32 bytes long",
+};
+
+const albums = s3Handler({
+  ...routeOptions,
+  input: Schema.toStandardSchemaV1(Schema.Struct({ albumId: Schema.String })),
+  onUploaded: ({ object, url: readUrl }) =>
+    readUrl(object.key).then((signed) => ({ url: signed })),
+});
+
+const unconfirmed = s3Handler(routeOptions);
+
+const numbered = s3Handler({
+  ...routeOptions,
+  authorize: ({ input }) => {
+    expectTypeOf(input).toEqualTypeOf<{ readonly albumId: number }>();
+
+    return { key: () => `albums/${input.albumId}`, owner: "user-1" };
+  },
+  input: Schema.toStandardSchemaV1(
+    Schema.Struct({ albumId: Schema.FiniteFromString })
+  ),
+});
+
+declare const midnight: Date;
+
+const dated = s3Handler({
+  ...routeOptions,
+  onUploaded: ({ object }) => ({
+    at: midnight,
+    key: object.key,
+    log: () => object.key,
+    note: undefined,
+    times: [midnight, undefined],
+  }),
+});
 
 describe("s3Upload", () => {
   it("resolves each file signed with sign to its key alone, with no meta and no input unless declared", () => {
@@ -39,6 +87,73 @@ describe("s3Upload", () => {
       readonly key: string;
       readonly token: string;
     }>();
+  });
+
+  it("resolves each file uploaded through a route with onUploaded to the hook's data, and takes the route's input", () => {
+    expectTypeOf(
+      s3Upload<typeof albums>({ endpoint: "/api/uploads/album" })
+    ).toEqualTypeOf<
+      UploadHandle<
+        S3ConfirmedObject<{ url: string }>,
+        NoMeta,
+        { readonly albumId: string }
+      >
+    >();
+    expectTypeOf<S3ConfirmedObject<{ url: string }>>().toEqualTypeOf<{
+      readonly data: { url: string };
+      readonly key: string;
+      readonly token: string;
+    }>();
+  });
+
+  it("takes the input the route's schema accepts, not what it parses to", () => {
+    expectTypeOf(
+      s3Upload<typeof numbered>({ endpoint: "/api/uploads/album" })
+    ).toEqualTypeOf<
+      UploadHandle<S3EndpointObject, NoMeta, { readonly albumId: string }>
+    >();
+  });
+
+  it("types the hook's data as the JSON the route answers", () => {
+    expectTypeOf(
+      s3Upload<typeof dated>({ endpoint: "/api/uploads/album" })
+    ).toEqualTypeOf<
+      UploadHandle<
+        S3ConfirmedObject<{
+          at: string;
+          key: string;
+          times: (string | null)[];
+        }>,
+        NoMeta,
+        undefined
+      >
+    >();
+  });
+
+  it("takes a meta type with an index signature in the route slot as the meta of a file that resolves to its key", () => {
+    expectTypeOf(
+      s3Upload<Readonly<Record<string, string>>>({ endpoint: "/api" })
+    ).toEqualTypeOf<
+      UploadHandle<S3Object, Readonly<Record<string, string>>, undefined>
+    >();
+  });
+
+  it("takes the meta type after the route", () => {
+    expectTypeOf(
+      s3Upload<typeof albums, Caption>({ endpoint: "/api/uploads/album" })
+    ).toEqualTypeOf<
+      UploadHandle<
+        S3ConfirmedObject<{ url: string }>,
+        Caption,
+        { readonly albumId: string }
+      >
+    >();
+  });
+
+  it("resolves each file uploaded through a route without onUploaded to its key and token", () => {
+    expectTypeOf(
+      s3Upload<typeof unconfirmed>({ endpoint: "/api/uploads/avatar" })
+    ).toEqualTypeOf<UploadHandle<S3EndpointObject, NoMeta, undefined>>();
   });
 
   it("resolves options typed as either mode to the key both modes answer", () => {
@@ -70,35 +185,38 @@ describe("s3Upload", () => {
   });
 
   it("takes httpUpload's restriction options, and requires sign or endpoint", () => {
-    expectTypeOf(s3Upload).toBeCallableWith({
-      accept: ["image/*"],
-      maxFiles: 10,
-      maxSize: "10MB",
-      messages: { size: () => "too big" },
-      multipart: (file: File) => file.size > 1_000_000,
-      sign: () => ({ url }),
-      timeout: 30_000,
-    });
-    expectTypeOf(s3Upload).toBeCallableWith({
-      multipart: true,
-      sign: () => ({ url }),
-    });
-    expectTypeOf(s3Upload).toBeCallableWith({
-      accept: ["image/*"],
-      endpoint: "/api/uploads/avatar",
-      maxSize: "4MB",
-    });
-    // @ts-expect-error -- every upload needs a signed URL.
-    expectTypeOf(s3Upload).toBeCallableWith({ maxFiles: 1 });
-    // @ts-expect-error -- the s3Handler route signs, so sign does not go with endpoint.
-    expectTypeOf(s3Upload).toBeCallableWith({
-      endpoint: "/api",
-      sign: () => ({ url }),
-    });
-    // @ts-expect-error -- the s3Handler route names the key, so key does not go with endpoint.
-    expectTypeOf(s3Upload).toBeCallableWith({
-      endpoint: "/api",
-      key: () => "a",
-    });
+    expectTypeOf(() =>
+      s3Upload({
+        accept: ["image/*"],
+        maxFiles: 10,
+        maxSize: "10MB",
+        messages: { size: () => "too big" },
+        multipart: (file: File) => file.size > 1_000_000,
+        sign: () => ({ url }),
+        timeout: 30_000,
+      })
+    ).returns.toEqualTypeOf<UploadHandle<S3Object, NoMeta, undefined>>();
+    expectTypeOf(() =>
+      s3Upload({
+        accept: ["image/*"],
+        endpoint: "/api/uploads/avatar",
+        maxSize: "4MB",
+        multipart: true,
+      })
+    ).returns.toEqualTypeOf<
+      UploadHandle<S3EndpointObject, NoMeta, undefined>
+    >();
+    expectTypeOf(
+      // @ts-expect-error -- every upload needs a signed URL.
+      () => s3Upload({ maxFiles: 1 })
+    ).toBeFunction();
+    expectTypeOf(
+      // @ts-expect-error -- the s3Handler route signs, so sign does not go with endpoint.
+      () => s3Upload({ endpoint: "/api", sign: () => ({ url }) })
+    ).toBeFunction();
+    expectTypeOf(
+      // @ts-expect-error -- the s3Handler route names the key, so key does not go with endpoint.
+      () => s3Upload({ endpoint: "/api", key: () => "a" })
+    ).toBeFunction();
   });
 });

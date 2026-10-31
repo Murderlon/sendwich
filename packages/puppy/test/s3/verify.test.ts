@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
+import type { FileClaim, VerifiedUpload } from "puppy/server";
 import { s3Handler, UploadRefusedError } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
@@ -14,21 +15,26 @@ const minio = "http://localhost:9002/puppy";
 
 const app = "https://app.example.com/api/uploads/notes";
 
-const routeNaming = (key: (name: string) => string) =>
-  s3Handler({
-    accept: ["text/plain"],
-    authorize: () => ({ key: (file) => key(file.name), owner: "user-1" }),
-    bucket: {
-      credentials: {
-        accessKeyId: "puppyminio",
-        secretAccessKey: "puppyminiosecret",
-      },
-      endpoint: minio,
-      region: "us-east-1",
+const optionsNaming = (key: (name: string) => string) => ({
+  accept: ["text/plain"],
+  authorize: () => ({
+    key: (file: FileClaim) => key(file.name),
+    owner: "user-1",
+  }),
+  bucket: {
+    credentials: {
+      accessKeyId: "puppyminio",
+      secretAccessKey: "puppyminiosecret",
     },
-    name: "notes",
-    secret: "a test secret that is at least 32 bytes long",
-  });
+    endpoint: minio,
+    region: "us-east-1",
+  },
+  name: "notes",
+  secret: "a test secret that is at least 32 bytes long",
+});
+
+const routeNaming = (key: (name: string) => string) =>
+  s3Handler(optionsNaming(key));
 
 const platformFetch = globalThis.fetch;
 
@@ -124,6 +130,48 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             403,
             { size, status: 200, type: "text/plain" },
           ]);
+        }),
+      30_000
+    );
+
+    it.live.each([
+      { multipart: false, name: "single.txt", size: 23 },
+      { multipart: true, name: "parts.txt", size: 5 * 1024 * 1024 + 5 },
+    ])(
+      "runs onUploaded once for $name after s3Upload stores it, and answers the URL it signed to the client",
+      ({ multipart, name, size }) =>
+        Effect.gen(function* confirmStored() {
+          const recorded: [VerifiedUpload, string][] = [];
+
+          const route = s3Handler({
+            ...optionsNaming((file) => `confirmed/${file}`),
+            onUploaded: ({ object, owner, url }) => {
+              recorded.push([object, owner]);
+
+              return url(object.key).then((signed) => ({ url: signed }));
+            },
+          });
+
+          mount(route);
+
+          const outcome = yield* run(
+            s3Upload<typeof route>({ endpoint: app, multipart }).upload,
+            [notes(name, size)]
+          );
+
+          expect(outcome.failed).toStrictEqual([]);
+          expect(recorded).toStrictEqual([
+            [{ key: `confirmed/${name}`, size, type: "text/plain" }, "user-1"],
+          ]);
+
+          const [result] = outcome.completed.map((file) => file.result);
+
+          expect(result?.key).toBe(`confirmed/${name}`);
+          expect(yield* fetched(result?.data.url ?? "")).toStrictEqual({
+            size,
+            status: 200,
+            type: "text/plain",
+          });
         }),
       30_000
     );

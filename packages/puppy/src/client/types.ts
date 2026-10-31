@@ -1,4 +1,4 @@
-import type { S3Request, Size } from "#protocol";
+import type { RouteTypes, S3Request, Size } from "#protocol";
 
 export interface Progress {
   readonly loaded: number;
@@ -260,6 +260,54 @@ export interface S3Object {
 export interface S3EndpointObject extends S3Object {
   readonly token: string;
 }
+
+export interface S3ConfirmedObject<Data> extends S3EndpointObject {
+  readonly data: Data;
+}
+
+export interface S3Route<Input = unknown, Data = unknown> extends RouteTypes<
+  Input,
+  Data
+> {
+  readonly url: (key: string) => Promise<string>;
+  readonly verify: (
+    token: string,
+    check: { readonly owner: string }
+  ) => Promise<S3Object>;
+}
+
+type Unsent = symbol | undefined | ((...args: never) => void);
+
+type JsonItem<Value> = Value extends Unsent ? null : JsonOf<Value>;
+
+type JsonOf<Value> = Value extends { readonly toJSON: () => infer Sent }
+  ? JsonOf<Sent>
+  : Value extends Unsent
+    ? undefined
+    : Value extends readonly unknown[]
+      ? { [Index in keyof Value]: JsonItem<Value[Index]> }
+      : Value extends object
+        ? {
+            [
+              Key in keyof Value as Exclude<
+                Value[Key],
+                undefined
+              > extends Unsent
+                ? never
+                : Key
+            ]: JsonOf<Value[Key]>;
+          }
+        : Value;
+
+export type S3RouteObject<Route extends S3Route> =
+  Route extends RouteTypes<unknown, infer Data>
+    ? [Data] extends [never]
+      ? S3EndpointObject
+      : S3ConfirmedObject<JsonOf<Data>>
+    : S3EndpointObject;
+
+export type S3RouteInput<Route extends S3Route> =
+  Route extends RouteTypes<infer Input, unknown> ? Input : undefined;
 
 export interface S3SignedRequest {
   readonly url: string;

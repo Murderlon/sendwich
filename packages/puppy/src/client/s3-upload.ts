@@ -1,13 +1,20 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { constVoid } from "effect/Function";
+import { constVoid, pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { EndpointRequest, S3Request, SignRequest } from "#protocol";
+import type {
+  EndpointRequest,
+  RefusalBody,
+  S3Request,
+  SignRequest,
+} from "#protocol";
 import {
+  completeResponse,
   contentTypeOf,
   objectKey,
   openResponse,
@@ -36,9 +43,13 @@ import type { Batch, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
 import { fetchUpload, placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
+  S3ConfirmedObject,
   S3EndpointObject,
   S3EndpointOptions,
   S3Object,
+  S3Route,
+  S3RouteInput,
+  S3RouteObject,
   S3UploadContext,
   S3UploadOptions,
   UploadError,
@@ -224,11 +235,24 @@ interface Opened<Input> {
   readonly etags: readonly string[];
 }
 
-interface Held<Input> {
+type Stage<Input> =
+  | { readonly step: "fresh" }
+  | { readonly step: "open"; readonly opened: Opened<Input> }
+  | { readonly step: "stored" };
+
+const fresh = { step: "fresh" } as const;
+
+const stored = { step: "stored" } as const;
+
+interface Granted {
   readonly key: string;
   readonly grant: Option.Option<string>;
   readonly partSize: number;
-  readonly opened: Ref.Ref<Option.Option<Opened<Input>>>;
+  readonly confirms: boolean;
+}
+
+interface Held<Input> extends Granted {
+  readonly stage: Ref.Ref<Stage<Input>>;
   readonly forget: Effect.Effect<void>;
 }
 
@@ -244,12 +268,23 @@ const decodeOpen = Schema.decodeUnknownResult(
   Schema.fromJsonString(openResponse)
 );
 
+const decodeComplete = Schema.decodeUnknownResult(
+  Schema.fromJsonString(completeResponse)
+);
+
 const decodeRefusal = Schema.decodeUnknownOption(
   Schema.fromJsonString(refusalBody)
 );
 
-const endpointRefusal = (reply: Reply, place: string): UploadError =>
-  Option.match(decodeRefusal(reply.text), {
+const spends = ({ code }: RefusalBody) =>
+  code === "forbidden" || code === "not_stored";
+
+const endpointRefusal = (
+  refusal: Option.Option<RefusalBody>,
+  reply: Reply,
+  place: string
+): UploadError =>
+  Option.match(refusal, {
     onNone: (): UploadError => {
       const retryable = reply.status === 429 || reply.status >= 500;
 
@@ -311,16 +346,18 @@ const signMessage = (grant: string, request: SignedOperation): SignRequest => {
   };
 };
 
-const objectOf = <Input>({ grant, key }: Held<Input>): S3Object =>
+const objectOf = ({ grant, key }: Granted): S3Object =>
   Option.match(grant, {
     onNone: (): S3Object => ({ key }),
     onSome: (token): S3EndpointObject => ({ key, token }),
   });
 
 export function s3Upload<
+  Route extends S3Route = S3Route<undefined, never>,
   Meta = Readonly<Record<string, never>>,
-  Input = undefined,
->(options: S3EndpointOptions): UploadHandle<S3EndpointObject, Meta, Input>;
+>(
+  options: S3EndpointOptions
+): UploadHandle<S3RouteObject<Route>, Meta, S3RouteInput<Route>>;
 export function s3Upload<
   Meta = Readonly<Record<string, never>>,
   Input = undefined,
@@ -378,7 +415,8 @@ export function s3Upload<Meta, Input>(
   const post = Effect.fnUntraced(function* post<A, E>(
     endpoint: string,
     body: EndpointRequest,
-    decode: (text: string) => Result.Result<A, E>
+    decode: (text: string) => Result.Result<A, E>,
+    spent: Effect.Effect<void> = Effect.void
   ) {
     const url = yield* resolveUrl(endpoint, () =>
       serverFailure(
@@ -397,7 +435,13 @@ export function s3Upload<Meta, Input>(
     });
 
     if (reply.status < 200 || reply.status > 299) {
-      return yield* failure(endpointRefusal(reply, placeOf(url)));
+      const refusal = decodeRefusal(reply.text);
+
+      if (Option.exists(refusal, spends)) {
+        yield* spent;
+      }
+
+      return yield* failure(endpointRefusal(refusal, reply, placeOf(url)));
     }
 
     return yield* Effect.fromResult(decode(reply.text)).pipe(
@@ -428,11 +472,8 @@ export function s3Upload<Meta, Input>(
           Option.getOrElse(grant, () => ""),
           request
         ),
-        decodeSigned
-      ).pipe(
-        Effect.tapError(({ error }) =>
-          error.code === "forbidden" ? held.forget : Effect.void
-        )
+        decodeSigned,
+        held.forget
       );
     }
 
@@ -497,7 +538,7 @@ export function s3Upload<Meta, Input>(
       const { error, gone } = refusalOf(reply, url, signs(request));
 
       if (gone) {
-        yield* Ref.set(held.opened, Option.none());
+        yield* Ref.set(held.stage, fresh);
       }
 
       return yield* failure(error);
@@ -508,23 +549,23 @@ export function s3Upload<Meta, Input>(
 
   const hold = (
     prepared: PreparedFile<Meta>,
-    make: Effect.Effect<Omit<Held<Input>, "forget" | "opened">, UploadFailure>
+    make: Effect.Effect<Granted, UploadFailure>
   ) =>
     files.get(
       prepared,
       Effect.all({
         made: make,
-        opened: Ref.make(Option.none<Opened<Input>>()),
+        stage: Ref.make<Stage<Input>>(fresh),
       }).pipe(
-        Effect.map(({ made, opened }): Held<Input> => ({
+        Effect.map(({ made, stage }): Held<Input> => ({
           ...made,
           forget: files.forget(prepared),
-          opened,
+          stage,
         }))
       )
     );
 
-  const upload = Effect.fnUntraced(function* uploadFile(
+  const store = Effect.fnUntraced(function* store(
     prepared: PreparedFile<Meta>,
     held: Held<Input>,
     input: Input,
@@ -532,11 +573,11 @@ export function s3Upload<Meta, Input>(
   ) {
     const { file, meta } = prepared;
     const context: Context = { file, input, meta };
-    const open = yield* Ref.get(held.opened);
+    const stage = yield* Ref.get(held.stage);
     const contentType = contentTypeOf(file.type);
 
-    if (Option.isNone(open) && !(yield* inParts(file))) {
-      yield* send(
+    if (stage.step === "fresh" && !(yield* inParts(file))) {
+      return yield* send(
         held,
         held.grant,
         { contentType, key: held.key, operation: "putObject" },
@@ -544,8 +585,6 @@ export function s3Upload<Meta, Input>(
         file,
         onLoaded
       );
-
-      return objectOf(held);
     }
 
     const create: S3Request = {
@@ -582,19 +621,22 @@ export function s3Upload<Meta, Input>(
       Effect.map((uploadId) => ({ grant: Option.none<string>(), uploadId }))
     );
 
-    const started: Opened<Input> = Option.isSome(open)
-      ? open.value
-      : yield* (
-          options.endpoint === undefined ? created : opened(options.endpoint)
-        ).pipe(
-          Effect.map(({ grant, uploadId }) => ({
-            etags: [],
-            grant,
-            input,
-            uploadId,
-          })),
-          Effect.tap((value) => Ref.set(held.opened, Option.some(value)))
-        );
+    const started: Opened<Input> =
+      stage.step === "open"
+        ? stage.opened
+        : yield* (
+            options.endpoint === undefined ? created : opened(options.endpoint)
+          ).pipe(
+            Effect.map(({ grant, uploadId }) => ({
+              etags: [],
+              grant,
+              input,
+              uploadId,
+            })),
+            Effect.tap((begun) =>
+              Ref.set(held.stage, { opened: begun, step: "open" })
+            )
+          );
 
     const { uploadId } = started;
     const etags = [...started.etags];
@@ -625,22 +667,63 @@ export function s3Upload<Meta, Input>(
       }
 
       etags.push(etag);
-      yield* Ref.set(
-        held.opened,
-        Option.some({ ...started, etags: [...etags] })
-      );
+      yield* Ref.set(held.stage, {
+        opened: { ...started, etags: [...etags] },
+        step: "open",
+      });
       onLoaded(end);
     }
 
-    yield* send(
+    return yield* send(
       held,
       started.grant,
       { key: held.key, operation: "completeMultipartUpload", uploadId },
       context,
       completion(etags)
     );
+  });
 
-    return objectOf(held);
+  const confirmed = (
+    held: Held<Input>
+  ): Effect.Effect<S3Object, UploadFailure> => {
+    if (
+      options.endpoint === undefined ||
+      Option.isNone(held.grant) ||
+      !held.confirms
+    ) {
+      return Effect.succeed(objectOf(held));
+    }
+
+    const token = held.grant.value;
+
+    return post(
+      options.endpoint,
+      { grant: token, type: "complete" },
+      decodeComplete,
+      held.forget
+    ).pipe(
+      Effect.map(({ data }): S3ConfirmedObject<unknown> => ({
+        data,
+        key: held.key,
+        token,
+      }))
+    );
+  };
+
+  const upload = Effect.fnUntraced(function* uploadFile(
+    prepared: PreparedFile<Meta>,
+    held: Held<Input>,
+    input: Input,
+    onLoaded: (loaded: number) => void
+  ) {
+    if ((yield* Ref.get(held.stage)).step !== "stored") {
+      yield* store(prepared, held, input, onLoaded);
+      yield* Ref.set(held.stage, stored);
+    }
+
+    onLoaded(prepared.file.size);
+
+    return yield* confirmed(held);
   });
 
   const release = Effect.fnUntraced(function* release(
@@ -652,10 +735,12 @@ export function s3Upload<Meta, Input>(
       return;
     }
 
-    const open = yield* Ref.getAndSet(held.value.opened, Option.none());
+    const stage = yield* Ref.getAndUpdate(held.value.stage, (now) =>
+      now.step === "open" ? fresh : now
+    );
 
-    if (Option.isSome(open)) {
-      const { grant, input, uploadId } = open.value;
+    if (stage.step === "open") {
+      const { grant, input, uploadId } = stage.opened;
 
       yield* send(
         held.value,
@@ -667,119 +752,114 @@ export function s3Upload<Meta, Input>(
     }
   });
 
-  const signedPlans = ({ files: batch, input }: Batch<Meta, Input>) => {
-    const { key } = options;
-
-    return Effect.succeed(
-      new Map(
-        batch.map((prepared) => {
-          const context: Context = {
-            file: prepared.file,
-            input,
-            meta: prepared.meta,
-          };
-
-          const named =
-            key === undefined
-              ? randomKey.pipe(
-                  Effect.map((uuid) => `${uuid}/${prepared.file.name}`)
-                )
-              : called(
-                  () => key(context),
-                  (detail) =>
-                    serverFailure(
-                      `puppy/client could not name the S3 object for ${prepared.file.name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${prepared.file.name}".`
-                    ),
-                  [
-                    objectKey,
-                    "it did not return a non-empty key without . or .. segments, which a URL cannot carry",
-                  ]
-                );
-
-          const held = hold(
-            prepared,
-            named.pipe(
-              Effect.map((name) => ({
-                grant: Option.none(),
-                key: name,
-                partSize: partSizeOf(prepared.file.size),
-              }))
-            )
-          );
-
-          return [
+  const plansOf = (
+    { files: batch, input }: Batch<Meta, Input>,
+    grant: (
+      prepared: PreparedFile<Meta>
+    ) => Effect.Effect<Granted, UploadFailure>
+  ) =>
+    new Map(
+      batch.map(
+        (prepared) =>
+          [
             prepared.id,
             {
               run: (onLoaded: (loaded: number) => void) =>
-                held.pipe(
-                  Effect.flatMap((found) =>
-                    upload(prepared, found, input, onLoaded)
+                hold(prepared, grant(prepared)).pipe(
+                  Effect.flatMap((held) =>
+                    upload(prepared, held, input, onLoaded)
                   )
                 ),
             },
-          ] as const;
-        })
+          ] as const
       )
+    );
+
+  const named = (input: Input) => (prepared: PreparedFile<Meta>) => {
+    const { key } = options;
+
+    const context: Context = {
+      file: prepared.file,
+      input,
+      meta: prepared.meta,
+    };
+
+    const naming =
+      key === undefined
+        ? randomKey.pipe(Effect.map((uuid) => `${uuid}/${prepared.file.name}`))
+        : called(
+            () => key(context),
+            (detail) =>
+              serverFailure(
+                `puppy/client could not name the S3 object for ${prepared.file.name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${prepared.file.name}".`
+              ),
+            [
+              objectKey,
+              "it did not return a non-empty key without . or .. segments, which a URL cannot carry",
+            ]
+          );
+
+    return naming.pipe(
+      Effect.map((name): Granted => ({
+        confirms: false,
+        grant: Option.none(),
+        key: name,
+        partSize: partSizeOf(prepared.file.size),
+      }))
     );
   };
 
+  const granted = Effect.fnUntraced(function* granted(
+    endpoint: string,
+    input: Input,
+    claimed: Arr.NonEmptyReadonlyArray<PreparedFile<Meta>>
+  ) {
+    const answer = yield* post(
+      endpoint,
+      {
+        files: pipe(claimed, Arr.map(claimOf)),
+        ...(input !== undefined && { input }),
+        type: "start",
+      },
+      decodeStart
+    );
+
+    if (answer.files.length !== claimed.length) {
+      return yield* serverFailure(
+        `The s3Handler route ${endpoint} granted ${answer.files.length} files for a batch of ${claimed.length}. Check that the endpoint option of s3Upload points at an s3Handler route from the same puppy version.`
+      );
+    }
+
+    return pipe(
+      answer.files,
+      Arr.map((file): Granted => ({
+        confirms: answer.complete,
+        grant: Option.some(file.grant),
+        key: file.key,
+        partSize: file.partSize,
+      }))
+    );
+  });
+
   const grantedPlans = Effect.fnUntraced(function* grantedPlans(
     endpoint: string,
-    { files: batch, input }: Batch<Meta, Input>
+    batch: Batch<Meta, Input>
   ) {
-    const fresh = batch.filter((prepared) =>
+    const unheld = batch.files.filter((prepared) =>
       Option.isNone(files.find(prepared))
     );
 
-    const [first, ...rest] = fresh;
+    if (Arr.isReadonlyArrayNonEmpty(unheld)) {
+      const grants = yield* granted(endpoint, batch.input, unheld);
 
-    if (first !== undefined) {
-      const answer = yield* post(
-        endpoint,
-        {
-          files: [claimOf(first), ...rest.map(claimOf)],
-          ...(input !== undefined && { input }),
-          type: "start",
-        },
-        decodeStart
-      );
-
-      if (answer.files.length !== fresh.length) {
-        return yield* serverFailure(
-          `The s3Handler route ${endpoint} granted ${answer.files.length} files for a batch of ${fresh.length}. Check that the endpoint option of s3Upload points at an s3Handler route from the same puppy version.`
-        );
-      }
-
-      for (const [index, prepared] of fresh.entries()) {
-        const granted = answer.files[index];
-
-        if (granted !== undefined) {
-          yield* hold(
-            prepared,
-            Effect.succeed({
-              grant: Option.some(granted.grant),
-              key: granted.key,
-              partSize: granted.partSize,
-            })
-          );
-        }
+      for (const [prepared, grant] of Arr.zip(unheld, grants)) {
+        yield* hold(prepared, Effect.succeed(grant));
       }
     }
 
-    return new Map(
-      batch.flatMap((prepared) =>
-        Option.match(files.find(prepared), {
-          onNone: () => [],
-          onSome: (held) => [
-            [
-              prepared.id,
-              {
-                run: (onLoaded: (loaded: number) => void) =>
-                  upload(prepared, held, input, onLoaded),
-              },
-            ] as const,
-          ],
-        })
+    return plansOf(batch, (prepared) =>
+      granted(endpoint, batch.input, [prepared]).pipe(
+        Effect.map(Arr.headNonEmpty)
       )
     );
   });
@@ -787,7 +867,7 @@ export function s3Upload<Meta, Input>(
   const strategy: Strategy<S3Object, Meta, Input> = {
     prepare: (batch) =>
       options.endpoint === undefined
-        ? signedPlans(batch)
+        ? Effect.succeed(plansOf(batch, named(batch.input)))
         : grantedPlans(options.endpoint, batch),
     release,
     restrictions: restrictionsOf(parsed),

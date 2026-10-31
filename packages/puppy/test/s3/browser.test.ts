@@ -121,7 +121,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
       { multipart: false, name: "routed.txt", size: 23 },
       { multipart: true, name: "routed.bin", size: 6 * 1024 * 1024 + 5 },
     ])(
-      "uploads $name through an s3Handler route with the type the grant signed, then verifies it and reads it back through url",
+      "uploads $name through an s3Handler route with the type the grant signed, confirms it in onUploaded, and reads it back through the URL the hook answered",
       ({ multipart, name, size }) =>
         Effect.gen(function* uploadThroughRoute() {
           const route = s3Handler({
@@ -138,6 +138,8 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
               region: "us-east-1",
             },
             name: "routed",
+            onUploaded: ({ object, owner, url }) =>
+              url(object.key).then((signed) => ({ owner, url: signed })),
             secret: "a test secret that is at least 32 bytes long",
           });
 
@@ -161,15 +163,18 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           );
 
           const outcome = yield* Effect.promise(() =>
-            s3Upload({ endpoint: app, multipart }).upload([
+            s3Upload<typeof route>({ endpoint: app, multipart }).upload([
               new File([bytes], name, { type: "text/plain" }),
             ])
           );
 
           expect(outcome.failed).toStrictEqual([]);
           expect(
-            outcome.completed.map(({ result }) => result.key)
-          ).toStrictEqual([`routed/${name}`]);
+            outcome.completed.map(({ result }) => [
+              result.key,
+              result.data.owner,
+            ])
+          ).toStrictEqual([[`routed/${name}`, "user-1"]]);
           expect(
             yield* Effect.promise(() =>
               route.verify(outcome.completed[0]?.result.token ?? "", {
@@ -178,11 +183,9 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             )
           ).toStrictEqual({ key: `routed/${name}`, size, type: "text/plain" });
 
-          const url = yield* Effect.promise(() => route.url(`routed/${name}`));
-
           const response = yield* Effect.promise(() =>
             // @effect-diagnostics-next-line globalFetchInEffect:off -- the browser integration test reads the stored object through platform fetch
-            platformFetch(url)
+            platformFetch(outcome.completed[0]?.result.data.url ?? "")
           );
 
           expect([
