@@ -23,12 +23,13 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Where code goes
 
-puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It has no server side: what receives the upload is the app's own backend or a bucket the app owns. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
+puppy is a client library for uploading files over HTTP to the app's own backend, in any language. It ships as one package, `puppy`, with subpath entries, plus one package per framework binding. It never receives an upload: what receives the bytes is the app's own backend or a bucket the app owns. Its one server piece, `s3Handler`, runs in a TypeScript backend to authorize uploads and presign them; it stores nothing and calls nothing. `s3Upload` sits beside `httpUpload` and uploads to S3 through presigned URLs. Other uploaders, such as tus, are later work and will sit beside them. Each entry is a directory, its `index.ts` is its public surface, and it imports other entries only by their public name. `puppy-boundaries` (`scripts/oxlint-plugin-boundaries.ts`) enforces this table; change the table here and the `zones` list there together.
 
 | Entry | Home | Job | May import |
 | --- | --- | --- | --- |
 | `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. The rules every end must agree on: restriction matching and size parsing, the S3 request shapes and part layout, SigV4 presigning | nothing |
 | `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, retries, progress | `#protocol` |
+| `puppy/server` | `packages/puppy/src/server/` | `s3Handler`: the route that authorizes a batch, seals a grant per file, and presigns each S3 request within it | `#protocol` |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
 | `puppy/image` | `packages/puppy/src/image/` | `resizeImage` and other transforms | `puppy/client` with `import type` only |
 | `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `packages/<framework>/src/` | Framework bindings over the uploader store | `puppy/client`, `puppy/dom`, their own framework |

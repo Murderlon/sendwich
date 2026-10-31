@@ -10,6 +10,7 @@ type ZoneName =
   | "image"
   | "protocol"
   | "react"
+  | "server"
   | "svelte"
   | "vue";
 
@@ -35,6 +36,15 @@ const zones: readonly Zone[] = [
     imports: [],
     name: "protocol",
     specifier: "#protocol",
+    typeImports: [],
+  },
+  {
+    browserGlobals: "never",
+    directory: `${puppySource}/server`,
+    frameworks: [],
+    imports: ["protocol"],
+    name: "server",
+    specifier: "puppy/server",
     typeImports: [],
   },
   {

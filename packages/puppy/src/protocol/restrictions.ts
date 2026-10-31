@@ -26,7 +26,16 @@ export interface Restrictions {
   readonly accept: readonly string[];
   readonly maxFiles: number | null;
   readonly check: (file: FileClaim) => Result.Result<void, FileRejection>;
+  readonly acceptsType: (type: string) => boolean;
 }
+
+const mediaType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u;
+
+export const mediaTypeOf = (type: string): Option.Option<string> => {
+  const essence = (type.split(";", 1)[0] ?? "").trim().toLowerCase();
+
+  return mediaType.test(essence) ? Option.some(essence) : Option.none();
+};
 
 const sizeText = /^\d+(?:\.\d+)?(?:B|KB|MB|GB|KiB|MiB|GiB)$/u;
 
@@ -118,8 +127,13 @@ export const restrictionsOf = ({
   const patterns = accept?.map(normalized) ?? [];
   const limit = maxSize ?? Number.POSITIVE_INFINITY;
 
+  const types = patterns.filter((pattern) => !pattern.startsWith("."));
+
   return {
     accept: patterns,
+    acceptsType: (type) =>
+      patterns.length === 0 ||
+      types.some((pattern) => matches(pattern, { name: "", size: 0, type })),
     check: (file) => {
       if (
         patterns.length > 0 &&

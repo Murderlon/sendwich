@@ -79,7 +79,10 @@ export const presign = Effect.fnUntraced(function* presignRequest(
   const scope = `${date}/${signing.region}/s3/aws4_request`;
 
   const headers = Object.entries({ ...request.headers, host: url.host })
-    .map(([name, value]) => [name.toLowerCase(), value.trim()] as const)
+    .map(
+      ([name, value]) =>
+        [name.toLowerCase(), value.trim().replaceAll(/ +/gu, " ")] as const
+    )
     .toSorted(([left], [right]) => Order.String(left, right));
 
   const signedHeaders = headers.map(([name]) => name).join(";");

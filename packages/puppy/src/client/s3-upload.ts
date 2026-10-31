@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import type { S3Request } from "#protocol";
 import {
   contentTypeOf,
+  objectKey,
   partSizeOf,
   partsOf,
   requestOf,
@@ -189,12 +190,6 @@ const isRefused = (
   status > 299 ||
   errorDocument.test(text) ||
   (operation === "completeMultipartUpload" && !completeResult.test(text));
-
-const objectKey = Schema.NonEmptyString.check(
-  Schema.makeFilter((key) =>
-    key.split("/").every((segment) => segment !== "." && segment !== "..")
-  )
-);
 
 const refusalOf = ({ status, text }: Reply, url: URL, request: S3Request) => {
   const code = tagOf("Code", text);

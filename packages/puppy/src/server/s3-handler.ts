@@ -1,0 +1,496 @@
+import * as Clock from "effect/Clock";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import type {
+  FileClaim,
+  RefusalBody,
+  Restrictions,
+  SignRequest,
+  Size,
+  StartRequest,
+} from "#protocol";
+import {
+  acceptList,
+  contentTypeOf,
+  mediaTypeOf,
+  objectKey,
+  objectUrl,
+  partSizeOf,
+  partsOf,
+  presign,
+  requestOf,
+  requestType,
+  restrictionsOf,
+  signRequest,
+  sizeBytes,
+  startRequest,
+} from "#protocol";
+
+import type { Grant, GrantRefused } from "./grant.js";
+import { openGrant, sealGrant } from "./grant.js";
+import type {
+  StandardSchemaV1,
+  StandardSchemaV1Issue,
+} from "./standard-schema.js";
+
+export interface S3Keys {
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+  readonly sessionToken?: string | undefined;
+}
+
+export interface S3Bucket {
+  readonly endpoint: string;
+  readonly region: string;
+  readonly credentials: S3Keys | (() => S3Keys | Promise<S3Keys>);
+}
+
+export interface UploadBatch<Input> {
+  readonly files: readonly FileClaim[];
+  readonly input: Input;
+  readonly request: Request;
+}
+
+export type Authorization =
+  | { readonly key: (file: FileClaim) => string; readonly deny?: never }
+  | { readonly deny: string; readonly key?: never };
+
+export interface S3HandlerOptions<Input, Context> {
+  readonly accept?: readonly string[];
+  readonly maxSize?: Size;
+  readonly maxFiles?: number;
+  readonly bucket: S3Bucket;
+  readonly secret: string;
+  readonly input?: StandardSchemaV1<unknown, Input>;
+  readonly authorize: (
+    batch: UploadBatch<Input>,
+    context: Context
+  ) => Authorization | Promise<Authorization>;
+}
+
+export type S3Handler<Context> = (
+  request: Request,
+  ...context: undefined extends Context
+    ? [context?: Context]
+    : [context: Context]
+) => Promise<Response>;
+
+const minimumSecretBytes = 32;
+
+const grantLifetime = 24 * 60 * 60 * 1000;
+
+const urlLifetime = 15 * 60;
+
+const s3Keys = Schema.Struct({
+  accessKeyId: Schema.NonEmptyString,
+  secretAccessKey: Schema.NonEmptyString,
+  sessionToken: Schema.optional(Schema.NonEmptyString),
+});
+
+const decodeKeys = Schema.decodeUnknownEffect(s3Keys);
+
+const maxObjectSize = 5 * 1024 ** 4;
+
+const maxPutSize = 5 * 1024 ** 3;
+
+const decodeOptions = Schema.decodeUnknownResult(
+  Schema.Struct({
+    accept: Schema.optionalKey(acceptList),
+    authorize: Schema.declare(Predicate.isFunction, {
+      expected: "a function",
+    }),
+    bucket: Schema.Struct({
+      credentials: Schema.Union([
+        s3Keys,
+        Schema.declare(Predicate.isFunction, { expected: "a function" }),
+      ]),
+      endpoint: Schema.URLFromString,
+      region: Schema.NonEmptyString,
+    }),
+    input: Schema.optionalKey(
+      Schema.declare(
+        (value): value is StandardSchemaV1 =>
+          Predicate.hasProperty(value, "~standard") &&
+          Predicate.isObject(value["~standard"]),
+        {
+          expected:
+            "a Standard Schema, such as a Zod, Valibot or Effect schema",
+        }
+      )
+    ),
+    maxFiles: Schema.optionalKey(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+    ),
+    maxSize: Schema.optionalKey(sizeBytes),
+    secret: Schema.String.check(
+      Schema.makeFilter(
+        (secret: string) =>
+          new TextEncoder().encode(secret).length >= minimumSecretBytes ||
+          `it has ${new TextEncoder().encode(secret).length} bytes, and puppy needs at least ${minimumSecretBytes}. Generate one with \`openssl rand -base64 32\` and pass it from an environment variable such as PUPPY_SECRET.`
+      )
+    ),
+  })
+);
+
+const decodeType = Schema.decodeUnknownEffect(requestType);
+
+const decodeStart = Schema.decodeUnknownEffect(startRequest);
+
+const decodeSign = Schema.decodeUnknownEffect(signRequest);
+
+const isKeyFunction = (value: unknown): value is (file: FileClaim) => string =>
+  Predicate.isFunction(value);
+
+const decodeAuthorization = Schema.decodeUnknownResult(
+  Schema.Union([
+    Schema.Struct({ deny: Schema.String }),
+    Schema.Struct({
+      key: Schema.declare(isKeyFunction, { expected: "a function" }),
+    }),
+  ])
+);
+
+const decodeKey = Schema.decodeUnknownResult(objectKey);
+
+class Refusal extends Data.TaggedError("Refusal")<{
+  readonly status: number;
+  readonly body: RefusalBody;
+}> {}
+
+const refuse = (status: number, code: RefusalBody["code"], message: string) =>
+  new Refusal({ body: { code, message }, status });
+
+const badBody = (detail: string) =>
+  refuse(
+    400,
+    "bad_input",
+    `puppy/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`
+  );
+
+const misuse = (message: string) =>
+  Effect.die(new TypeError(`puppy s3Handler: ${message}`));
+
+const pathOf = (path: StandardSchemaV1Issue["path"]) =>
+  (path ?? [])
+    .map((segment) =>
+      String(Predicate.isObject(segment) ? segment.key : segment)
+    )
+    .join(".");
+
+const issuesText = (issues: readonly StandardSchemaV1Issue[]) =>
+  issues
+    .map(({ message, path }) => {
+      const at = pathOf(path);
+
+      return at === "" ? message : `${at}: ${message}`;
+    })
+    .join("; ");
+
+const checkFiles = (
+  restrictions: Restrictions,
+  files: readonly FileClaim[]
+): Result.Result<void, Refusal> => {
+  if (restrictions.maxFiles !== null && files.length > restrictions.maxFiles) {
+    return Result.fail(
+      refuse(
+        400,
+        "bad_input",
+        `The upload has ${files.length} files, and this route takes at most ${restrictions.maxFiles} at once. Upload fewer files.`
+      )
+    );
+  }
+
+  for (const file of files) {
+    const checked = restrictions.check(file);
+
+    if (file.size > maxObjectSize) {
+      return Result.fail(
+        refuse(
+          400,
+          "too_large",
+          `${file.name} is ${file.size} bytes, and S3 stores objects of at most ${maxObjectSize} bytes (5 TiB). Upload a smaller file.`
+        )
+      );
+    }
+
+    if (Result.isFailure(checked)) {
+      return Result.fail(
+        checked.failure.reason === "type"
+          ? refuse(
+              400,
+              "invalid_type",
+              `${file.name} has ${file.type === "" ? "no valid media type" : `the type "${file.type}"`}, and this route accepts ${restrictions.accept.join(", ")}. Upload a file of an accepted type.`
+            )
+          : refuse(
+              400,
+              "too_large",
+              `${file.name} is ${file.size} bytes, over the limit of ${checked.failure.maxSize} bytes. Upload a smaller file.`
+            )
+      );
+    }
+  }
+
+  return Result.void;
+};
+
+const signedHeadersOf = (
+  grant: Grant,
+  message: SignRequest
+): Result.Result<Readonly<Record<string, string>>, Refusal> => {
+  if (message.operation === "uploadPart") {
+    const parts = partsOf(grant.size, grant.partSize);
+    const part = parts[message.partNumber - 1];
+
+    return part === undefined
+      ? Result.fail(
+          refuse(
+            403,
+            "forbidden",
+            `Part ${message.partNumber} is past the ${parts.length} parts the upload grant covers. Upload the file in parts of ${grant.partSize} bytes.`
+          )
+        )
+      : Result.succeed({ "content-length": String(part.end - part.start) });
+  }
+
+  if (message.operation === "putObject") {
+    return Result.succeed({
+      "content-length": String(grant.size),
+      "content-type": grant.type,
+    });
+  }
+
+  const headers: Readonly<Record<string, string>> =
+    message.operation === "createMultipartUpload"
+      ? { "content-type": grant.type }
+      : {};
+
+  return Result.succeed(headers);
+};
+
+const grantRefusal = ({ reason }: GrantRefused) =>
+  refuse(
+    403,
+    "forbidden",
+    reason === "expired"
+      ? "The upload grant expired. Retry the file to start the upload again."
+      : "The upload grant is not valid for this route. Retry the file to start the upload again."
+  );
+
+export const s3Handler = <Input = undefined, Context = undefined>(
+  options: S3HandlerOptions<Input, Context>
+): S3Handler<Context> => {
+  const parsed = decodeOptions(options).pipe(
+    Result.getOrThrowWith(
+      (issue) =>
+        new TypeError(`puppy s3Handler options are not valid: ${issue.message}`)
+    )
+  );
+
+  const { bucket, secret } = parsed;
+  const scope = bucket.endpoint.href;
+  const restrictions = restrictionsOf(parsed);
+
+  const { credentials } = options.bucket;
+
+  const signingKey = Effect.gen(function* signingKey() {
+    const keys = Predicate.isFunction(credentials)
+      ? yield* Effect.promise(
+          // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and credentials may answer with a value or a Promise
+          () => Promise.resolve(credentials())
+        ).pipe(
+          Effect.flatMap(decodeKeys),
+          Effect.catchTag("SchemaError", ({ message }) =>
+            misuse(
+              `bucket.credentials returned keys that are not valid: ${message}. Return { accessKeyId, secretAccessKey, sessionToken? } with non-empty strings.`
+            )
+          )
+        )
+      : credentials;
+
+    return {
+      accessKeyId: keys.accessKeyId,
+      region: bucket.region,
+      secretAccessKey: keys.secretAccessKey,
+      ...(keys.sessionToken !== undefined && {
+        sessionToken: keys.sessionToken,
+      }),
+    };
+  });
+
+  const inputOf = (message: StartRequest): Effect.Effect<Input, Refusal> => {
+    const schema = options.input;
+
+    if (schema === undefined) {
+      // SAFETY: without an input schema, Input defaults to undefined and authorize receives no input.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Input is undefined when no schema is passed
+      return Effect.succeed(undefined as Input);
+    }
+
+    return Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and validate may answer with a value or a Promise
+      () => Promise.resolve(schema["~standard"].validate(message.input))
+    ).pipe(
+      Effect.flatMap((result) =>
+        result.issues === undefined
+          ? Effect.succeed(result.value)
+          : Effect.fail(
+              refuse(
+                400,
+                "bad_input",
+                `The upload input is not valid: ${issuesText(result.issues)}. Pass input that matches the input schema of this route.`
+              )
+            )
+      )
+    );
+  };
+
+  const grantFile = Effect.fnUntraced(function* grantFile(
+    keyOf: (file: FileClaim) => string,
+    file: FileClaim,
+    now: number
+  ) {
+    const named = keyOf(file);
+    const key = decodeKey(named);
+
+    if (Result.isFailure(key)) {
+      return yield* misuse(
+        `the key function returned ${JSON.stringify(named)} for ${file.name}. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
+      );
+    }
+
+    const grant: Grant = {
+      expires: now + grantLifetime,
+      key: key.success,
+      partSize: partSizeOf(file.size),
+      size: file.size,
+      type:
+        file.type !== "" && restrictions.acceptsType(file.type)
+          ? file.type
+          : contentTypeOf(""),
+    };
+
+    return {
+      grant: yield* sealGrant(secret, scope, grant),
+      key: grant.key,
+      partSize: grant.partSize,
+    };
+  });
+
+  const start = Effect.fnUntraced(function* start(
+    message: StartRequest,
+    request: Request,
+    context: Context
+  ) {
+    const files = message.files.map((file): FileClaim => ({
+      ...file,
+      type: Option.getOrElse(mediaTypeOf(file.type), () => ""),
+    }));
+
+    yield* Effect.fromResult(checkFiles(restrictions, files));
+
+    const input = yield* inputOf(message);
+
+    const answer = yield* Effect.promise(
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and authorize may answer with a value or a Promise
+      () =>
+        Promise.resolve(options.authorize({ files, input, request }, context))
+    );
+
+    const authorization = decodeAuthorization(answer);
+
+    if (Result.isFailure(authorization)) {
+      return yield* misuse(
+        "authorize must return { key } with a function that names each file's object, or { deny } with the message to show."
+      );
+    }
+
+    if ("deny" in authorization.success) {
+      return yield* refuse(403, "forbidden", authorization.success.deny);
+    }
+
+    const { key } = authorization.success;
+    const now = yield* Clock.currentTimeMillis;
+
+    const granted = yield* Effect.all(
+      files.map((file) => grantFile(key, file, now))
+    );
+
+    return { files: granted };
+  });
+
+  const sign = Effect.fnUntraced(function* sign(message: SignRequest) {
+    const grant = yield* openGrant(secret, scope, message.grant).pipe(
+      Effect.mapError(grantRefusal)
+    );
+
+    if (message.operation === "putObject" && grant.size > maxPutSize) {
+      return yield* refuse(
+        400,
+        "too_large",
+        `S3 takes at most ${maxPutSize} bytes (5 GiB) in one PUT, and this file is ${grant.size} bytes. Upload it in parts with the multipart option of s3Upload.`
+      );
+    }
+
+    const headers = yield* Effect.fromResult(signedHeadersOf(grant, message));
+
+    const url = yield* presign(yield* signingKey, {
+      ...requestOf(message),
+      expiresIn: urlLifetime,
+      headers,
+      url: objectUrl(bucket.endpoint, grant.key),
+    });
+
+    return {
+      headers: Object.fromEntries(
+        Object.entries(headers).filter(([name]) => name !== "content-length")
+      ),
+      url: url.href,
+    };
+  });
+
+  const handle = Effect.fnUntraced(function* handle(
+    request: Request,
+    context: Context
+  ) {
+    const body: unknown = yield* Effect.tryPromise({
+      catch: () => badBody("the body is not JSON"),
+      // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and this thunk hands the body's Promise to Effect
+      try: () => request.json(),
+    });
+
+    const unreadable = Effect.mapError(({ message }: Schema.SchemaError) =>
+      badBody(message)
+    );
+
+    const { type } = yield* decodeType(body).pipe(unreadable);
+
+    return type === "start"
+      ? yield* start(
+          yield* decodeStart(body).pipe(unreadable),
+          request,
+          context
+        )
+      : yield* sign(yield* decodeSign(body).pipe(unreadable));
+  });
+
+  // oxlint-disable-next-line typescript/promise-function-async -- the Effect diagnostics forbid async functions, and the handler returns Effect's Promise to the framework
+  return (request, ...rest) =>
+    Effect.runPromise(
+      handle(
+        request,
+        // SAFETY: rest holds the context the route passes, and is empty only when Context allows undefined.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the rest tuple's conditional type erases Context
+        rest[0] as Context
+      ).pipe(
+        Effect.map((answer) => Response.json(answer)),
+        Effect.catchTag("Refusal", ({ body, status }) =>
+          Effect.succeed(Response.json(body, { status }))
+        )
+      )
+    );
+};

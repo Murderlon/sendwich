@@ -39,14 +39,20 @@ const methods = {
   uploadPart: "PUT",
 } satisfies Record<S3Request["operation"], RequestLine["method"]>;
 
-export const requestOf = (request: S3Request): RequestLine => ({
+export interface S3Operation {
+  readonly operation: S3Request["operation"];
+  readonly uploadId?: string;
+  readonly partNumber?: number;
+}
+
+export const requestOf = (request: S3Operation): RequestLine => ({
   method: methods[request.operation],
   query: {
     ...(request.operation === "createMultipartUpload" && { uploads: "" }),
-    ...("partNumber" in request && {
+    ...(request.partNumber !== undefined && {
       partNumber: String(request.partNumber),
     }),
-    ...("uploadId" in request && { uploadId: request.uploadId }),
+    ...(request.uploadId !== undefined && { uploadId: request.uploadId }),
   },
 });
 

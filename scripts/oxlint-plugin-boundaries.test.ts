@@ -119,6 +119,22 @@ const fixtures = new Map<string, string>([
     'import { httpUpload } from "puppy/client";\nexport { httpUpload };\n',
   ],
   [
+    "packages/puppy/src/server/protocol-import.ts",
+    'import { x } from "#protocol";\nexport { x };\n',
+  ],
+  [
+    "packages/puppy/src/server/client-import.ts",
+    'import { s3Upload } from "puppy/client";\nexport { s3Upload };\n',
+  ],
+  [
+    "packages/puppy/src/server/window.ts",
+    "export const href = () => window.location.href;\n",
+  ],
+  [
+    "packages/puppy/src/client/server-import.ts",
+    'import { s3Handler } from "puppy/server";\nexport { s3Handler };\n',
+  ],
+  [
     "packages/puppy/src/protocol/in-function.ts",
     "export const title = () => document.title;\n",
   ],
@@ -167,6 +183,10 @@ const expected = new Map<string, readonly Finding[]>([
   ["packages/puppy/src/dom/protocol-import.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/protocol/client-import.ts", [["zone-imports", 1]]],
   ["packages/puppy/src/protocol/in-function.ts", [["browser-globals", 1]]],
+  ["packages/puppy/src/server/protocol-import.ts", []],
+  ["packages/puppy/src/server/client-import.ts", [["zone-imports", 1]]],
+  ["packages/puppy/src/server/window.ts", [["browser-globals", 1]]],
+  ["packages/puppy/src/client/server-import.ts", [["zone-imports", 1]]],
   ["packages/react/src/react-ok.ts", []],
   ["packages/react/src/image-import.ts", [["zone-imports", 1]]],
   ["packages/react/src/vue-import.ts", [["zone-imports", 1]]],

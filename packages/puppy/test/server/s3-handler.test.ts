@@ -1,0 +1,754 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import type { FileClaim, S3HandlerOptions, UploadBatch } from "puppy/server";
+import { s3Handler } from "puppy/server";
+import { vi } from "vitest";
+
+import type { EndpointRequest } from "../../src/protocol/endpoint.js";
+import { signResponse, startResponse } from "../../src/protocol/endpoint.js";
+import { advance, fakeTime } from "../client/fixtures.js";
+
+const bucket = {
+  credentials: {
+    accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+    secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+  },
+  endpoint: "https://photos.s3.us-east-1.amazonaws.com",
+  region: "us-east-1",
+};
+
+const secret = "a test secret that is at least 32 bytes long";
+
+const photo: FileClaim = { name: "me.png", size: 10, type: "image/png" };
+
+const avatars = (
+  overrides: Partial<S3HandlerOptions<undefined, undefined>> = {}
+) =>
+  s3Handler({
+    accept: ["image/*"],
+    authorize: () => ({ key: (file) => `avatars/user-1/${file.name}` }),
+    bucket,
+    maxFiles: 2,
+    maxSize: "1MB",
+    secret,
+    ...overrides,
+  });
+
+type Body = EndpointRequest | { readonly raw: string };
+
+const unlimited = s3Handler({
+  authorize: () => ({ key: (file) => `files/${file.name}` }),
+  bucket,
+  secret,
+});
+
+const requestOf = (body: Body) =>
+  new Request("https://app.example.com/api/uploads", {
+    body: "raw" in body ? body.raw : JSON.stringify(body),
+    method: "POST",
+  });
+
+// oxlint-disable typescript/promise-function-async -- the Effect diagnostics forbid async functions, and these thunks hand the handler's and the response's Promises to Effect
+const answer = (response: Response) =>
+  Effect.promise(() =>
+    response.json().then(Schema.decodeUnknownPromise(Schema.Json))
+  ).pipe(Effect.map((json) => ({ json, status: response.status })));
+
+const post = (handler: (request: Request) => Promise<Response>, body: Body) =>
+  Effect.promise(() => handler(requestOf(body))).pipe(Effect.flatMap(answer));
+
+const thrown = (handler: (request: Request) => Promise<Response>, body: Body) =>
+  Effect.promise(() => handler(requestOf(body))).pipe(
+    Effect.exit,
+    Effect.map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
+    )
+  );
+
+const grantOf = Effect.fnUntraced(function* grantOf(
+  handler: (request: Request) => Promise<Response>,
+  file: FileClaim = photo
+) {
+  const { json } = yield* post(handler, { files: [file], type: "start" });
+
+  const { files } = yield* Schema.decodeUnknownEffect(
+    Schema.Struct({
+      files: Schema.Tuple([Schema.Struct({ grant: Schema.String })]),
+    })
+  )(json).pipe(Effect.orDie);
+
+  return files[0].grant;
+});
+
+const signedOf = (json: Schema.Json) =>
+  Schema.decodeUnknownEffect(signResponse)(json).pipe(Effect.orDie);
+
+describe("s3Handler start", () => {
+  it.effect(
+    "grants each file the key authorize names, with the part size for its size",
+    () =>
+      Effect.gen(function* startUpload() {
+        const authorize = vi.fn(
+          (_batch: UploadBatch<undefined>, _context: undefined) => ({
+            key: (file: FileClaim) => `avatars/user-1/${file.name}`,
+          })
+        );
+
+        const handler = avatars({ authorize });
+        const big = { name: "big.png", size: 900_000, type: "image/png" };
+
+        const { json, status } = yield* post(handler, {
+          files: [photo, big],
+          type: "start",
+        });
+
+        const { files } = yield* Schema.decodeUnknownEffect(startResponse)(
+          json
+        ).pipe(Effect.orDie);
+
+        expect(status).toBe(200);
+        expect(
+          files.map(({ key, partSize }) => ({ key, partSize }))
+        ).toStrictEqual([
+          { key: "avatars/user-1/me.png", partSize: 5_242_880 },
+          { key: "avatars/user-1/big.png", partSize: 5_242_880 },
+        ]);
+        expect(
+          authorize.mock.calls.map(
+            ([{ files: seen, input, request }, context]) => [
+              seen,
+              input,
+              request.url,
+              context,
+            ]
+          )
+        ).toStrictEqual([
+          [
+            [photo, big],
+            undefined,
+            "https://app.example.com/api/uploads",
+            undefined,
+          ],
+        ]);
+      })
+  );
+
+  it.effect(
+    "answers 403 forbidden with the message authorize denies with",
+    () =>
+      Effect.gen(function* deny() {
+        const handler = avatars({
+          authorize: () => ({ deny: "Please sign in" }),
+        });
+
+        expect(
+          yield* post(handler, { files: [photo], type: "start" })
+        ).toStrictEqual({
+          json: { code: "forbidden", message: "Please sign in" },
+          status: 403,
+        });
+      })
+  );
+
+  it.effect(
+    "rethrows what authorize throws, so the framework logs it and answers 500",
+    () =>
+      Effect.gen(function* rethrow() {
+        const failure = new Error("the database is down");
+
+        const handler = avatars({
+          authorize: () => {
+            throw failure;
+          },
+        });
+
+        expect(yield* thrown(handler, { files: [photo], type: "start" })).toBe(
+          failure
+        );
+      })
+  );
+
+  it.effect("passes the route's context to authorize", () =>
+    Effect.gen(function* withContext() {
+      const handler = s3Handler({
+        authorize: (_batch, locals: { readonly user: string | null }) =>
+          locals.user === null
+            ? { deny: "Please sign in" }
+            : { key: () => `avatars/${locals.user}/me.png` },
+        bucket,
+        secret,
+      });
+
+      const answered = (user: string | null) =>
+        Effect.promise(() =>
+          handler(requestOf({ files: [photo], type: "start" }), { user })
+        ).pipe(Effect.flatMap(answer));
+
+      expect((yield* answered(null)).json).toStrictEqual({
+        code: "forbidden",
+        message: "Please sign in",
+      });
+      expect((yield* answered("user-2")).json).toMatchObject({
+        files: [{ key: "avatars/user-2/me.png" }],
+      });
+    })
+  );
+
+  it.effect(
+    "parses the input with the input schema before authorize sees it",
+    () =>
+      Effect.gen(function* parseInput() {
+        const authorize = vi.fn(
+          ({ input }: { readonly input: { readonly projectId: number } }) => ({
+            key: () => `projects/${input.projectId}/file`,
+          })
+        );
+
+        const handler = s3Handler({
+          authorize,
+          bucket,
+          input: Schema.toStandardSchemaV1(
+            Schema.Struct({ projectId: Schema.NumberFromString })
+          ),
+          secret,
+        });
+
+        expect(
+          (yield* post(handler, {
+            files: [photo],
+            input: { projectId: "42" },
+            type: "start",
+          })).json
+        ).toMatchObject({ files: [{ key: "projects/42/file" }] });
+        expect(authorize.mock.calls[0]?.[0].input).toStrictEqual({
+          projectId: 42,
+        });
+
+        expect(
+          yield* post(handler, {
+            files: [photo],
+            input: { projectId: 42 },
+            type: "start",
+          })
+        ).toStrictEqual({
+          json: {
+            code: "bad_input",
+            message:
+              "The upload input is not valid: projectId: Expected string. Pass input that matches the input schema of this route.",
+          },
+          status: 400,
+        });
+        expect(authorize).toHaveBeenCalledTimes(1);
+      })
+  );
+
+  it.effect.each([
+    {
+      files: [
+        { name: "huge.png", size: 1_000_001, type: "image/png" },
+      ] as const,
+      json: {
+        code: "too_large",
+        message:
+          "huge.png is 1000001 bytes, over the limit of 1000000 bytes. Upload a smaller file.",
+      },
+      name: "a file over maxSize",
+    },
+    {
+      files: [{ name: "notes.txt", size: 4, type: "text/plain" }] as const,
+      json: {
+        code: "invalid_type",
+        message:
+          'notes.txt has the type "text/plain", and this route accepts image/*. Upload a file of an accepted type.',
+      },
+      name: "a file of a type accept leaves out",
+    },
+    {
+      files: [photo, photo, photo] as const,
+      json: {
+        code: "bad_input",
+        message:
+          "The upload has 3 files, and this route takes at most 2 at once. Upload fewer files.",
+      },
+      name: "more files than maxFiles",
+    },
+  ])("refuses $name with 400 before authorize runs", ({ files, json }) =>
+    Effect.gen(function* refuseFiles() {
+      const authorize = vi.fn(() => ({ key: () => "never" }));
+
+      expect(
+        yield* post(avatars({ authorize }), { files, type: "start" })
+      ).toStrictEqual({ json, status: 400 });
+      expect(authorize).not.toHaveBeenCalled();
+    })
+  );
+
+  it.effect.each([
+    {
+      body: { raw: "files=me.png" },
+      detail: "the body is not JSON",
+      name: "a body that is not JSON",
+    },
+    {
+      body: { raw: JSON.stringify({ files: [], type: "start" }) },
+      detail: 'Missing key\n  at ["files"][0]',
+      name: "a start with no files",
+    },
+  ])("refuses $name with 400 bad_input", ({ body, detail }) =>
+    Effect.gen(function* refuseBody() {
+      expect(yield* post(avatars(), body)).toStrictEqual({
+        json: {
+          code: "bad_input",
+          message: `puppy/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+        },
+        status: 400,
+      });
+    })
+  );
+
+  it.effect.each([
+    { key: "", name: "an empty key" },
+    { key: "avatars/../secrets", name: "a key with a .. segment" },
+  ])("throws a TypeError when the key function returns $name", ({ key }) =>
+    Effect.gen(function* badKey() {
+      const failure = yield* thrown(
+        avatars({ authorize: () => ({ key: () => key }) }),
+        { files: [photo], type: "start" }
+      );
+
+      expect(failure).toStrictEqual(
+        new TypeError(
+          `puppy s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
+        )
+      );
+    })
+  );
+});
+
+describe("s3Handler sign", () => {
+  it.effect(
+    "presigns a PUT of the granted key that signs its length and type, and answers the headers to send",
+    () =>
+      Effect.gen(function* signPut() {
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
+
+        const { json, status } = yield* post(handler, {
+          grant,
+          operation: "putObject",
+          type: "sign",
+        });
+
+        const signed = yield* signedOf(json);
+        const url = new URL(signed.url);
+
+        expect(status).toBe(200);
+        expect(signed.headers).toStrictEqual({ "content-type": "image/png" });
+        expect(`${url.origin}${url.pathname}`).toBe(
+          `${bucket.endpoint}/avatars/user-1/me.png`
+        );
+        expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
+          "content-length;content-type;host"
+        );
+        expect(url.searchParams.get("X-Amz-Expires")).toBe("900");
+      })
+  );
+
+  it.effect.each([
+    {
+      headers: { "content-type": "image/png" },
+      operation: { operation: "createMultipartUpload" } as const,
+      query: { uploads: "" },
+      signedHeaders: "content-type;host",
+    },
+    {
+      headers: {},
+      operation: {
+        operation: "uploadPart",
+        partNumber: 1,
+        uploadId: "up-1",
+      } as const,
+      query: { partNumber: "1", uploadId: "up-1" },
+      signedHeaders: "content-length;host",
+    },
+    {
+      headers: {},
+      operation: {
+        operation: "completeMultipartUpload",
+        uploadId: "up-1",
+      } as const,
+      query: { uploadId: "up-1" },
+      signedHeaders: "host",
+    },
+    {
+      headers: {},
+      operation: {
+        operation: "abortMultipartUpload",
+        uploadId: "up-1",
+      } as const,
+      query: { uploadId: "up-1" },
+      signedHeaders: "host",
+    },
+  ])(
+    "presigns $operation.operation of the granted key",
+    ({ headers, operation, query, signedHeaders }) =>
+      Effect.gen(function* signOperation() {
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
+
+        const { json } = yield* post(handler, {
+          grant,
+          type: "sign",
+          ...operation,
+        });
+
+        const signed = yield* signedOf(json);
+        const url = new URL(signed.url);
+
+        expect(url.pathname).toBe("/avatars/user-1/me.png");
+        expect(
+          Object.fromEntries(
+            [...url.searchParams].filter(([name]) => !name.startsWith("X-Amz"))
+          )
+        ).toStrictEqual(query);
+        expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(signedHeaders);
+        expect(signed.headers).toStrictEqual(headers);
+      })
+  );
+
+  it.effect(
+    "refuses a part past the last part of the granted size with 403",
+    () =>
+      Effect.gen(function* pastLastPart() {
+        const handler = avatars({ maxSize: "20MiB" });
+
+        const grant = yield* grantOf(handler, {
+          name: "video.png",
+          size: 6 * 1024 * 1024,
+          type: "image/png",
+        });
+
+        const sign = (partNumber: number) =>
+          post(handler, {
+            grant,
+            operation: "uploadPart",
+            partNumber,
+            type: "sign",
+            uploadId: "up-1",
+          });
+
+        expect((yield* sign(2)).status).toBe(200);
+        expect(yield* sign(3)).toStrictEqual({
+          json: {
+            code: "forbidden",
+            message:
+              "Part 3 is past the 2 parts the upload grant covers. Upload the file in parts of 5242880 bytes.",
+          },
+          status: 403,
+        });
+      })
+  );
+
+  it.effect.each([
+    {
+      name: "a grant whose payload was edited",
+      tamper: (grant: string) =>
+        `${grant.slice(0, 4)}${grant[4] === "x" ? "y" : "x"}${grant.slice(5)}`,
+    },
+    {
+      name: "a grant without a signature",
+      tamper: (grant: string) => grant.split(".")[0] ?? "",
+    },
+    { name: "a value that is no grant", tamper: () => "not-a-grant" },
+  ])("refuses $name with 403", ({ tamper }) =>
+    Effect.gen(function* tampered() {
+      const handler = avatars();
+      const grant = yield* grantOf(handler);
+
+      expect(
+        yield* post(handler, {
+          grant: tamper(grant),
+          operation: "putObject",
+          type: "sign",
+        })
+      ).toStrictEqual({
+        json: {
+          code: "forbidden",
+          message:
+            "The upload grant is not valid for this route. Retry the file to start the upload again.",
+        },
+        status: 403,
+      });
+    })
+  );
+
+  it.effect.each([
+    {
+      name: "another secret",
+      overrides: { secret: "another secret that is at least 32 bytes" },
+    },
+    {
+      name: "another bucket",
+      overrides: {
+        bucket: { ...bucket, endpoint: "https://other.s3.amazonaws.com" },
+      },
+    },
+  ])("refuses a grant sealed by a handler with $name", ({ overrides }) =>
+    Effect.gen(function* foreignGrant() {
+      const grant = yield* grantOf(avatars());
+
+      expect(
+        (yield* post(avatars(overrides), {
+          grant,
+          operation: "putObject",
+          type: "sign",
+        })).status
+      ).toBe(403);
+    })
+  );
+
+  it.effect("refuses a grant 24 hours after it was sealed", () =>
+    Effect.gen(function* expired() {
+      yield* fakeTime;
+
+      const handler = avatars();
+      const grant = yield* grantOf(handler);
+
+      const sign = post(handler, {
+        grant,
+        operation: "putObject",
+        type: "sign",
+      });
+
+      yield* advance(24 * 60 * 60 * 1000 - 1);
+      expect((yield* sign).status).toBe(200);
+
+      yield* advance(1);
+      expect(yield* sign).toStrictEqual({
+        json: {
+          code: "forbidden",
+          message:
+            "The upload grant expired. Retry the file to start the upload again.",
+        },
+        status: 403,
+      });
+    }).pipe(Effect.scoped)
+  );
+});
+
+describe("s3Handler content types", () => {
+  const signedType = Effect.fnUntraced(function* signedType(
+    handler: (request: Request) => Promise<Response>,
+    file: FileClaim
+  ) {
+    const grant = yield* grantOf(handler, file);
+
+    const { json } = yield* post(handler, {
+      grant,
+      operation: "putObject",
+      type: "sign",
+    });
+
+    return (yield* signedOf(json)).headers["content-type"];
+  });
+
+  it.effect.each([
+    {
+      file: { name: "me.png", size: 4, type: "IMAGE/PNG" },
+      signed: "image/png",
+    },
+    {
+      file: { name: "me.png", size: 4, type: "image/png;x=,text/html" },
+      signed: "image/png",
+    },
+  ])("signs $file.type as $signed", ({ file, signed }) =>
+    Effect.gen(function* signTheMediaType() {
+      expect(yield* signedType(avatars(), file)).toBe(signed);
+    })
+  );
+
+  it.effect(
+    "refuses a type that lists a second type, which browsers would read as the last one",
+    () =>
+      Effect.gen(function* refuseList() {
+        expect(
+          yield* post(avatars(), {
+            files: [{ name: "x.html", size: 4, type: "image/a,text/html" }],
+            type: "start",
+          })
+        ).toStrictEqual({
+          json: {
+            code: "invalid_type",
+            message:
+              "x.html has no valid media type, and this route accepts image/*. Upload a file of an accepted type.",
+          },
+          status: 400,
+        });
+      })
+  );
+
+  it.effect(
+    "signs application/octet-stream for a file accept takes only by its extension",
+    () =>
+      Effect.gen(function* byExtension() {
+        expect(
+          yield* signedType(avatars({ accept: [".png"] }), {
+            name: "x.png",
+            size: 4,
+            type: "text/html",
+          })
+        ).toBe("application/octet-stream");
+      })
+  );
+
+  it.effect("signs the file's own type when the route has no accept", () =>
+    Effect.gen(function* anyType() {
+      expect(
+        yield* signedType(unlimited, {
+          name: "a.pdf",
+          size: 4,
+          type: "application/pdf",
+        })
+      ).toBe("application/pdf");
+    })
+  );
+});
+
+describe("s3Handler options", () => {
+  it.effect("denies when authorize returns both key and deny", () =>
+    Effect.gen(function* keyAndDeny() {
+      const handler = avatars({
+        // SAFETY: the test sends the shape a JavaScript caller could return.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an answer the types reject
+        authorize: () => ({ deny: "Banned", key: () => "a" }) as never,
+      });
+
+      expect(
+        yield* post(handler, { files: [photo], type: "start" })
+      ).toStrictEqual({
+        json: { code: "forbidden", message: "Banned" },
+        status: 403,
+      });
+    })
+  );
+
+  it.effect(
+    "reads credentials from a function on every sign, and takes an undefined sessionToken",
+    () =>
+      Effect.gen(function* rotatingKeys() {
+        const first = {
+          accessKeyId: "AKIAFIRST",
+          secretAccessKey: "first-secret",
+        };
+
+        const second = {
+          accessKeyId: "AKIASECOND",
+          secretAccessKey: "second-secret",
+          sessionToken: undefined,
+        };
+
+        let calls = 0;
+
+        const handler = avatars({
+          bucket: {
+            ...bucket,
+            credentials: () => {
+              calls += 1;
+
+              return calls === 1 ? first : second;
+            },
+          },
+        });
+
+        const grant = yield* grantOf(handler);
+
+        const signedKey = post(handler, {
+          grant,
+          operation: "putObject",
+          type: "sign",
+        }).pipe(
+          Effect.flatMap(({ json }) => signedOf(json)),
+          Effect.map(
+            ({ url }) =>
+              new URL(url).searchParams.get("X-Amz-Credential")?.split("/")[0]
+          )
+        );
+
+        expect([yield* signedKey, yield* signedKey]).toStrictEqual([
+          "AKIAFIRST",
+          "AKIASECOND",
+        ]);
+      })
+  );
+
+  it.effect.each([
+    {
+      file: { name: "huge.bin", size: 5 * 1024 ** 4 + 1, type: "image/png" },
+      message: `huge.bin is ${5 * 1024 ** 4 + 1} bytes, and S3 stores objects of at most ${5 * 1024 ** 4} bytes (5 TiB). Upload a smaller file.`,
+      name: "a start over 5 TiB",
+    },
+  ])("refuses $name with too_large", ({ file, message }) =>
+    Effect.gen(function* overS3Limit() {
+      expect(
+        yield* post(unlimited, {
+          files: [file],
+          type: "start",
+        })
+      ).toStrictEqual({ json: { code: "too_large", message }, status: 400 });
+    })
+  );
+
+  it.effect("refuses to sign one PUT over 5 GiB, pointing at multipart", () =>
+    Effect.gen(function* overPutLimit() {
+      const handler = unlimited;
+
+      const grant = yield* grantOf(handler, {
+        name: "big.png",
+        size: 5 * 1024 ** 3 + 1,
+        type: "image/png",
+      });
+
+      expect(
+        yield* post(handler, { grant, operation: "putObject", type: "sign" })
+      ).toStrictEqual({
+        json: {
+          code: "too_large",
+          message: `S3 takes at most ${5 * 1024 ** 3} bytes (5 GiB) in one PUT, and this file is ${5 * 1024 ** 3 + 1} bytes. Upload it in parts with the multipart option of s3Upload.`,
+        },
+        status: 400,
+      });
+    })
+  );
+
+  it("throws a TypeError naming a secret under 32 bytes", () => {
+    expect(() => avatars({ secret: "short" })).toThrow(
+      new TypeError(
+        'puppy s3Handler options are not valid: it has 5 bytes, and puppy needs at least 32. Generate one with `openssl rand -base64 32` and pass it from an environment variable such as PUPPY_SECRET.\n  at ["secret"]'
+      )
+    );
+  });
+
+  it.effect(
+    "throws a TypeError when authorize returns neither key nor deny",
+    () =>
+      Effect.gen(function* badAuthorization() {
+        const handler = avatars({
+          // SAFETY: the test sends the shape a JavaScript caller could return.
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an invalid authorize answer
+          authorize: () => ({ allow: true }) as never,
+        });
+
+        expect(
+          yield* thrown(handler, { files: [photo], type: "start" })
+        ).toStrictEqual(
+          new TypeError(
+            "puppy s3Handler: authorize must return { key } with a function that names each file's object, or { deny } with the message to show."
+          )
+        );
+      })
+  );
+});
+// oxlint-enable typescript/promise-function-async

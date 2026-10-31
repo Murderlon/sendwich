@@ -30,5 +30,9 @@ Copyright (c) 2018 Transloadit. The signer originated in s3mini
 (https://github.com/good-lly/s3mini), by Jølly Good, MIT License,
 Copyright (c) 2026 thinking.tools.
 
+src/server/standard-schema.ts copies the Standard Schema V1 types from
+@standard-schema/spec 1.1.0 (https://github.com/standard-schema/standard-schema),
+MIT License, Copyright (c) 2024 Colin McDonnell.
+
 The MIT permission grant and warranty disclaimer above apply to these portions.
 

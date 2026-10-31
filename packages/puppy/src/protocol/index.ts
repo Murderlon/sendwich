@@ -1,4 +1,31 @@
-export { acceptList, restrictionsOf, sizeBytes } from "./restrictions.js";
+export {
+  endpointRequest,
+  fileClaim,
+  objectKey,
+  refusalBody,
+  refusalCodes,
+  requestType,
+  signRequest,
+  signResponse,
+  startRequest,
+  startResponse,
+} from "./endpoint.js";
+
+export type {
+  EndpointRequest,
+  RefusalBody,
+  SignRequest,
+  SignResponse,
+  StartRequest,
+  StartResponse,
+} from "./endpoint.js";
+
+export {
+  acceptList,
+  mediaTypeOf,
+  restrictionsOf,
+  sizeBytes,
+} from "./restrictions.js";
 
 export type {
   FileClaim,
