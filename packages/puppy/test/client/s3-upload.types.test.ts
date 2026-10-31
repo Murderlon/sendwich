@@ -1,9 +1,11 @@
 import { s3Upload } from "puppy/client";
 import type {
+  S3EndpointObject,
   S3Object,
   S3Request,
   S3SignOptions,
   S3UploadContext,
+  S3UploadOptions,
   S3SignedRequest,
   UploadHandle,
 } from "puppy/client";
@@ -22,11 +24,30 @@ type NoMeta = Readonly<Record<string, never>>;
 const url = "https://photos.s3.us-east-1.amazonaws.com/a.png?X-Amz-Signature=s";
 
 describe("s3Upload", () => {
-  it("resolves every file to an S3Object, with no meta and no input unless declared", () => {
+  it("resolves each file signed with sign to its key alone, with no meta and no input unless declared", () => {
     expectTypeOf(s3Upload({ sign: () => ({ url }) })).toEqualTypeOf<
       UploadHandle<S3Object, NoMeta, undefined>
     >();
-    expectTypeOf<keyof S3Object>().toEqualTypeOf<"key" | "location">();
+    expectTypeOf<S3Object>().toEqualTypeOf<{ readonly key: string }>();
+  });
+
+  it("resolves each file uploaded through an endpoint to its key and the token verify takes", () => {
+    expectTypeOf(s3Upload({ endpoint: "/api/uploads/avatar" })).toEqualTypeOf<
+      UploadHandle<S3EndpointObject, NoMeta, undefined>
+    >();
+    expectTypeOf<S3EndpointObject>().toEqualTypeOf<{
+      readonly key: string;
+      readonly token: string;
+    }>();
+  });
+
+  it("resolves options typed as either mode to the key both modes answer", () => {
+    const either = (options: S3UploadOptions<Caption, Album>) =>
+      s3Upload(options);
+
+    expectTypeOf(either).returns.toEqualTypeOf<
+      UploadHandle<S3Object, Caption, Album>
+    >();
   });
 
   it("hands sign one request per S3 operation and the typed context, and takes a value or a Promise back", () => {

@@ -7,8 +7,6 @@ import type { S3Request, S3SignedRequest } from "puppy/client";
 import { gate, run } from "../client/fixtures.js";
 import { sign, signRequest } from "./backend.js";
 
-const minio = "http://localhost:9002/puppy";
-
 const MiB = 1024 * 1024;
 
 const patterned = (size: number) => {
@@ -91,7 +89,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
             {
               key: "u3/round-trip.mp4",
-              location: `${minio}/u3/round-trip.mp4`,
             },
           ]);
           expect(steps).toStrictEqual([

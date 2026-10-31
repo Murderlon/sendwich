@@ -78,7 +78,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
 
           expect(outcome.failed).toStrictEqual([]);
           expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-            { key, location: `${endpoint}/${key}` },
+            { key },
           ]);
           expect(
             uploader.getSnapshot().files.map((current) => current.status)
@@ -121,7 +121,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
       { multipart: false, name: "routed.txt", size: 23 },
       { multipart: true, name: "routed.bin", size: 6 * 1024 * 1024 + 5 },
     ])(
-      "uploads $name through an s3Handler route with the type the grant signed",
+      "uploads $name through an s3Handler route with the type the grant signed, then verifies it and reads it back through url",
       ({ multipart, name, size }) =>
         Effect.gen(function* uploadThroughRoute() {
           const route = s3Handler({
@@ -166,18 +166,18 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           );
 
           expect(outcome.failed).toStrictEqual([]);
-          expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-            { key: `routed/${name}`, location: `${endpoint}/routed/${name}` },
-          ]);
+          expect(
+            outcome.completed.map(({ result }) => result.key)
+          ).toStrictEqual([`routed/${name}`]);
+          expect(
+            yield* Effect.promise(() =>
+              route.verify(outcome.completed[0]?.result.token ?? "", {
+                owner: "user-1",
+              })
+            )
+          ).toStrictEqual({ key: `routed/${name}`, size, type: "text/plain" });
 
-          const url = yield* presign(
-            { ...credentials, region: "us-east-1" },
-            {
-              expiresIn: 60,
-              method: "GET",
-              url: objectUrl(new URL(endpoint), `routed/${name}`),
-            }
-          );
+          const url = yield* Effect.promise(() => route.url(`routed/${name}`));
 
           const response = yield* Effect.promise(() =>
             // @effect-diagnostics-next-line globalFetchInEffect:off -- the browser integration test reads the stored object through platform fetch

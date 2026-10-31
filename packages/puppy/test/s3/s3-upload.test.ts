@@ -42,7 +42,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
 
       expect(outcome.failed).toStrictEqual([]);
       expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-        { key: "u4/temporary.txt", location: `${minio}/u4/temporary.txt` },
+        { key: "u4/temporary.txt" },
       ]);
       expect(yield* stored("u4/temporary.txt")).toStrictEqual({
         body: "temporary puppy",
@@ -52,7 +52,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
     })
   );
   it.live(
-    "upload() PUTs the bytes at the key with the file's type, and resolves with the key and location",
+    "upload() PUTs the bytes at the key with the file's type, and resolves with the key",
     () =>
       Effect.gen(function* uploadToMinio() {
         const outcome = yield* run(
@@ -66,7 +66,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
           {
             key: "folder/café puppy.txt",
-            location: `${minio}/folder/caf%C3%A9%20puppy.txt`,
           },
         ]);
         expect(yield* stored("folder/café puppy.txt")).toStrictEqual({

@@ -18,7 +18,7 @@
 </div>
 {#if file?.status === "uploading"}<progress value={file.progress.percent} max="100"></progress>{/if}
 {#if file?.status === "complete"}
-  <p id="saved-avatar">Stored in S3 at <a href={file.result.location}>{file.result.key}</a></p>
+  <p id="saved-avatar">Stored in S3 as {file.result.key}</p>
 {/if}
 {#if file?.status === "failed"}
   <p role="alert">{file.error.message}</p>

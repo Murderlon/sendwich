@@ -36,6 +36,8 @@ import type { Batch, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
 import { fetchUpload, placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
+  S3EndpointObject,
+  S3EndpointOptions,
   S3Object,
   S3UploadContext,
   S3UploadOptions,
@@ -304,12 +306,23 @@ const signMessage = (grant: string, request: SignedOperation): SignRequest => {
   };
 };
 
-export const s3Upload = <
+const objectOf = <Input>({ grant, key }: Held<Input>): S3Object =>
+  Option.match(grant, {
+    onNone: (): S3Object => ({ key }),
+    onSome: (token): S3EndpointObject => ({ key, token }),
+  });
+
+export function s3Upload<
   Meta = Readonly<Record<string, never>>,
   Input = undefined,
->(
+>(options: S3EndpointOptions): UploadHandle<S3EndpointObject, Meta, Input>;
+export function s3Upload<
+  Meta = Readonly<Record<string, never>>,
+  Input = undefined,
+>(options: S3UploadOptions<Meta, Input>): UploadHandle<S3Object, Meta, Input>;
+export function s3Upload<Meta, Input>(
   options: S3UploadOptions<Meta, Input>
-): UploadHandle<S3Object, Meta, Input> => {
+): UploadHandle<S3Object, Meta, Input> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -518,7 +531,7 @@ export const s3Upload = <
     const contentType = contentTypeOf(file.type);
 
     if (Option.isNone(open) && !(yield* inParts(file))) {
-      const { url } = yield* send(
+      yield* send(
         held,
         held.grant,
         { contentType, key: held.key, operation: "putObject" },
@@ -527,7 +540,7 @@ export const s3Upload = <
         onLoaded
       );
 
-      return { key: held.key, location: placeOf(url) };
+      return objectOf(held);
     }
 
     const create: S3Request = {
@@ -614,7 +627,7 @@ export const s3Upload = <
       onLoaded(end);
     }
 
-    const { url } = yield* send(
+    yield* send(
       held,
       started.grant,
       { key: held.key, operation: "completeMultipartUpload", uploadId },
@@ -622,7 +635,7 @@ export const s3Upload = <
       completion(etags)
     );
 
-    return { key: held.key, location: placeOf(url) };
+    return objectOf(held);
   });
 
   const release = Effect.fnUntraced(function* release(
@@ -780,4 +793,4 @@ export const s3Upload = <
     messages: { ...defaultMessages, ...options.messages },
     strategy,
   });
-};
+}

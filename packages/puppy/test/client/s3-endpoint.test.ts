@@ -88,6 +88,19 @@ const serve = (
   return seen;
 };
 
+const storedAs = (seen: readonly Seen[], url: URL) =>
+  new Response(null, {
+    headers: {
+      "content-length": String(
+        seen.find(
+          ({ method, place }) =>
+            method === "PUT" && place === `${url.origin}${url.pathname}`
+        )?.body.length ?? 0
+      ),
+      "content-type": "text/plain",
+    },
+  });
+
 const typeOf = ({ body }: Seen) =>
   body.startsWith("{")
     ? (/"type":"(?<type>\w+)"/u.exec(body)?.groups?.type ?? "")
@@ -102,14 +115,18 @@ afterEach(() => {
 
 describe("s3Upload with endpoint", () => {
   it.effect(
-    "starts the batch once at the route, then PUTs each file at the key authorize named with its signed length and type",
+    "starts the batch once at the route, then PUTs each file at the key authorize named with its signed length and type, and answers a token verify takes",
     () =>
       Effect.gen(function* uploadThroughRoute() {
-        const seen = serve(
-          routeFor(() => ({
-            key: (file) => `avatars/user-1/${file.name}`,
-            owner: "user-1",
-          }))
+        const route = routeFor(() => ({
+          key: (file) => `avatars/user-1/${file.name}`,
+          owner: "user-1",
+        }));
+
+        const seen = serve(route, (request, url) =>
+          request.method === "HEAD"
+            ? storedAs(seen, url)
+            : s3Answer(request, url)
         );
 
         const outcome = yield* run(s3Upload({ endpoint: app }).upload, [
@@ -119,22 +136,10 @@ describe("s3Upload with endpoint", () => {
 
         expect(outcome.failed).toStrictEqual([]);
         expect(
-          outcome.completed.map(({ name, result }) => [name, result])
+          outcome.completed.map(({ name, result }) => [name, result.key])
         ).toStrictEqual([
-          [
-            "a.txt",
-            {
-              key: "avatars/user-1/a.txt",
-              location: `${bucket}/avatars/user-1/a.txt`,
-            },
-          ],
-          [
-            "b.txt",
-            {
-              key: "avatars/user-1/b.txt",
-              location: `${bucket}/avatars/user-1/b.txt`,
-            },
-          ],
+          ["a.txt", "avatars/user-1/a.txt"],
+          ["b.txt", "avatars/user-1/b.txt"],
         ]);
         expect(
           seen
@@ -161,6 +166,18 @@ describe("s3Upload with endpoint", () => {
             `${bucket}/avatars/user-1/b.txt`,
             { "X-Amz-SignedHeaders": "content-length;content-type;host" },
           ],
+        ]);
+        expect(
+          yield* Effect.promise(() =>
+            Promise.all(
+              outcome.completed.map(({ result }) =>
+                route.verify(result.token, { owner: "user-1" })
+              )
+            )
+          )
+        ).toStrictEqual([
+          { key: "avatars/user-1/a.txt", size: 4, type: "text/plain" },
+          { key: "avatars/user-1/b.txt", size: 4, type: "text/plain" },
         ]);
       })
   );

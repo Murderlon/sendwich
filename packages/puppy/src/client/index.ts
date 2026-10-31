@@ -21,6 +21,7 @@ export type {
   PreviewOption,
   Progress,
   Rejection,
+  S3EndpointObject,
   S3EndpointOptions,
   S3Object,
   S3SignOptions,

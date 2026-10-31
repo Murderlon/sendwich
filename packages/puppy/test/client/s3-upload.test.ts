@@ -77,11 +77,9 @@ describe("s3Upload(...).upload", () => {
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
           {
             key: "trip/about-a.txt/a.txt",
-            location: `${bucket}/trip/about-a.txt/a.txt`,
           },
           {
             key: "trip/about-b.bin/b.bin",
-            location: `${bucket}/trip/about-b.bin/b.bin`,
           },
         ]);
         expect(signed).toStrictEqual([

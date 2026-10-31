@@ -113,7 +113,7 @@ describe("s3Upload multipart", () => {
         );
 
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-          { key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` },
+          { key: "videos/big.mp4" },
         ]);
         expect(types).toStrictEqual(["video/mp4"]);
         expect(seen).toStrictEqual([
@@ -271,7 +271,7 @@ describe("s3Upload multipart", () => {
           outcome.completed.map(({ result }) => result),
           seen.map(lineOf),
         ]).toStrictEqual([
-          [{ key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` }],
+          [{ key: "videos/big.mp4" }],
           [
             "POST /videos/big.mp4?uploads",
             "PUT /videos/big.mp4?partNumber=1&uploadId=up-1",
@@ -331,7 +331,7 @@ describe("s3Upload multipart", () => {
           seen.map(lineOf),
         ]).toStrictEqual([
           [error],
-          [{ key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` }],
+          [{ key: "videos/big.mp4" }],
           [
             "POST /videos/big.mp4?uploads",
             "PUT /videos/big.mp4?partNumber=1&uploadId=up-1",
@@ -375,7 +375,7 @@ describe("s3Upload multipart", () => {
           retried.completed.map(({ result }) => result),
           seen.map(lineOf),
         ]).toStrictEqual([
-          [{ key: "videos/big.mp4", location: `${s3Bucket}/videos/big.mp4` }],
+          [{ key: "videos/big.mp4" }],
           [
             "POST /videos/big.mp4?uploads",
             "PUT /videos/big.mp4?partNumber=1&uploadId=up-1",

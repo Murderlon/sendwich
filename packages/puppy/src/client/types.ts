@@ -255,7 +255,10 @@ export type HttpUploadOptions<Result, Meta, Input> = HttpUploadCommon<
 
 export interface S3Object {
   readonly key: string;
-  readonly location: string;
+}
+
+export interface S3EndpointObject extends S3Object {
+  readonly token: string;
 }
 
 export interface S3SignedRequest {
