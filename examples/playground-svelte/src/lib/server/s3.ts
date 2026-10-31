@@ -1,0 +1,13 @@
+const { env } = process;
+
+export const bucket = {
+  credentials: {
+    accessKeyId: env.S3_ACCESS_KEY_ID ?? "playground",
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY ?? "playgroundsecret",
+  },
+  endpoint: env.S3_ENDPOINT ?? "http://localhost:9010/playground",
+  region: env.S3_REGION ?? "us-east-1",
+};
+
+export const secret =
+  env.PUPPY_SECRET ?? "playground secret, set PUPPY_SECRET in production";

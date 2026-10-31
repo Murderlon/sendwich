@@ -35,6 +35,16 @@ const { rootProps, inputProps } = useDropzone(avatar, { required: true });
       </button>
     </li>
   </ul>
+  <p v-if="avatar.files[0]?.status === 'complete'" id="saved-avatar">
+    Stored in S3 at
+    <a :href="avatar.files[0].result.location">{{
+      avatar.files[0].result.key
+    }}</a>
+  </p>
+  <p v-if="avatar.files[0]?.status === 'failed'" role="alert">
+    {{ avatar.files[0].error.message }}
+  </p>
+  <p v-if="avatar.error" role="alert">{{ avatar.error.message }}</p>
   <p v-for="r in avatar.rejections" :key="r.id" role="alert">
     {{ r.message }}
   </p>

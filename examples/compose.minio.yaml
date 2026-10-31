@@ -1,0 +1,29 @@
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    ports:
+      - "9010:9010"
+    environment:
+      MINIO_ROOT_USER: playground
+      MINIO_ROOT_PASSWORD: playgroundsecret
+      MINIO_ADDRESS: ":9010"
+      MINIO_API_CORS_ALLOW_ORIGIN: "*"
+      MC_HOST_local: http://playground:playgroundsecret@localhost:9010
+    command: minio server /data
+    healthcheck:
+      test: mc ready local
+      start_period: 5s
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  bucket:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: http://playground:playgroundsecret@minio:9010
+    entrypoint:
+      - sh
+      - -c
+      - mc mb --ignore-existing local/playground && mc anonymous set download local/playground

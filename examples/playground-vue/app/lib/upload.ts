@@ -1,10 +1,10 @@
-import { httpUpload } from "puppy/client";
+import { httpUpload, s3Upload } from "puppy/client";
 
-export const avatar = httpUpload({
-  accept: ["image/*"],
-  maxFiles: 1,
-  maxSize: "4MB",
-  url: "/api/upload",
+import { avatarRules } from "#shared/rules";
+
+export const avatar = s3Upload({
+  ...avatarRules,
+  endpoint: "/api/uploads/avatar",
 });
 
 export const attachments = httpUpload<

@@ -40,8 +40,12 @@ export const AvatarField = () => {
         </button>
       )}
       {file?.status === "complete" && (
-        <p id="saved-avatar">Uploaded: {JSON.stringify(file.result)}</p>
+        <p id="saved-avatar">
+          Stored in S3 at <a href={file.result.location}>{file.result.key}</a>
+        </p>
       )}
+      {file?.status === "failed" && <p role="alert">{file.error.message}</p>}
+      {uploader.error !== null && <p role="alert">{uploader.error.message}</p>}
       {uploader.rejections.map((rejection) => (
         <p key={rejection.id} role="alert">
           {rejection.message}

@@ -1,4 +1,11 @@
-import { httpUpload } from "puppy/client";
+import { httpUpload, s3Upload } from "puppy/client";
+
+import { avatarRules } from "./rules.js";
+
+export const avatar = s3Upload({
+  ...avatarRules,
+  endpoint: "/api/uploads/avatar",
+});
 
 export const attachments = httpUpload<
   unknown,
