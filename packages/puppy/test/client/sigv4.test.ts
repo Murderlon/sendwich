@@ -7,7 +7,7 @@ import { signWithCredentials } from "puppy/client";
 import type { S3Credentials, S3Request } from "puppy/client";
 import { vi } from "vitest";
 
-import { objectUrl, presign } from "../../src/client/sigv4.js";
+import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 import { fakeTime, gate, run } from "./fixtures.js";
 
 it.effect(

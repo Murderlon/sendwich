@@ -35,7 +35,7 @@ effect-cloudflare-foldkit-template
 
 tools/oxlint/anti-slop/ carries its own LICENSE.
 
-packages/puppy/src/client/sigv4.ts and packages/puppy/test/s3/ adapt the
+packages/puppy/src/protocol/sigv4.ts and packages/puppy/test/s3/ adapt the
 SigV4 signer, URI escaping, cryptographic helpers, and MinIO test setup from
 @uppy/aws-s3 (https://github.com/transloadit/uppy), MIT License,
 Copyright (c) 2018 Transloadit. The signer originated in s3mini

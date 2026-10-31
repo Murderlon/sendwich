@@ -4,11 +4,12 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { restrictionsOf } from "#protocol";
+
 import type { UploadFailure } from "./failure.js";
 import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
-import { restrictionsOf } from "./restrictions.js";
 import {
   called,
   hook,

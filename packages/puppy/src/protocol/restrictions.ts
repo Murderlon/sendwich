@@ -16,10 +16,16 @@ export type FileRejection =
   | { readonly reason: "type" }
   | { readonly reason: "size"; readonly maxSize: number };
 
+export interface FileClaim {
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+}
+
 export interface Restrictions {
   readonly accept: readonly string[];
   readonly maxFiles: number | null;
-  readonly check: (file: File) => Result.Result<void, FileRejection>;
+  readonly check: (file: FileClaim) => Result.Result<void, FileRejection>;
 }
 
 const sizeText = /^\d+(?:\.\d+)?(?:B|KB|MB|GB|KiB|MiB|GiB)$/u;
@@ -84,7 +90,7 @@ export const acceptList = Schema.Array(Schema.String).check(
   )
 );
 
-const matches = (pattern: string, file: File) => {
+const matches = (pattern: string, file: FileClaim) => {
   if (pattern === "*/*") {
     return true;
   }

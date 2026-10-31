@@ -6,7 +6,7 @@ This file is the repo law for agents and contributors. `research/` holds design 
 
 Pins live in `package.json` and the `pnpm-workspace.yaml` catalog, and stay exact. Use pnpm for every install.
 
-- Every internal module is written with Effect v4: the client internals, the DOM layer and the image transforms. Effect Schema parses each boundary, fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. Only the public API consumers call is plain JavaScript: Promises, callbacks, and framework-native state. No Effect type appears in a public export. Bundle budgets are measured on the Effect build and never bought by removing Effect.
+- Every internal module is written with Effect v4: `#protocol`, the client internals, the DOM layer and the image transforms. Effect Schema parses each boundary, fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. Only the public API consumers call is plain JavaScript: Promises, callbacks, and framework-native state. No Effect type appears in a public export. Bundle budgets are measured on the Effect build and never bought by removing Effect.
 - TypeScript is patched by `@effect/tsgo` in `prepare`, so the Effect diagnostics in `tsconfig.base.json` fail `tsc`. Escape hatch for a real boundary: `// @effect-diagnostics-next-line <rule>:off -- <reason>`.
 - Oxlint with Ultracite, the vendored anti-slop rules in `tools/oxlint/anti-slop/`, and the repo plugins in `scripts/oxlint-plugin-*.ts`. Oxfmt formats.
 
@@ -27,7 +27,8 @@ puppy is a client library for uploading files over HTTP to the app's own backend
 
 | Entry | Home | Job | May import |
 | --- | --- | --- | --- |
-| `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, restrictions, retries, progress | nothing |
+| `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. The rules every end must agree on: restriction matching and size parsing, the S3 request shapes and part layout, SigV4 presigning | nothing |
+| `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, retries, progress | `#protocol` |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
 | `puppy/image` | `packages/puppy/src/image/` | `resizeImage` and other transforms | `puppy/client` with `import type` only |
 | `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `packages/<framework>/src/` | Framework bindings over the uploader store | `puppy/client`, `puppy/dom`, their own framework |
@@ -38,7 +39,7 @@ Rules the table implies:
 - **Nothing imports `puppy/image`.** Users pass a transform in, so apps without images ship no canvas code.
 - **Bindings stay thin.** A binding subscribes to the uploader store and returns framework-native state and prop getters. Upload behavior (state transitions, restrictions, retries, messages) lives in `puppy/client`. When a binding needs new behavior, add it to the client so all four frameworks get it.
 - **The backend is the authority.** The restrictions declared on `httpUpload` are a courtesy check that saves a request. The app's backend checks them again.
-- **Code lives in the entry that uses it.** A file outside an entry directory fails `puppy-boundaries/known-zone`.
+- **Code lives in the entry that uses it.** Code that more than one end must agree on lives in `#protocol`, which never reads a browser global. A file outside an entry directory fails `puppy-boundaries/known-zone`.
 - **Workspace code resolves to source.** Every `exports` entry lists the `@puppy/source` condition first, pointing at `src/<entry>/index.ts`, and every package names it in its tsconfig `customConditions` and its Vitest `resolve.conditions` and `ssr.resolve.conditions`. Typecheck and tests then never read a stale `dist`. The tarball ships only `dist`, so consumers resolve `types` and `default`.
 - Tests live in `packages/<package>/test/` and may import anything.
 

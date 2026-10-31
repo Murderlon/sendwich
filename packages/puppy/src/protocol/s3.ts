@@ -1,0 +1,70 @@
+export type S3Request =
+  | {
+      readonly operation: "putObject";
+      readonly key: string;
+      readonly contentType: string;
+    }
+  | {
+      readonly operation: "createMultipartUpload";
+      readonly key: string;
+      readonly contentType: string;
+    }
+  | {
+      readonly operation: "uploadPart";
+      readonly key: string;
+      readonly uploadId: string;
+      readonly partNumber: number;
+    }
+  | {
+      readonly operation: "completeMultipartUpload";
+      readonly key: string;
+      readonly uploadId: string;
+    }
+  | {
+      readonly operation: "abortMultipartUpload";
+      readonly key: string;
+      readonly uploadId: string;
+    };
+
+export interface RequestLine {
+  readonly method: "DELETE" | "POST" | "PUT";
+  readonly query: Readonly<Record<string, string>>;
+}
+
+const methods = {
+  abortMultipartUpload: "DELETE",
+  completeMultipartUpload: "POST",
+  createMultipartUpload: "POST",
+  putObject: "PUT",
+  uploadPart: "PUT",
+} satisfies Record<S3Request["operation"], RequestLine["method"]>;
+
+export const requestOf = (request: S3Request): RequestLine => ({
+  method: methods[request.operation],
+  query: {
+    ...(request.operation === "createMultipartUpload" && { uploads: "" }),
+    ...("partNumber" in request && {
+      partNumber: String(request.partNumber),
+    }),
+    ...("uploadId" in request && { uploadId: request.uploadId }),
+  },
+});
+
+export const contentTypeOf = (type: string) =>
+  type === "" ? "application/octet-stream" : type;
+
+const MiB = 1024 * 1024;
+
+export const partSizeOf = (size: number) =>
+  Math.max(5 * MiB, Math.ceil(size / 10_000));
+
+export interface Part {
+  readonly start: number;
+  readonly end: number;
+}
+
+export const partsOf = (size: number, partSize: number): readonly Part[] =>
+  Array.from({ length: Math.ceil(size / partSize) }, (_, index) => ({
+    end: Math.min(size, (index + 1) * partSize),
+    start: index * partSize,
+  }));

@@ -1,7 +1,8 @@
 import type * as Effect from "effect/Effect";
 
+import type { Restrictions } from "#protocol";
+
 import type { UploadFailure } from "./failure.js";
-import type { Restrictions } from "./restrictions.js";
 
 export interface Plan<Done> {
   readonly run: (

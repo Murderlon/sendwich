@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { s3Upload, signWithCredentials } from "puppy/client";
 import { afterEach, vi } from "vitest";
 
-import { objectUrl, presign } from "../../src/client/sigv4.js";
+import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 import { gate } from "../client/fixtures.js";
 
 const endpoint = "http://localhost:9002/puppy";

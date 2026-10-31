@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { signWithCredentials } from "puppy/client";
 
-import { objectUrl, presign } from "../../src/client/sigv4.js";
+import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 
 export const sign = (
   method: string,

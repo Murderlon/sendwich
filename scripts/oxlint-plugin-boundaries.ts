@@ -4,9 +4,16 @@ import path from "node:path";
 import { definePlugin, defineRule } from "@oxlint/plugins";
 import type { ESTree, Scope } from "@oxlint/plugins";
 
-type ZoneName = "client" | "dom" | "image" | "react" | "svelte" | "vue";
+type ZoneName =
+  | "client"
+  | "dom"
+  | "image"
+  | "protocol"
+  | "react"
+  | "svelte"
+  | "vue";
 
-type GlobalsPolicy = "anywhere" | "inside-functions";
+type GlobalsPolicy = "anywhere" | "inside-functions" | "never";
 
 interface Zone {
   readonly name: ZoneName;
@@ -22,10 +29,19 @@ const puppySource = "packages/puppy/src";
 
 const zones: readonly Zone[] = [
   {
+    browserGlobals: "never",
+    directory: `${puppySource}/protocol`,
+    frameworks: [],
+    imports: [],
+    name: "protocol",
+    specifier: "#protocol",
+    typeImports: [],
+  },
+  {
     browserGlobals: "inside-functions",
     directory: `${puppySource}/client`,
     frameworks: [],
-    imports: [],
+    imports: ["protocol"],
     name: "client",
     specifier: "puppy/client",
     typeImports: [],
@@ -301,7 +317,7 @@ const zoneImports = defineRule({
     },
     messages: {
       forbidden:
-        "{{zone}} cannot import {{target}}. It may import {{allowed}}. Code only one entry needs stays in that entry.",
+        "{{zone}} cannot import {{target}}. It may import {{allowed}}. Code both the client and the server need belongs in #protocol; anything else stays in the entry that uses it.",
       framework:
         "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (@puppy/react, @puppy/vue, @puppy/svelte).",
       relativeEscape:
@@ -382,6 +398,16 @@ const browserGlobalsRule = defineRule({
     }
 
     const report = (node: ESTree.Node, name: string) => {
+      if (zone.browserGlobals === "never") {
+        context.report({
+          data: { name, zone: zone.specifier },
+          messageId: "browserOnly",
+          node,
+        });
+
+        return;
+      }
+
       if (!isInsideFunction(node)) {
         context.report({
           data: { name, zone: zone.specifier },
@@ -418,9 +444,11 @@ const browserGlobalsRule = defineRule({
   meta: {
     docs: {
       description:
-        "Keep browser globals out of module scope in SSR-imported entries.",
+        "Keep browser globals out of server code, and out of module scope in SSR-imported entries.",
     },
     messages: {
+      browserOnly:
+        "{{name}} exists only in browsers, and {{zone}} also runs on the server. Browser code belongs in puppy/client, puppy/dom, puppy/image, or a framework binding.",
       moduleScope:
         "{{zone}} must stay importable during SSR. Read {{name}} inside the function that needs it, not while the module loads.",
     },

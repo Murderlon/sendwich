@@ -10,7 +10,7 @@ import * as fc from "fast-check";
 import type { S3Request, S3SignedRequest } from "puppy/client";
 import { vi } from "vitest";
 
-import { requestOf } from "../../src/client/s3-upload.js";
+import { requestOf } from "../../src/protocol/s3.js";
 
 export const endpoint = "https://api.example.com/photos";
 

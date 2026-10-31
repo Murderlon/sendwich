@@ -4,7 +4,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
-import type { FileRejection, Restrictions } from "./restrictions.js";
+import type { FileRejection, Restrictions } from "#protocol";
+
 import type { Plan } from "./strategy.js";
 import type {
   FileBase,

@@ -4,9 +4,10 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import { acceptList, sizeBytes } from "#protocol";
+
 import type { UploadFailure } from "./failure.js";
 import { messageOf } from "./failure.js";
-import { acceptList, sizeBytes } from "./restrictions.js";
 import type { PreparedFile } from "./strategy.js";
 
 export const hook = Schema.declare(Predicate.isFunction, {

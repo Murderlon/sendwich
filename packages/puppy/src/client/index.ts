@@ -6,7 +6,7 @@ export { signWithCredentials } from "./sigv4.js";
 
 export type { S3Credentials, SignWithCredentialsOptions } from "./sigv4.js";
 
-export type { Size } from "./restrictions.js";
+export type { S3Request, Size } from "#protocol";
 
 export type {
   BoundUploader,
@@ -22,7 +22,6 @@ export type {
   Progress,
   Rejection,
   S3Object,
-  S3Request,
   S3UploadContext,
   S3UploadOptions,
   S3SignedRequest,

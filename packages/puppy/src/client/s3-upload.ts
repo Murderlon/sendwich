@@ -6,10 +6,18 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import type { S3Request } from "#protocol";
+import {
+  contentTypeOf,
+  partSizeOf,
+  partsOf,
+  requestOf,
+  restrictionsOf,
+} from "#protocol";
+
 import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
-import { restrictionsOf } from "./restrictions.js";
 import {
   called,
   hook,
@@ -18,11 +26,10 @@ import {
   restrictionFields,
 } from "./shared.js";
 import type { PreparedFile, Strategy } from "./strategy.js";
-import type { Reply, UploadMethod } from "./transport.js";
+import type { Reply } from "./transport.js";
 import { placeOf, transportFor } from "./transport.js";
 import type {
   S3Object,
-  S3Request,
   S3UploadContext,
   S3UploadOptions,
   UploadError,
@@ -45,30 +52,6 @@ const decodeOptions = Schema.decodeUnknownResult(
 const signedRequest = Schema.Struct({
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   url: Schema.URLFromString,
-});
-
-interface RequestLine {
-  readonly method: UploadMethod;
-  readonly query: Readonly<Record<string, string>>;
-}
-
-const methods = {
-  abortMultipartUpload: "DELETE",
-  completeMultipartUpload: "POST",
-  createMultipartUpload: "POST",
-  putObject: "PUT",
-  uploadPart: "PUT",
-} satisfies Record<S3Request["operation"], UploadMethod>;
-
-export const requestOf = (request: S3Request): RequestLine => ({
-  method: methods[request.operation],
-  query: {
-    ...(request.operation === "createMultipartUpload" && { uploads: "" }),
-    ...("partNumber" in request && {
-      partNumber: String(request.partNumber),
-    }),
-    ...("uploadId" in request && { uploadId: request.uploadId }),
-  },
 });
 
 const phraseOf = (request: S3Request) => {
@@ -104,15 +87,6 @@ const headersOf = (
 };
 
 const MiB = 1024 * 1024;
-
-const partsOf = (size: number) => {
-  const partSize = Math.max(5 * MiB, Math.ceil(size / 10_000));
-
-  return Array.from({ length: Math.ceil(size / partSize) }, (_, index) => ({
-    end: Math.min(size, (index + 1) * partSize),
-    start: index * partSize,
-  }));
-};
 
 const completion = (etags: readonly string[]) =>
   `<CompleteMultipartUpload>${etags
@@ -398,8 +372,7 @@ export const s3Upload = <
 
     const open = yield* Ref.get(held.opened);
 
-    const contentType =
-      file.type === "" ? "application/octet-stream" : file.type;
+    const contentType = contentTypeOf(file.type);
 
     if (Option.isNone(open) && !(yield* inParts(file))) {
       const { url } = yield* send(
@@ -437,7 +410,7 @@ export const s3Upload = <
 
     const { uploadId } = started;
     const etags = [...started.etags];
-    const parts = partsOf(file.size);
+    const parts = partsOf(file.size, partSizeOf(file.size));
 
     onLoaded(parts[etags.length]?.start ?? file.size);
 

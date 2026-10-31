@@ -107,6 +107,22 @@ const fixtures = new Map<string, string>([
   ],
   ["packages/puppy/src/utils.ts", "export const x = 1;\n"],
   [
+    "packages/puppy/src/client/protocol-import.ts",
+    'import { x } from "#protocol";\nexport { x };\n',
+  ],
+  [
+    "packages/puppy/src/dom/protocol-import.ts",
+    'import { x } from "#protocol";\nexport { x };\n',
+  ],
+  [
+    "packages/puppy/src/protocol/client-import.ts",
+    'import { httpUpload } from "puppy/client";\nexport { httpUpload };\n',
+  ],
+  [
+    "packages/puppy/src/protocol/in-function.ts",
+    "export const title = () => document.title;\n",
+  ],
+  [
     "packages/react/src/react-ok.ts",
     'import { useSyncExternalStore } from "react";\nimport { httpUpload } from "puppy/client";\nexport { httpUpload, useSyncExternalStore };\n',
   ],
@@ -147,6 +163,10 @@ const expected = new Map<string, readonly Finding[]>([
   ["packages/puppy/src/dom/public-client.ts", []],
   ["packages/puppy/src/dom/document.ts", []],
   ["packages/puppy/src/utils.ts", [["known-zone", 1]]],
+  ["packages/puppy/src/client/protocol-import.ts", []],
+  ["packages/puppy/src/dom/protocol-import.ts", [["zone-imports", 1]]],
+  ["packages/puppy/src/protocol/client-import.ts", [["zone-imports", 1]]],
+  ["packages/puppy/src/protocol/in-function.ts", [["browser-globals", 1]]],
   ["packages/react/src/react-ok.ts", []],
   ["packages/react/src/image-import.ts", [["zone-imports", 1]]],
   ["packages/react/src/vue-import.ts", [["zone-imports", 1]]],

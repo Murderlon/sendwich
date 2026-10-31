@@ -7,6 +7,13 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#protocol": {
+      "@puppy/source": "./src/protocol/index.ts",
+      "types": "./dist/protocol/index.d.ts",
+      "default": "./dist/protocol/index.js"
+    }
+  },
   "exports": {
     "./client": {
       "@puppy/source": "./src/client/index.ts",
