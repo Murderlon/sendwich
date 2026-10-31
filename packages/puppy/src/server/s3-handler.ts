@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -40,6 +41,9 @@ import type {
   StandardSchemaV1,
   StandardSchemaV1Issue,
 } from "./standard-schema.js";
+import { UploadRefusedError } from "./upload-refused.js";
+import type { VerifiedUpload } from "./verify.js";
+import { verifyUpload } from "./verify.js";
 
 export interface S3Keys {
   readonly accessKeyId: string;
@@ -60,8 +64,12 @@ export interface UploadBatch<Input> {
 }
 
 export type Authorization =
-  | { readonly key: (file: FileClaim) => string; readonly deny?: never }
-  | { readonly deny: string; readonly key?: never };
+  | {
+      readonly key: (file: FileClaim) => string;
+      readonly owner: string;
+      readonly deny?: never;
+    }
+  | { readonly deny: string; readonly key?: never; readonly owner?: never };
 
 export interface S3HandlerOptions<Input, Context> {
   readonly accept?: readonly string[];
@@ -76,18 +84,31 @@ export interface S3HandlerOptions<Input, Context> {
   ) => Authorization | Promise<Authorization>;
 }
 
-export type S3Handler<Context> = (
-  request: Request,
-  ...context: undefined extends Context
-    ? [context?: Context]
-    : [context: Context]
-) => Promise<Response>;
+type ContextArgument<Context> = undefined extends Context
+  ? [context?: Context]
+  : [context: Context];
+
+export interface S3Handler<Context> {
+  (request: Request, ...context: ContextArgument<Context>): Promise<Response>;
+  readonly verify: (
+    token: string,
+    check: { readonly owner: string }
+  ) => Promise<VerifiedUpload>;
+  readonly url: (
+    key: string,
+    options?: { readonly expiresIn?: number | undefined }
+  ) => Promise<string>;
+}
 
 const minimumSecretBytes = 32;
 
 const grantLifetime = 24 * 60 * 60 * 1000;
 
 const urlLifetime = 15 * 60;
+
+const readLifetime = 60 * 60;
+
+const maxReadLifetime = 7 * 24 * 60 * 60;
 
 const s3Keys = Schema.Struct({
   accessKeyId: Schema.NonEmptyString,
@@ -156,11 +177,28 @@ const decodeAuthorization = Schema.decodeUnknownResult(
     Schema.Struct({ deny: Schema.String }),
     Schema.Struct({
       key: Schema.declare(isKeyFunction, { expected: "a function" }),
+      owner: Schema.NonEmptyString,
     }),
   ])
 );
 
 const decodeKey = Schema.decodeUnknownResult(objectKey);
+
+const decodeReadOptions = Schema.decodeUnknownResult(
+  Schema.Struct({
+    expiresIn: Schema.optional(
+      Schema.Finite.check(
+        Schema.makeFilter(
+          (seconds: number) =>
+            (Number.isInteger(seconds) &&
+              seconds >= 1 &&
+              seconds <= maxReadLifetime) ||
+            `expiresIn is ${seconds}, and url takes a whole number of seconds from 1 to ${maxReadLifetime} (7 days), such as 3600 for an hour.`
+        )
+      )
+    ),
+  })
+);
 
 class Refusal extends Data.TaggedError("Refusal")<{
   readonly status: number;
@@ -294,8 +332,13 @@ export const s3Handler = <Input = undefined, Context = undefined>(
   );
 
   const { bucket, secret } = parsed;
-  const scope = bucket.endpoint.href;
   const restrictions = restrictionsOf(parsed);
+
+  const scope = JSON.stringify([
+    bucket.endpoint.href,
+    restrictions.accept.toSorted(Order.String),
+    parsed.maxSize ?? null,
+  ]);
 
   const { credentials } = options.bucket;
 
@@ -349,6 +392,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
 
   const grantFile = Effect.fnUntraced(function* grantFile(
     keyOf: (file: FileClaim) => string,
+    owner: string,
     file: FileClaim,
     now: number
   ) {
@@ -364,6 +408,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
     const grant: Grant = {
       expires: now + grantLifetime,
       key: key.success,
+      owner,
       partSize: partSizeOf(file.size),
       size: file.size,
       type:
@@ -401,7 +446,7 @@ export const s3Handler = <Input = undefined, Context = undefined>(
 
     if (Result.isFailure(authorization)) {
       return yield* misuse(
-        "authorize must return { key } with a function that names each file's object, or { deny } with the message to show."
+        "authorize must return { owner, key }, with the id of the user who uploads as owner and a function that names each file's object as key, or { deny } with the message to show."
       );
     }
 
@@ -409,11 +454,11 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       return yield* refuse(403, "forbidden", authorization.success.deny);
     }
 
-    const { key } = authorization.success;
+    const { key, owner } = authorization.success;
     const now = yield* Clock.currentTimeMillis;
 
     const granted = yield* Effect.all(
-      files.map((file) => grantFile(key, file, now))
+      files.map((file) => grantFile(key, owner, file, now))
     );
 
     return { files: granted };
@@ -523,7 +568,36 @@ export const s3Handler = <Input = undefined, Context = undefined>(
       : yield* sign(yield* decodeSign(body).pipe(unreadable));
   });
 
-  return (request, ...rest) =>
+  const signedUrl = Effect.fnUntraced(function* signedUrl(
+    key: string,
+    reading: { readonly expiresIn?: number | undefined } = {}
+  ) {
+    const named = decodeKey(key);
+
+    if (Result.isFailure(named)) {
+      return yield* misuse(
+        `url got the key ${JSON.stringify(key)}. Pass a non-empty object key without . or .. segments, such as the key verify answered.`
+      );
+    }
+
+    const read = decodeReadOptions(reading);
+
+    if (Result.isFailure(read)) {
+      return yield* misuse(
+        `url options are not valid: ${read.failure.message}`
+      );
+    }
+
+    const url = yield* presign(yield* signingKey, {
+      expiresIn: read.success.expiresIn ?? readLifetime,
+      method: "GET",
+      url: objectUrl(bucket.endpoint, named.success),
+    });
+
+    return url.href;
+  });
+
+  const route = (request: Request, ...rest: ContextArgument<Context>) =>
     Effect.runPromise(
       handle(
         request,
@@ -537,4 +611,21 @@ export const s3Handler = <Input = undefined, Context = undefined>(
         )
       )
     );
+
+  return Object.assign(route, {
+    url: (key: string, reading?: { readonly expiresIn?: number | undefined }) =>
+      Effect.runPromise(signedUrl(key, reading)),
+    verify: (token: string, check: { readonly owner: string }) =>
+      Effect.runPromise(
+        verifyUpload(
+          { endpoint: bucket.endpoint, scope, secret, signingKey },
+          token,
+          check
+        ).pipe(
+          Effect.catchTag("Unverified", ({ code, message }) =>
+            Effect.fail(new UploadRefusedError(code, message))
+          )
+        )
+      ),
+  });
 };

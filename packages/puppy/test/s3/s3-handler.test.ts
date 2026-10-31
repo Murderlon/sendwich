@@ -14,7 +14,7 @@ import { sign } from "./backend.js";
 const minio = "http://localhost:9002/puppy";
 
 const handler = s3Handler({
-  authorize: () => ({ key: (file) => `server/${file.name}` }),
+  authorize: () => ({ key: (file) => `server/${file.name}`, owner: "user-1" }),
   bucket: {
     credentials: {
       accessKeyId: "puppyminio",

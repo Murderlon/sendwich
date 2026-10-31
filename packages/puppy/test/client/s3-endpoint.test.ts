@@ -106,7 +106,10 @@ describe("s3Upload with endpoint", () => {
     () =>
       Effect.gen(function* uploadThroughRoute() {
         const seen = serve(
-          routeFor(() => ({ key: (file) => `avatars/user-1/${file.name}` }))
+          routeFor(() => ({
+            key: (file) => `avatars/user-1/${file.name}`,
+            owner: "user-1",
+          }))
         );
 
         const outcome = yield* run(s3Upload({ endpoint: app }).upload, [
@@ -187,7 +190,10 @@ describe("s3Upload with endpoint", () => {
     "opens a multipart upload through the route, and resumes it under the same grant after S3 fails a part",
     () =>
       Effect.gen(function* resume() {
-        const route = routeFor(() => ({ key: () => "videos/v.bin" }));
+        const route = routeFor(() => ({
+          key: () => "videos/v.bin",
+          owner: "user-1",
+        }));
 
         const seen = serve(route, (request, url) =>
           url.searchParams.get("partNumber") === "2" &&
@@ -226,7 +232,11 @@ describe("s3Upload with endpoint", () => {
     "fails forbidden when the route refuses the grant, and starts over with a new grant on retry",
     () =>
       Effect.gen(function* refusedGrant() {
-        const route = routeFor(() => ({ key: () => "notes/a.txt" }));
+        const route = routeFor(() => ({
+          key: () => "notes/a.txt",
+          owner: "user-1",
+        }));
+
         let refusals = 1;
 
         const seen = serve((request) =>

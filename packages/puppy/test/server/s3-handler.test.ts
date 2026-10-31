@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import type { FileClaim, S3HandlerOptions, UploadBatch } from "puppy/server";
-import { s3Handler } from "puppy/server";
+import { s3Handler, UploadRefusedError } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
 import type { EndpointRequest } from "../../src/protocol/endpoint.js";
@@ -33,7 +33,10 @@ const avatars = (
 ) =>
   s3Handler({
     accept: ["image/*"],
-    authorize: () => ({ key: (file) => `avatars/user-1/${file.name}` }),
+    authorize: () => ({
+      key: (file) => `avatars/user-1/${file.name}`,
+      owner: "user-1",
+    }),
     bucket,
     maxFiles: 2,
     maxSize: "1MB",
@@ -44,7 +47,7 @@ const avatars = (
 type Body = EndpointRequest | { readonly raw: string };
 
 const unlimited = s3Handler({
-  authorize: () => ({ key: (file) => `files/${file.name}` }),
+  authorize: () => ({ key: (file) => `files/${file.name}`, owner: "user-1" }),
   bucket,
   secret,
 });
@@ -63,13 +66,16 @@ const answer = (response: Response) =>
 const post = (handler: (request: Request) => Promise<Response>, body: Body) =>
   Effect.promise(() => handler(requestOf(body))).pipe(Effect.flatMap(answer));
 
-const thrown = (handler: (request: Request) => Promise<Response>, body: Body) =>
-  Effect.promise(() => handler(requestOf(body))).pipe(
+const settled = <A>(promise: () => Promise<A>) =>
+  Effect.promise(promise).pipe(
     Effect.exit,
     Effect.map((exit) =>
       Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
     )
   );
+
+const thrown = (handler: (request: Request) => Promise<Response>, body: Body) =>
+  settled(() => handler(requestOf(body)));
 
 const grantOf = Effect.fnUntraced(function* grantOf(
   handler: (request: Request) => Promise<Response>,
@@ -88,11 +94,16 @@ const grantOf = Effect.fnUntraced(function* grantOf(
 
 const s3Calls: string[] = [];
 
-const s3Creates = (reply: () => Response) => {
+const s3Urls: URL[] = [];
+
+const s3Replies = (reply: () => Response) => {
   s3Calls.length = 0;
+  s3Urls.length = 0;
 
   vi.stubGlobal("fetch", (input: URL, init: RequestInit) => {
     const url = new URL(input);
+
+    s3Urls.push(url);
     const type = new Headers(init.headers).get("content-type") ?? "";
 
     s3Calls.push(
@@ -114,7 +125,7 @@ const openedOf = Effect.fnUntraced(function* openedOf(
 ) {
   const grant = yield* grantOf(handler, file);
 
-  s3Creates(created);
+  s3Replies(created);
 
   const { json } = yield* post(handler, { grant, type: "open" });
 
@@ -163,6 +174,7 @@ describe("s3Handler start", () => {
         const authorize = vi.fn(
           (_batch: UploadBatch<undefined>, _context: undefined) => ({
             key: (file: FileClaim) => `avatars/user-1/${file.name}`,
+            owner: "user-1",
           })
         );
 
@@ -246,7 +258,10 @@ describe("s3Handler start", () => {
         authorize: (_batch, locals: { readonly user: string | null }) =>
           locals.user === null
             ? { deny: "Please sign in" }
-            : { key: () => `avatars/${locals.user}/me.png` },
+            : {
+                key: () => `avatars/${locals.user}/me.png`,
+                owner: locals.user,
+              },
         bucket,
         secret,
       });
@@ -273,6 +288,7 @@ describe("s3Handler start", () => {
         const authorize = vi.fn(
           ({ input }: { readonly input: { readonly projectId: number } }) => ({
             key: () => `projects/${input.projectId}/file`,
+            owner: "user-1",
           })
         );
 
@@ -346,7 +362,7 @@ describe("s3Handler start", () => {
     },
   ])("refuses $name with 400 before authorize runs", ({ files, json }) =>
     Effect.gen(function* refuseFiles() {
-      const authorize = vi.fn(() => ({ key: () => "never" }));
+      const authorize = vi.fn(() => ({ key: () => "never", owner: "user-1" }));
 
       expect(
         yield* post(avatars({ authorize }), { files, type: "start" })
@@ -384,7 +400,7 @@ describe("s3Handler start", () => {
   ])("throws a TypeError when the key function returns $name", ({ key }) =>
     Effect.gen(function* badKey() {
       const failure = yield* thrown(
-        avatars({ authorize: () => ({ key: () => key }) }),
+        avatars({ authorize: () => ({ key: () => key, owner: "user-1" }) }),
         { files: [photo], type: "start" }
       );
 
@@ -631,7 +647,7 @@ describe("s3Handler open", () => {
         const handler = avatars();
         const grant = yield* grantOf(handler);
 
-        s3Creates(created);
+        s3Replies(created);
 
         const { json, status } = yield* post(handler, { grant, type: "open" });
 
@@ -681,7 +697,7 @@ describe("s3Handler open", () => {
       const handler = avatars();
       const grant = yield* grantOf(handler);
 
-      s3Creates(
+      s3Replies(
         () =>
           new Response("<Error><Code>AccessDenied</Code></Error>", {
             status: 403,
@@ -890,23 +906,370 @@ describe("s3Handler options", () => {
     );
   });
 
+  it.effect.each([
+    { name: "neither key nor deny", returned: { allow: true } },
+    { name: "a key without an owner", returned: { key: () => "a" } },
+    { name: "an empty owner", returned: { key: () => "a", owner: "" } },
+  ])("throws a TypeError when authorize returns $name", ({ returned }) =>
+    Effect.gen(function* badAuthorization() {
+      const handler = avatars({
+        // SAFETY: the test sends the shape a JavaScript caller could return.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an invalid authorize answer
+        authorize: () => returned as never,
+      });
+
+      expect(
+        yield* thrown(handler, { files: [photo], type: "start" })
+      ).toStrictEqual(
+        new TypeError(
+          "puppy s3Handler: authorize must return { owner, key }, with the id of the user who uploads as owner and a function that names each file's object as key, or { deny } with the message to show."
+        )
+      );
+    })
+  );
+});
+
+const stored =
+  (headers: Readonly<Record<string, string>>, status = 200) =>
+  () =>
+    new Response(null, { headers, status });
+
+const pngObject = stored({
+  "content-length": "10",
+  "content-type": "image/png",
+});
+
+const verified = (
+  handler: ReturnType<typeof avatars>,
+  token: string,
+  owner = "user-1"
+) => settled(() => handler.verify(token, { owner }));
+
+const invalidToken = new UploadRefusedError(
+  "forbidden",
+  "The upload token is not valid for this route. Send the token s3Upload answered for a file uploaded through this route."
+);
+
+describe("s3Handler verify", () => {
   it.effect(
-    "throws a TypeError when authorize returns neither key nor deny",
+    "answers the granted key, size and type once one HEAD finds that object at S3",
     () =>
-      Effect.gen(function* badAuthorization() {
-        const handler = avatars({
-          // SAFETY: the test sends the shape a JavaScript caller could return.
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an invalid authorize answer
-          authorize: () => ({ allow: true }) as never,
+      Effect.gen(function* verifyUpload() {
+        const handler = avatars();
+        const token = yield* grantOf(handler);
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(handler, token)).toStrictEqual({
+          key: "avatars/user-1/me.png",
+          size: 10,
+          type: "image/png",
         });
+        expect(s3Calls).toStrictEqual(["HEAD /avatars/user-1/me.png?  host"]);
+        expect(s3Urls[0]?.searchParams.get("X-Amz-Expires")).toBe("60");
+      })
+  );
+
+  it.effect("takes a token from a route with the same per-file rules", () =>
+    Effect.gen(function* sameRules() {
+      const token = yield* grantOf(avatars());
+
+      s3Replies(pngObject);
+
+      expect(yield* verified(avatars({ maxFiles: 1 }), token)).toStrictEqual({
+        key: "avatars/user-1/me.png",
+        size: 10,
+        type: "image/png",
+      });
+    })
+  );
+
+  it.effect(
+    "takes a token from a route that lists the same accept in another order",
+    () =>
+      Effect.gen(function* reordered() {
+        const token = yield* grantOf(
+          avatars({ accept: ["image/webp", "image/png"] })
+        );
+
+        s3Replies(pngObject);
 
         expect(
-          yield* thrown(handler, { files: [photo], type: "start" })
-        ).toStrictEqual(
+          yield* verified(
+            avatars({ accept: ["image/png", "image/webp"] }),
+            token
+          )
+        ).toStrictEqual({
+          key: "avatars/user-1/me.png",
+          size: 10,
+          type: "image/png",
+        });
+      })
+  );
+
+  it.effect.each([
+    {
+      name: "a token whose payload was edited",
+      tamper: (token: string) =>
+        `${token.slice(0, 4)}${token[4] === "x" ? "y" : "x"}${token.slice(5)}`,
+    },
+    { name: "a value that is no token", tamper: () => "not-a-token" },
+  ])("refuses $name as forbidden, without asking S3", ({ tamper }) =>
+    Effect.gen(function* forged() {
+      const handler = avatars();
+      const token = yield* grantOf(handler);
+
+      s3Replies(pngObject);
+
+      expect(yield* verified(handler, tamper(token))).toStrictEqual(
+        invalidToken
+      );
+      expect(s3Calls).toStrictEqual([]);
+    })
+  );
+
+  it.effect.each([
+    { name: "an empty string", token: "" },
+    { name: "no string", token: undefined },
+  ])("refuses $name as a missing token", ({ token }) =>
+    Effect.gen(function* missing() {
+      expect(
+        // SAFETY: the test sends what a request body without a token parses to.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the token comes from an untyped request body
+        yield* verified(avatars(), token as never)
+      ).toStrictEqual(
+        new UploadRefusedError(
+          "forbidden",
+          "The upload token is missing. Send the token from the result of s3Upload to save the upload."
+        )
+      );
+    })
+  );
+
+  it.effect.each([
+    { name: "another accept list", overrides: { accept: ["image/png"] } },
+    { name: "another maxSize", overrides: { maxSize: "2MB" as const } },
+  ])(
+    "refuses a token sealed by a route with $name as forbidden",
+    ({ overrides }) =>
+      Effect.gen(function* otherRules() {
+        const token = yield* grantOf(avatars(overrides));
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(avatars(), token)).toStrictEqual(invalidToken);
+      })
+  );
+
+  it.effect.each(["sign", "open"] as const)(
+    "refuses to %s with a grant from a route with other rules",
+    (type) =>
+      Effect.gen(function* otherRulesSign() {
+        const grant = yield* grantOf(avatars({ maxSize: "2MB" }));
+
+        s3Replies(created);
+
+        expect(
+          yield* post(
+            avatars(),
+            type === "open"
+              ? { grant, type }
+              : { grant, operation: "putObject", type }
+          )
+        ).toStrictEqual({
+          json: {
+            code: "forbidden",
+            message:
+              "The upload grant is not valid for this route. Retry the file to start the upload again.",
+          },
+          status: 403,
+        });
+      })
+  );
+
+  it.effect("refuses a token for another owner as forbidden", () =>
+    Effect.gen(function* otherOwner() {
+      const handler = avatars();
+      const token = yield* grantOf(handler);
+
+      s3Replies(pngObject);
+
+      expect(yield* verified(handler, token, "user-2")).toStrictEqual(
+        new UploadRefusedError(
+          "forbidden",
+          "The upload belongs to another user. Upload the file again as the user who saves it."
+        )
+      );
+      expect(s3Calls).toStrictEqual([]);
+    })
+  );
+
+  it.effect(
+    "refuses a token 24 hours after the upload started as expired",
+    () =>
+      Effect.gen(function* expiredToken() {
+        yield* fakeTime;
+
+        const handler = avatars();
+        const token = yield* grantOf(handler);
+
+        s3Replies(pngObject);
+        yield* advance(24 * 60 * 60 * 1000);
+
+        expect(yield* verified(handler, token)).toStrictEqual(
+          new UploadRefusedError(
+            "expired",
+            "The upload token expired 24 hours after the upload started. Upload the file again."
+          )
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("answers not_found while S3 holds no object at the key", () =>
+    Effect.gen(function* unfinished() {
+      const handler = avatars();
+      const token = yield* grantOf(handler);
+
+      s3Replies(stored({}, 404));
+
+      expect(yield* verified(handler, token)).toStrictEqual(
+        new UploadRefusedError(
+          "not_found",
+          "S3 has no object at avatars/user-1/me.png, so the upload has not finished. Save the upload once the file is complete, or upload it again."
+        )
+      );
+    })
+  );
+
+  it.effect.each([
+    {
+      headers: { "content-length": "11", "content-type": "image/png" },
+      held: "11 bytes of image/png",
+    },
+    {
+      headers: { "content-length": "10", "content-type": "image/jpeg" },
+      held: "10 bytes of image/jpeg",
+    },
+  ])("answers conflict when S3 holds $held at the key", ({ headers, held }) =>
+    Effect.gen(function* replaced() {
+      const handler = avatars();
+      const token = yield* grantOf(handler);
+
+      s3Replies(stored(headers));
+
+      expect(yield* verified(handler, token)).toStrictEqual(
+        new UploadRefusedError(
+          "conflict",
+          `The object at avatars/user-1/me.png holds ${held}, and the upload was granted 10 bytes of image/png, so another upload replaced it. Upload the file again.`
+        )
+      );
+    })
+  );
+
+  it.effect(
+    "rejects with an Error that names the permissions when S3 answers 403",
+    () =>
+      Effect.gen(function* denied() {
+        const handler = avatars();
+        const token = yield* grantOf(handler);
+
+        s3Replies(stored({}, 403));
+
+        expect(yield* verified(handler, token)).toMatchObject({
+          message:
+            "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+        });
+      })
+  );
+
+  it.effect("throws a TypeError when the owner to check is empty", () =>
+    Effect.gen(function* emptyOwner() {
+      const handler = avatars();
+      const token = yield* grantOf(handler);
+
+      expect(yield* verified(handler, token, "")).toStrictEqual(
+        new TypeError(
+          "puppy s3Handler: verify needs { owner }, a non-empty string that names the user who saves the upload, as authorize returned it."
+        )
+      );
+    })
+  );
+});
+
+const readUrl = (
+  key: string,
+  reading?: { readonly expiresIn?: number | undefined }
+) =>
+  Effect.promise(() => avatars().url(key, reading)).pipe(
+    Effect.map((url) => {
+      const signed = new URL(url);
+
+      return {
+        expires: signed.searchParams.get("X-Amz-Expires"),
+        object: `${signed.origin}${signed.pathname}`,
+        signedHeaders: signed.searchParams.get("X-Amz-SignedHeaders"),
+      };
+    })
+  );
+
+const unreadable = (key: string, reading?: { readonly expiresIn?: number }) =>
+  settled(() => avatars().url(key, reading));
+
+describe("s3Handler url", () => {
+  it.effect(
+    "presigns a GET of the key in the route's bucket for an hour, and sends no request",
+    () =>
+      Effect.gen(function* hourUrl() {
+        s3Replies(pngObject);
+
+        expect(yield* readUrl("avatars/user-1/me.png")).toStrictEqual({
+          expires: "3600",
+          object: `${bucket.endpoint}/avatars/user-1/me.png`,
+          signedHeaders: "host",
+        });
+        expect(s3Calls).toStrictEqual([]);
+      })
+  );
+
+  it.effect("presigns for an hour when expiresIn is undefined", () =>
+    Effect.gen(function* undefinedUrl() {
+      expect(yield* readUrl("a.png", { expiresIn: undefined })).toStrictEqual({
+        expires: "3600",
+        object: `${bucket.endpoint}/a.png`,
+        signedHeaders: "host",
+      });
+    })
+  );
+
+  it.effect("presigns for the expiresIn it is given", () =>
+    Effect.gen(function* weekUrl() {
+      expect(yield* readUrl("a.png", { expiresIn: 604_800 })).toStrictEqual({
+        expires: "604800",
+        object: `${bucket.endpoint}/a.png`,
+        signedHeaders: "host",
+      });
+    })
+  );
+
+  it.effect.each([0, 1.5, 604_801])(
+    "throws a TypeError for an expiresIn of %s",
+    (expiresIn) =>
+      Effect.gen(function* badLifetime() {
+        expect(yield* unreadable("a.png", { expiresIn })).toStrictEqual(
           new TypeError(
-            "puppy s3Handler: authorize must return { key } with a function that names each file's object, or { deny } with the message to show."
+            `puppy s3Handler: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
           )
         );
       })
+  );
+
+  it.effect("throws a TypeError for a key with a .. segment", () =>
+    Effect.gen(function* badKey() {
+      expect(yield* unreadable("avatars/../secrets")).toStrictEqual(
+        new TypeError(
+          'puppy s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key without . or .. segments, such as the key verify answered.'
+        )
+      );
+    })
   );
 });

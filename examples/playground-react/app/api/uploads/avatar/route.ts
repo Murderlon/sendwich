@@ -15,6 +15,7 @@ const avatarUploads = s3Handler({
 
     return {
       key: () => `avatars/${user.id}/${crypto.randomUUID()}`,
+      owner: user.id,
     };
   },
   bucket,

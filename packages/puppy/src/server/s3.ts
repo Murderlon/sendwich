@@ -46,3 +46,37 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
 
   return uploadId.value;
 });
+
+export const headObject = Effect.fnUntraced(function* headObject(
+  url: URL,
+  key: string
+) {
+  const reply = yield* Effect.tryPromise({
+    catch: (cause) =>
+      new S3Failure({
+        cause,
+        message: `puppy s3Handler could not reach S3 at ${url.origin} to check the object at ${key}. Check bucket.endpoint.`,
+      }),
+    try: () =>
+      // @effect-diagnostics-next-line globalFetchInEffect:off -- verify reads the stored size and type from S3 itself, through the platform fetch, rather than from what the browser reports
+      fetch(url, { method: "HEAD" }),
+  }).pipe(Effect.orDie);
+
+  if (reply.status === 404) {
+    return Option.none();
+  }
+
+  if (reply.status !== 200) {
+    return yield* Effect.die(
+      new S3Failure({
+        cause: reply.status,
+        message: `puppy s3Handler could not check the object at ${key}: S3 answered ${reply.status}. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.`,
+      })
+    );
+  }
+
+  return Option.some({
+    length: reply.headers.get("content-length"),
+    type: reply.headers.get("content-type"),
+  });
+});

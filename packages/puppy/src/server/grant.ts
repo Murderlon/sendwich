@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 export interface Grant {
   readonly key: string;
+  readonly owner: string;
   readonly size: number;
   readonly type: string;
   readonly partSize: number;
@@ -19,6 +20,7 @@ const grantJson = Schema.fromJsonString(
   Schema.Struct({
     expires: Schema.Int,
     key: Schema.NonEmptyString,
+    owner: Schema.NonEmptyString,
     partSize: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     type: Schema.String,

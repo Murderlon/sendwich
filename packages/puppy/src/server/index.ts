@@ -1,5 +1,7 @@
 export { s3Handler } from "./s3-handler.js";
 
+export { UploadRefusedError } from "./upload-refused.js";
+
 export type {
   Authorization,
   S3Bucket,
@@ -8,6 +10,8 @@ export type {
   S3Keys,
   UploadBatch,
 } from "./s3-handler.js";
+
+export type { VerifiedUpload } from "./verify.js";
 
 export type { FileClaim, Size } from "#protocol";
 

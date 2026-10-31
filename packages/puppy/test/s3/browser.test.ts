@@ -125,7 +125,10 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
       ({ multipart, name, size }) =>
         Effect.gen(function* uploadThroughRoute() {
           const route = s3Handler({
-            authorize: () => ({ key: (file) => `routed/${file.name}` }),
+            authorize: () => ({
+              key: (file) => `routed/${file.name}`,
+              owner: "user-1",
+            }),
             bucket: {
               credentials: {
                 accessKeyId: credentials.accessKeyId,

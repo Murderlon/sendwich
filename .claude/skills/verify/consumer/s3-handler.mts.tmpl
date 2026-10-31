@@ -33,7 +33,7 @@ const route = s3Handler({
     console.log(`authorize ${files.map(({ name, type }) => `${name} ${type}`).join(", ")}`);
     return values.deny
       ? { deny: "Sign in to upload." }
-      : { key: (file) => `verify-handler/${file.name}` };
+      : { key: (file) => `verify-handler/${file.name}`, owner: "verify-user" };
   },
   bucket: {
     credentials: {
