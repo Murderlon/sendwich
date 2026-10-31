@@ -43,7 +43,7 @@ puppy has no server piece for `httpUpload`. The receiver is your backend, in any
 
 ## Upload to S3
 
-`s3Handler` runs in your app's backend as one `POST` route. It checks each batch against your rules, asks your `authorize` function who may upload and under which key, and presigns every S3 request the browser then makes. It stores nothing. It sends S3 two kinds of request itself: one to create each multipart upload, and one `HEAD` each time `verify` checks a finished upload. It runs on serverless and edge runtimes.
+`s3Handler` runs in your app's backend as one `POST` route. It checks each batch against your rules, asks your `authorize` function who may upload and under which key, and presigns every S3 request the browser then makes. When S3 has the bytes, the route checks the object and calls your `onUploaded` function, which records it. It stores nothing itself. It sends S3 two kinds of request: one to create each multipart upload, and one `HEAD` each time it checks a finished upload. It runs on serverless and edge runtimes.
 
 Put the rules in a module both sides import:
 
@@ -55,13 +55,14 @@ export const avatarRules = {
 } as const;
 ```
 
-Build the handler in a module of its own, so the route and the endpoint that saves the upload share it:
+Build the handler in a module of its own, so the route can mount it and the client can import its type:
 
 ```ts
 import { s3Handler } from "puppy/server";
 
 export const avatars = s3Handler({
   ...avatarRules,
+  name: "avatars",
   bucket: {
     endpoint: "https://my-bucket.s3.eu-west-1.amazonaws.com",
     region: "eu-west-1",
@@ -79,6 +80,10 @@ export const avatars = s3Handler({
       key: () => `avatars/${user.id}/${crypto.randomUUID()}`,
     };
   },
+  onUploaded: async ({ object, owner, url }) => {
+    await db.users.update(owner, { avatar: object.key });
+    return { url: await url(object.key) };
+  },
 });
 ```
 
@@ -88,19 +93,57 @@ Mount the route. This one is a Next route handler:
 export const POST = (request: Request) => avatars(request);
 ```
 
-Point `s3Upload` at it:
+Point `s3Upload` at it, and pass the handler's type. A type-only import ships no server code to the browser:
 
 ```ts
 import { s3Upload } from "puppy/client";
 
-const avatar = s3Upload({ ...avatarRules, endpoint: "/api/uploads/avatar" });
+import type { avatars } from "./avatar-uploads";
+
+export const avatar = s3Upload<typeof avatars>({
+  ...avatarRules,
+  endpoint: "/api/uploads/avatar",
+});
+```
+
+Each complete file then carries what `onUploaded` returned as `result.data`, typed from the hook:
+
+```tsx
+if (file?.status === "complete") {
+  return <img src={file.result.data.url} alt="" />;
+}
 ```
 
 `authorize` runs once per batch with the files' names, sizes and types, the batch `input`, and the `Request`. It returns `{ owner, key }` or `{ deny }`. `owner` names the user who uploads, such as their id, and `key` is a function that names each file's object. `deny` is the message the browser shows as a `forbidden` error. Anything `authorize` throws reaches your framework unchanged. A route that gets its session from the framework passes it as the handler's second argument, and `authorize` receives it as its second argument. In SvelteKit that is `({ request, locals }) => avatars(request, locals)`. In Nuxt, pass what your server middleware put on `event.context`.
 
-`input` takes a Standard Schema, such as a Zod, Valibot or Effect schema. The route parses `input` with it before `authorize` runs and refuses input that does not match with `bad_input`.
+`input` takes a Standard Schema, such as a Zod, Valibot or Effect schema. The route parses `input` with it before `authorize` runs and refuses input that does not match with `bad_input`. `authorize` receives the parsed value, and `s3Upload<typeof avatars>` takes the input the schema accepts before it parses. A field that parses a number from a string takes a string in the browser.
+
+`name` names the route, such as `"avatars"`. Give each route its own. The route seals its name into every grant, so a grant from one route never runs the `onUploaded` of another or passes its `verify`.
 
 `secret` signs the grants the route hands out. Use at least 32 random bytes, such as the output of `openssl rand -base64 32`. `bucket.endpoint` is the bucket's own URL, either its virtual-hosted name or the service URL with the bucket as the first path segment. `credentials` may also be a function, which the route calls before each signature, for credentials that rotate.
+
+### Record each upload in onUploaded
+
+`onUploaded` runs once S3 holds a file's bytes. The browser asks the route to confirm the file. The route checks the grant, sends S3 one `HEAD` request for the key, and calls `onUploaded` only when the stored object has the size and type of the grant. The hook receives:
+
+- `object`: the stored `{ key, size, type }`.
+- `owner`: the `owner` that `authorize` returned for the batch, read from the grant.
+- `request`: the confirming `Request`.
+- `url`: the handler's `url` function, described in [Read a private object](#read-a-private-object). Call this one inside the hook. A handler that calls its own `url` in its initializer fails to typecheck with TS7022.
+
+The handler's second argument reaches the hook as its second argument, as it reaches `authorize`. The route answers what the hook returns, so return a value that `JSON.stringify` keeps: plain objects, arrays, strings, numbers, booleans and `null`. `result.data` has the type of that JSON, so a `Date` the hook returns is a string in the browser. A route without `onUploaded` sends no confirm request, and its files resolve to `{ key, token }`.
+
+Write the hook so that a second call with the same `object.key` changes nothing, for example an upsert keyed on the key. The browser keeps the file's grant for 24 hours and can send the confirm request again with it, after a lost answer or on purpose.
+
+The hook does not run when the browser closes after S3 stores the bytes and before it confirms them. Such an object stays in the bucket with no record. Delete those objects with a job that lists the prefix and compares it with your records.
+
+In a form, the upload finishes before the form is submitted. Have the hook insert a file row that no record owns yet and return its id. The form submits the id, and the form's handler attaches the row.
+
+When the route refuses to confirm a file, the browser acts on the refusal:
+
+- An invalid or expired grant answers `403 forbidden`. The file fails, and `retry` starts it over with a new grant.
+- S3 holds no object, or another size or type, at the key. The file fails with the retryable `server` code, and the next attempt starts it over with a new grant.
+- `onUploaded` throws. The route's promise rejects with that error, so your framework logs it and answers 500. The file fails with the retryable `server` code, and the next attempt sends only the confirm request, not the bytes.
 
 ### What the route enforces
 
@@ -110,44 +153,29 @@ The signed type is the file's media type without parameters, when `accept` names
 
 Until its grant expires, the browser that holds it can upload to the granted key again, with the same size and type. Copy an object to its final key before you process it, or wait for the grant to expire.
 
-### Confirm an upload before you save it
+### Verify a token without a hook
 
-Through an `s3Handler` route, each complete file resolves to `{ key, token }`. The token is the file's grant. Do not save a key that the browser sends. Send the token to the endpoint that saves the record, and pass it to `verify` there:
+Each file uploaded through an `s3Handler` route also resolves to a `token`, which is the file's grant. Use `verify` when the code that saves the record is not the route. For example, a form submits the token with its other fields, or the route's server checks tokens for a backend in another language. Do not save a key that the browser sends. Pass the token to `verify` where you save:
 
 ```ts
-import { UploadRefusedError } from "puppy/server";
-
-import { avatars } from "../lib/avatar-uploads";
-
-export const POST = async (request: Request) => {
-  const user = await currentUser();
-  if (!user) return Response.json({ message: "Sign in." }, { status: 401 });
-  const { token } = await request.json();
-  try {
-    const upload = await avatars.verify(token, { owner: user.id });
-    await db.users.update(user.id, { avatar: upload.key });
-    return Response.json({ url: await avatars.url(upload.key) });
-  } catch (error) {
-    if (!(error instanceof UploadRefusedError)) throw error;
-    return Response.json({ message: error.message }, { status: 409 });
-  }
-};
+const upload = await avatars.verify(token, { owner: user.id });
+await db.users.update(user.id, { avatar: upload.key });
 ```
 
 `verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type }` when the stored object has the size and type of the grant. Otherwise it rejects with an `UploadRefusedError`, whose `message` says what to do next and whose `code` is one of these:
 
 | `code` | When |
 | --- | --- |
-| `forbidden` | The token is missing, edited, or sealed by a route with other rules, or it belongs to another owner. |
+| `forbidden` | The token is missing, edited, or sealed by another route, or it belongs to another owner. |
 | `expired` | The upload started more than 24 hours ago. |
 | `not_found` | S3 has no object at the key, so the upload has not finished. |
 | `conflict` | The object at the key has another size or type, because a later upload replaced it. |
 
 Any other answer from S3 rejects with an `Error` that names the status. An empty `owner` throws a `TypeError`.
 
-A token works at every route with the same `accept` and `maxSize` over the same bucket and `secret`. A route with other rules refuses it.
+Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
-`verify` checks the object at the moment it runs. It does not end the browser's right to upload to the key again until the grant expires, as the section before this one describes. An upload that nobody saves stays in the bucket. Delete those objects with an S3 lifecycle rule.
+`verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with an S3 lifecycle rule.
 
 ### Read a private object
 
@@ -159,7 +187,7 @@ A token works at every route with the same `accept` and `maxSize` over the same 
 
 `expiresIn` is a whole number of seconds from 1 to 604800 (7 days). The default is 3600. `url` sends no request. It signs any key in the bucket, so check that the reader may see the object before you call it.
 
-The route's credentials need `s3:PutObject` to write. `verify` and `url` also need `s3:GetObject`. Give them `s3:ListBucket` as well, so that S3 answers `verify` with 404 rather than 403 for an object that does not exist.
+The route's credentials need `s3:PutObject` to write. `onUploaded`, `verify` and `url` also need `s3:GetObject`. Give them `s3:ListBucket` as well, so that S3 answers the `HEAD` with 404 rather than 403 for an object that does not exist.
 
 ### Sign each request yourself
 
@@ -189,9 +217,9 @@ const { completed } = await videos.upload(input.files);
 
 ### Uploads, parts and retries
 
-`s3Upload` returns the same handle as `httpUpload`. Each complete file resolves to `{ key }` with `sign`, and to `{ key, token }` with `endpoint`. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is a two-hundredth of the file, at least 5 MiB and at most 5 GiB, so a file up to 1 TiB uploads in at most 200 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
+`s3Upload` returns the same handle as `httpUpload`. Each complete file resolves to `{ key }` with `sign`, and to `{ key, token }` with `endpoint`. A route with `onUploaded` adds `data`. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is a two-hundredth of the file, at least 5 MiB and at most 5 GiB, so a file up to 1 TiB uploads in at most 200 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
 
-`s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
+`s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. A file whose bytes S3 already stored retries only the confirm request. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
 
 ### Sign in the browser
 
@@ -235,7 +263,7 @@ The browser sends every request to the bucket itself, so the bucket needs CORS r
 
 `PUT` sends a file or a part, `POST` creates and completes a multipart upload, and `DELETE` aborts one. `s3Handler` signs only `Content-Type` beside the length, which browsers set themselves. With your own `sign`, add each header your backend signs to `AllowedHeaders`. Multipart uploads read the `ETag` of every part, so they fail without `ExposeHeaders`.
 
-Add a lifecycle rule with `AbortIncompleteMultipartUpload` to the bucket. The browser cannot abort every multipart upload it starts. A tab closed mid-upload leaves one open, and so does a cancel while the create request is in flight. S3 keeps the parts of an open upload, and bills for them, until something aborts it.
+Add a lifecycle rule with `AbortIncompleteMultipartUpload` to the bucket. The browser cannot abort every multipart upload it starts. A tab closed mid-upload leaves one open, and so does a cancel while the create request is in flight. So does a `403` from an `s3Handler` route during a multipart upload: the browser forgets the refused grant, and with it the right to sign the abort. S3 keeps the parts of an open upload, and bills for them, until something aborts it.
 
 ## A stateful uploader in React
 
@@ -304,7 +332,7 @@ Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. The
 docker compose -f examples/compose.minio.yaml up -d
 ```
 
-It serves a private `playground` bucket on port 9010. Each avatar component sends the file's token to `POST /api/me/avatar`, which calls `verify` and answers a `url` that shows the image. A `signed-out=1` cookie makes the avatar routes deny.
+It serves a private `playground` bucket on port 9010. Each avatar route records the avatar in `onUploaded`, logs `saved avatar <key> for <owner>`, and answers a `url` that the component shows. A `signed-out=1` cookie makes the avatar routes deny.
 
 The `s3Upload` tests start MinIO on port 9002 with Docker Compose. `pnpm test` skips them unless you set `PUPPY_MINIO=1`. CI runs them in their own step, after the other tests:
 

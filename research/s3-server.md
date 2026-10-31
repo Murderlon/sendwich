@@ -1,6 +1,6 @@
 # The S3 route
 
-`s3Handler` (`packages/puppy/src/server/`) is puppy's one server piece. It runs in a TypeScript backend as one `POST` route, authorizes uploads to S3, and presigns them. It never receives bytes and stores nothing. It sends S3 two kinds of request itself, one to create each multipart upload and one `HEAD` per `verify`, so it runs on serverless and edge runtimes. `s3Upload({ endpoint })` (`packages/puppy/src/client/s3-upload.ts`) is its client.
+`s3Handler` (`packages/puppy/src/server/`) is puppy's one server piece. It runs in a TypeScript backend as one `POST` route, authorizes uploads to S3, and presigns them. It never receives bytes and stores nothing. It sends S3 two kinds of request itself, one to create each multipart upload and one `HEAD` per confirmed upload or `verify`, so it runs on serverless and edge runtimes. It calls the app's `onUploaded` to record each finished upload. `s3Upload({ endpoint })` (`packages/puppy/src/client/s3-upload.ts`) is its client.
 
 ## Why it exists
 
@@ -14,7 +14,7 @@ A URL presigned for `host` alone enforces neither size nor type, so most hand-wr
 
 ## Shape
 
-Three JSON messages reach one route. `#protocol` (`packages/puppy/src/protocol/endpoint.ts`) defines both, and both ends parse them with the same schemas.
+Four JSON messages reach one route. `#protocol` (`packages/puppy/src/protocol/endpoint.ts`) defines them, and both ends parse them with the same schemas.
 
 - **Start.** `{ type: "start", files: [{ name, size, type }], input? }`. The route:
   - parses each type to its bare media type;
@@ -22,11 +22,12 @@ Three JSON messages reach one route. `#protocol` (`packages/puppy/src/protocol/e
   - parses `input` with the optional Standard Schema;
   - runs `authorize` once for the batch.
 
-  `authorize` returns `{ owner, key }` or `{ deny }`. Each file gets `{ key, grant, partSize }`.
+  `authorize` returns `{ owner, key }` or `{ deny }`. Each file gets `{ key, grant, partSize }`, and the answer says `complete: true` when the route has `onUploaded`.
 - **Open.** `{ type: "open", grant }`. The route creates the multipart upload at S3 itself, with the granted content type, and answers `{ uploadId, grant }`. The new grant also names the upload id.
 - **Sign.** `{ type: "sign", grant, operation, uploadId?, partNumber? }`. The route verifies the grant and presigns one operation on the granted key, for 15 minutes or the grant's remaining life, whichever is shorter. It answers `{ url, headers }`. Parts, completion and abort need a grant that names their `uploadId`.
+- **Complete.** `{ type: "complete", grant }`, sent only when the start answer said `complete: true`, after S3 accepts the bytes. The route opens the grant, sends one `HEAD`, compares the size and type, and calls `onUploaded` with the stored object, the grant's owner, the request, and `url`. It answers `{ data }` with what the hook returned. An invalid or expired grant answers 403 `forbidden`. A missing or replaced object answers 409 `not_stored`. A route without the hook answers 400 `bad_input`.
 
-A grant is `base64url(JSON { key, owner, size, type, partSize, expires })`, a dot, and an HMAC-SHA256 over `puppy-grant-v1`, the route's scope and the payload, keyed by the route's `secret`. The scope is the bucket endpoint plus the route's per-file rules: the `accept` list, normalized and sorted, and `maxSize` in bytes. It is signed, not encrypted, so the owner must not be secret. Binding the grant to the endpoint stops a grant sealed for one bucket from signing into another. Binding it to the rules stops a grant from a lax route from passing `sign`, `open` or `verify` at a strict one. Routes with the same per-file rules over the same bucket and secret accept each other's grants. `maxFiles` is a batch rule, so it stays out of the scope.
+A grant is `base64url(JSON { key, owner, size, type, partSize, expires })`, a dot, and an HMAC-SHA256 over `puppy-grant-v1`, the route's scope and the payload, keyed by the route's `secret`. The scope is the route's `name`, the bucket endpoint, and the route's per-file rules: the `accept` list, normalized and sorted, and `maxSize` in bytes. It is signed, not encrypted, so the owner must not be secret. Binding the grant to the endpoint stops a grant sealed for one bucket from signing into another. Binding it to the rules stops a grant from a lax route from passing `sign`, `open` or `verify` at a strict one. Binding it to the name keeps one route's grant from another route's hook and `verify`. Complete never runs `authorize`, so without the name an open route's grant would run the hook of an admin-only route with the same rules over the same bucket. Routes share grants only when they share a name, a bucket and a secret, and have the same rules. `maxFiles` is a batch rule, so it stays out of the scope.
 
 The grant is how S3 enforces the upload:
 
@@ -56,27 +57,42 @@ The client's strategy seam (`packages/puppy/src/client/strategy.ts`) already mat
 - a multipart file sends the open message and keeps the grant it answers for its parts, completion and abort;
 - each file's plan signs one request at a time, so retry and multipart resume work unchanged.
 
-A held file keeps its grant across retries. When the route refuses a grant with 403, the file forgets it, and `retry(id)` starts that file over with a new start message. The signed headers the route answers override the client's own, so the browser sends the content type the grant signed.
+A held file keeps its grant across retries, and its stage: fresh, open with the parts S3 acknowledged, or stored. A stored file's next attempt sends only the complete message. When the route refuses a grant with 403, or answers `not_stored` at complete, the file forgets its grant and stage. Each attempt looks the held file up again, so the next attempt, automatic or `retry(id)`, starts that file over with a new start message. The signed headers the route answers override the client's own, so the browser sends the content type the grant signed.
 
 ## Confirming an upload
 
-S3 does not call back when an upload finishes, and the browser's report that it did proves nothing. The client therefore answers each file's start grant as `token`, and the app's backend passes it to `verify(token, { owner })` in the endpoint that saves the record. `verify` opens the grant with the route's secret and scope, compares its owner with the one the app passes, and sends S3 one `HEAD` request, presigned for 60 seconds. It answers `{ key, size, type }` when the stored object has the granted size and type. It ignores the upload id, so a multipart file's start grant works as well as the grant `open` answered.
+S3 does not call back when an upload finishes, and the browser's report that it did proves nothing. The route therefore checks the object itself before it calls `onUploaded`. The check is the one `verify` runs: open the grant with the route's secret and scope, send S3 one `HEAD` request presigned for 60 seconds, and compare the stored size and type with the grant. The owner comes from the grant, so the app passes it nowhere. The check ignores the upload id, so the client sends the start grant for a multipart file too.
 
-`verify` answers what S3 holds at the moment it runs. It does not close the window in which a grant holder can upload to the key again, so an app that processes the object still copies it to a final key first. An object that no app endpoint ever saves stays in the bucket, and only an S3 lifecycle rule removes it.
+The first design kept the route out of saving. Its premise was that the app records the upload in its own endpoint. That premise produced, for each upload kind:
 
-`url(key)` presigns a `GET` for an hour by default, so the app reads a private object without a public bucket. It signs any key in the bucket, which leaves the read check to the app.
+- a `token` on every result;
+- the owner passed twice, once from `authorize` and once to `verify`;
+- a second endpoint that called `verify` and `url`;
+- a hand-written `fetch` to it, with a hand-typed answer;
+- an effect in each component, with a ref that kept a re-render from saving twice.
+
+The playgrounds showed all five in all three frameworks. Moving the save into the route that authorized the upload deletes them. The client gets the hook's return value typed from `typeof handler`, and the component reads `file.result.data`. The value crossed JSON, so its type is the JSON round trip of the hook's return: a `Date` arrives as a string, and functions and `undefined` drop out of objects. The input type is what the route's schema accepts, not what it parses to, because the browser sends it before the route parses it.
+
+The route has no state, so it cannot tell a first complete message from a replay. The client can send complete again with the same grant until it expires, after a lost answer or on purpose. `onUploaded` must therefore be idempotent, keyed on `object.key`. A browser that closes after S3 stores the bytes never sends complete, so the hook never runs for that object. The app cleans up objects that no record names.
+
+`verify` and `token` stay for flows where the code that saves is not the route. Examples are a form that submits the token with its other fields, or a backend in another language behind the TypeScript route. `verify` answers what S3 holds at the moment it runs, and so does the check before the hook. Neither closes the window in which a grant holder can upload to the key again, so an app that processes the object still copies it to a final key first.
+
+`url(key)` presigns a `GET` for an hour by default, so the app reads a private object without a public bucket. It signs any key in the bucket, which leaves the read check to the app. The hook receives `url` as an argument, because a handler whose `onUploaded` calls its own `url` fails to typecheck with TS7022.
 
 ## Decisions and their alternatives
 
 | Alternative | Why not |
 | --- | --- |
 | A builder and router keyed by upload name, as in uploadthing | Each upload kind gets its own route file, so the framework already routes by name. uploadthing's client reads restrictions from a GET config endpoint, which puppy removed in 087f854 so the store could admit files synchronously. A rules object both sides import carries the restrictions at runtime and in types. |
+| Client helpers generated from the router's type, as uploadthing's `generateReactHelpers<typeof router>()` | The route is already one value per upload kind, so `s3Upload<typeof avatars>` reads its input and hook types with one generic. A generated helper set would add a second entry point per framework and still need the rules object for synchronous restrictions. |
+| The request path as the route's name in the scope | `verify` runs in another endpoint, such as a form's handler, with no request to the route. The name is an option, so both see the same scope. |
 | A `target` option for storages other than S3 | puppy never receives bytes, so a tus server would be the app's own. A second target can get its own function. |
 | Presign every request at start, with no grant | The route would presign up to 10,000 part URLs in one answer. Expired URLs would end long uploads, and retry could no longer resume. |
 | Run authorize on every sign, with the key the client proposes | Authorization would become a key-prefix check, and auth would run once per part. Nothing would bind the size. |
 | Derive the HMAC key from the S3 secret | Role credentials rotate, which would invalidate grants mid-upload. |
 | Sign `If-None-Match: *` so a grant writes only once | Apps that overwrite a fixed key, such as `avatars/<user id>`, could no longer replace the object. The README says instead that a grant holder can rewrite its key until the grant expires. |
-| An `onUploaded` hook in the route, called when the client reports completion | It runs before a form's record exists, so it has nothing to attach the upload to. A hook that fails after the bytes are stored needs a new uploader state. Its return value would reach the client, which needs type inference from the route to the client. Such a hook can be built later on top of `verify`. |
+| Record uploads only in an app endpoint that calls `verify`, with no hook in the route | This was the first design, and it was reversed. The objections to the hook were that it runs before a form's record exists, that a hook failing after the bytes are stored needs a new uploader state, and that its return value needs typing from route to client. A form flow has the hook insert a file row that no record owns yet and return its id. The failed-hook state is the held file's stored stage, whose retry sends only the complete message. The typing is one generic on `s3Upload`. Keeping the endpoint cost each app the five pieces listed in Confirming an upload. |
+| Deduplicate replayed complete messages in the route | The route stores nothing, so it has no record of grants it already confirmed. Marking a grant used would need a store shared by every instance. The hook is idempotent instead, keyed on `object.key`. |
 | Verify a key the client claims, by checking a key prefix and sending a `HEAD` | Its safety rests on a key convention, such as `avatars/<user id>/`, that puppy cannot enforce. The token carries the key, the owner, the size and the type under the route's signature. |
 
 ## What the route does not do

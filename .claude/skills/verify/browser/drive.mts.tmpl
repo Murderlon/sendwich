@@ -10,6 +10,8 @@ const { positionals, values } = parseArgs({
     click: { multiple: true, type: "string" },
     "click-after": { multiple: true, type: "string" },
     cookie: { multiple: true, type: "string" },
+    "fail-complete": { type: "string" },
+    "fail-times": { default: "1", type: "string" },
     list: { default: "#attachments-files", type: "string" },
     ready: { type: "string" },
     out: { default: ".", type: "string" },
@@ -48,6 +50,23 @@ const page = await context.newPage();
 
 page.on("console", (message) => say(`console ${message.type()}: ${message.text()}`));
 page.on("pageerror", (error) => say(`pageerror ${error.message}`));
+
+let failing = values["fail-complete"] === undefined ? 0 : Number(values["fail-times"]);
+
+await page.route("**/api/uploads/**", (route) => {
+  const body = route.request().postData() ?? "";
+  const operation = /"operation":"(\w+)"/u.exec(body)?.[1];
+
+  say(`route ${/"type":"(\w+)"/u.exec(body)?.[1] ?? "?"}${operation === undefined ? "" : ` ${operation}`}`);
+
+  if (failing > 0 && body.includes('"type":"complete"')) {
+    failing -= 1;
+    say(`answered complete ${values["fail-complete"]}`);
+    return route.fulfill({ body: "failed by drive.mts", status: Number(values["fail-complete"]) });
+  }
+
+  return route.continue();
+});
 await page.goto(url);
 
 if (values.ready !== undefined) {
@@ -236,7 +255,7 @@ if (action === "drop") {
   say(`accessibility tree\n${await page.locator("body").ariaSnapshot()}`);
 } else {
   say(
-    "usage: drive.mts --url <page> --out <dir> [--target <sel>] [--list <sel>] [--ready <sel>] [--wait-for <sel>] [--cookie name=value]... [--click <sel>]... [--click-after <sel>]... [--timeout-ms <n>] drop|pick|folder|paste|submit|a11y [paths]"
+    "usage: drive.mts --url <page> --out <dir> [--target <sel>] [--list <sel>] [--ready <sel>] [--wait-for <sel>] [--cookie name=value]... [--click <sel>]... [--click-after <sel>]... [--fail-complete <status> [--fail-times <n>]] [--timeout-ms <n>] drop|pick|folder|paste|submit|a11y [paths]"
   );
 }
 

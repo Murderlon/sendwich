@@ -9,7 +9,18 @@ Each playground's avatar uploads to S3 through an `s3Handler` route at `/api/upl
 cd "$S/browser" && F="$S/files"
 ```
 
-When an avatar completes, its component posts the file's token once to `POST /api/me/avatar`, which calls `verify` with the signed-in user as owner and answers `{ key, url }`. `#saved-avatar` then reads `Saved as avatars/demo-user/<uuid>` and shows an `img` whose `src` is the presigned URL. `curl -sI <src>` answers 200 with `image/webp`, and the same object without a signature answers 403. A refused save shows its message in a `role="alert"`. The cookie `signed-out=1` makes the route refuse with `Sign in to upload an avatar.`.
+After S3 stores an avatar, the client posts the complete message to the same route. Its `onUploaded` logs `saved avatar avatars/demo-user/<uuid> for demo-user` in the server log and answers `{ url }`. The file completes only with that answer. `#saved-avatar` then reads `Saved as avatars/demo-user/<uuid>` and shows an `img` whose `src` is `result.data.url`, a presigned URL. `curl -s -o /dev/null -w '%{http_code} %{content_type}' <src>` answers `200 image/webp`, and the same object without a signature answers 403. The URL is presigned for `GET`, so `curl -I` answers 403 too. The cookie `signed-out=1` makes the route refuse with `Sign in to upload an avatar.`.
+
+### Fail a completion
+
+`drive.mts` prints `route <type> [<operation>]` for each call to an `/api/uploads/` route. `--fail-complete <status>` answers the first `--fail-times` complete messages (default 1) with that status, and prints `answered complete <status>` for each. The avatar makes 3 attempts, so:
+
+- `--fail-complete 503` fails once. The automatic retry prints one more `route complete` and no `route sign`, then `#saved-avatar` appears.
+- `--fail-complete 503 --fail-times 3` fails the file. The alert reads `The s3Handler route ... answered 503. Try again later.`, and the server log has no `saved avatar` line. Add `--click-after 'button:text-is("Retry")'`: the retry prints one `route complete` and no `route sign`, and the server log gains the `saved avatar` line.
+
+```sh
+$D --out "$OUT/<fw>-complete-failed" --target <avatar-drop> --fail-complete 503 --fail-times 3 --click-after 'button:text-is("Retry")' --wait-for "#saved-avatar" drop "$F/big.png"
+```
 
 ## Svelte (SvelteKit, adapter-node)
 

@@ -43,6 +43,11 @@ const route = s3Handler({
     endpoint: values.endpoint,
     region: values.region,
   },
+  name: "verify-handler",
+  onUploaded: ({ object, owner }) => {
+    console.log(`uploaded ${object.key} ${object.size} ${object.type} ${owner}`);
+    return { owner };
+  },
   secret: "verify secret that is at least 32 bytes long",
 });
 
@@ -72,7 +77,7 @@ const files = positionals.map(
     new File([readFileSync(path)], basename(path), { type: "text/plain" })
 );
 
-const result = await s3Upload({
+const result = await s3Upload<typeof route>({
   endpoint: app,
   multipart: values.multipart,
 }).upload(files, {
