@@ -228,12 +228,6 @@ interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
   ) => MaybePromise<string | undefined>;
 }
 
-type ResultReader<Result> = (response: Response) => MaybePromise<Result>;
-
-type ResultOption<Result> = unknown extends Result
-  ? { readonly result?: ResultReader<Result> }
-  : { readonly result: ResultReader<Result> };
-
 interface MultipartBody<Meta, Input> {
   readonly body?: "multipart";
   readonly field?: string;
@@ -246,11 +240,7 @@ interface RawBody {
   readonly fields?: never;
 }
 
-export type HttpUploadOptions<Result, Meta, Input> = HttpUploadCommon<
-  Meta,
-  Input
-> &
-  ResultOption<Result> &
+export type HttpUploadOptions<Meta, Input> = HttpUploadCommon<Meta, Input> &
   (MultipartBody<Meta, Input> | RawBody);
 
 export interface S3Object {

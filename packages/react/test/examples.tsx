@@ -1,24 +1,20 @@
-import * as Schema from "effect/Schema";
 import { httpUpload } from "puppy/client";
 
 import { useDropzone, useUploader } from "../src/index.js";
 
-const Uploaded = Schema.Struct({ id: Schema.String });
+interface Uploaded {
+  readonly id: string;
+}
 
-// @effect-diagnostics-next-line asyncFunction:off -- app code awaits the response body before it decodes it
-const uploadedOf = async (response: Response) =>
-  await Schema.decodeUnknownPromise(Uploaded)(await response.json());
-
-export const avatar = httpUpload({
+export const avatar = httpUpload<Uploaded>({
   accept: ["image/png"],
   maxFiles: 1,
   maxSize: "1MB",
-  result: uploadedOf,
   url: "/api/upload/avatar",
 });
 
 export const attachments = httpUpload<
-  typeof Uploaded.Type,
+  Uploaded,
   { readonly caption?: string },
   { readonly ticketId: string }
 >({
@@ -29,7 +25,6 @@ export const attachments = httpUpload<
   }),
   maxFiles: 10,
   maxSize: "1MB",
-  result: uploadedOf,
   url: "/api/upload/attachments",
 });
 

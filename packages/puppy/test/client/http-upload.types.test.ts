@@ -77,21 +77,19 @@ describe("httpUpload's handle", () => {
 });
 
 describe("httpUpload", () => {
-  it("infers the result from result, and is unknown without it", () => {
-    expectTypeOf(
-      httpUpload({
-        result: (response: Response) => response.headers.get("location"),
-        url,
-      })
-    ).toEqualTypeOf<UploadHandle<string | null, NoMeta, undefined>>();
+  it("types the result as what the caller states, and as unknown otherwise", () => {
     expectTypeOf(httpUpload({ url })).toEqualTypeOf<
       UploadHandle<unknown, NoMeta, undefined>
     >();
+    expectTypeOf(httpUpload<Photo>({ url })).toEqualTypeOf<
+      UploadHandle<Photo, NoMeta, undefined>
+    >();
+    expectTypeOf(httpUpload<Photo, Caption, Album>({ url })).toEqualTypeOf<
+      UploadHandle<Photo, Caption, Album>
+    >();
   });
 
-  it("requires result for a declared result, and rejects field and fields on a raw body", () => {
-    // @ts-expect-error -- a declared Result needs the result option that reads it.
-    expectTypeOf(httpUpload<Photo, Caption, Album>).toBeCallableWith({ url });
+  it("rejects field and fields on a raw body", () => {
     // @ts-expect-error -- a raw body has no form fields.
     expectTypeOf(httpUpload).toBeCallableWith({
       body: "raw",

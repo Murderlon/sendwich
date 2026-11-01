@@ -45,7 +45,6 @@ const decodeOptions = Schema.decodeUnknownResult(
       Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
     ),
     method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
-    result: Schema.optionalKey(hook),
     url: Schema.NonEmptyString,
   }).check(
     Schema.makeFilter(
@@ -200,7 +199,7 @@ export const httpUpload = <
   Meta = Readonly<Record<string, never>>,
   Input = undefined,
 >(
-  options: HttpUploadOptions<Result, Meta, Input>
+  options: HttpUploadOptions<Meta, Input>
 ): UploadHandle<Result, Meta, Input> => {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
@@ -215,27 +214,14 @@ export const httpUpload = <
   const transport = transportFor();
   const keys = perFile<string>();
 
-  const { errorMessage, result } = options;
+  const { errorMessage } = options;
 
-  const read = (
-    reply: Reply,
-    url: URL
-  ): Effect.Effect<Result, UploadFailure> =>
-    result === undefined
-      ? Effect.succeed(
-          // SAFETY: HttpUploadOptions requires result whenever Result is not unknown, so without result any body value is a Result.
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Result exists only in the caller's type arguments, so no runtime value can show it is unknown
-          Option.getOrElse(jsonOf(reply.text), () =>
-            reply.text === "" ? null : reply.text
-          ) as Result
-        )
-      : called(
-          () => result(responseOf(reply)),
-          (detail) =>
-            serverFailure(
-              `The upload endpoint ${placeOf(url)} answered ${reply.status}, and the result option of httpUpload threw: ${detail}. Make result return the value for this response.`
-            )
-        );
+  const read = (reply: Reply): Result =>
+    // SAFETY: Result is what the caller states its own backend answers, and puppy cannot check that, so the parsed body stands as a Result.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Result exists only in the caller's type arguments, so no runtime value can show it is unknown
+    Option.getOrElse(jsonOf(reply.text), () =>
+      reply.text === "" ? null : reply.text
+    ) as Result;
 
   const refused = (reply: Reply, url: URL) =>
     Effect.gen(function* refuse() {
@@ -343,7 +329,7 @@ export const httpUpload = <
               return yield* refused(reply, url);
             }
 
-            return yield* read(reply, url);
+            return read(reply);
           }),
       };
 

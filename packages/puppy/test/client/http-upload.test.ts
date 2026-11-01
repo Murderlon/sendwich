@@ -3,7 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
+import type * as Schema from "effect/Schema";
 import { httpUpload } from "puppy/client";
 import { vi } from "vitest";
 
@@ -80,8 +80,6 @@ const serve = (answer: Answer) => {
   return { fetch, seen, types };
 };
 
-const PhotoBody = Schema.Struct({ id: Schema.String });
-
 interface Photo {
   readonly id: string;
 }
@@ -93,9 +91,6 @@ interface Caption {
 interface Album {
   readonly albumId: string;
 }
-
-const photoOf = (response: Response): Promise<Photo> =>
-  response.json().then(Schema.decodeUnknownPromise(PhotoBody));
 
 describe("httpUpload(...).upload", () => {
   it.effect(
@@ -112,7 +107,6 @@ describe("httpUpload(...).upload", () => {
             caption: meta.caption ?? "",
             name: file.name,
           }),
-          result: photoOf,
           url: endpoint,
         });
 
@@ -181,7 +175,7 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
-    "sends the method, file field and credentials it names, and resolves without a result option to the JSON body, else the text, else null",
+    "sends the method, file field and credentials it names, and resolves to the JSON body, else the text, else null",
     () =>
       Effect.gen(function* uploadUntyped() {
         const bodies = [
@@ -222,40 +216,6 @@ describe("httpUpload(...).upload", () => {
         ).toStrictEqual(
           Array.from({ length: 4 }, () => ["include", "PATCH", ["upload"]])
         );
-      })
-  );
-
-  it.effect(
-    "fails the file with server, not retryable, when result throws on a 2xx reply",
-    () =>
-      Effect.gen(function* uploadUnreadable() {
-        const { seen } = serve(() => json(201, { id: 7 }));
-
-        const strict = httpUpload({
-          result: (): string => {
-            throw new TypeError("id is not a string");
-          },
-          url: `${endpoint}?signature=s3cret`,
-        });
-
-        const outcome = yield* run(strict.upload, [
-          textFile("a.txt", "text/plain"),
-        ]);
-
-        expect(
-          outcome.failed.map(({ attempts, error }) => ({ attempts, error }))
-        ).toStrictEqual([
-          {
-            attempts: 1,
-            error: {
-              code: "server",
-              message:
-                "The upload endpoint https://api.example.com/photos answered 201, and the result option of httpUpload threw: id is not a string. Make result return the value for this response.",
-              retryable: false,
-            },
-          },
-        ]);
-        expect(seen).toHaveLength(1);
       })
   );
 
@@ -589,10 +549,6 @@ describe("httpUpload options", () => {
       'puppy httpUpload options are not valid: Expected "PATCH" | "POST" | "PUT"\n  at ["method"]',
     ],
     [
-      { result: 42, url: endpoint },
-      'puppy httpUpload options are not valid: Expected a function\n  at ["result"]',
-    ],
-    [
       { fields: 42, url: endpoint },
       'puppy httpUpload options are not valid: Expected a function\n  at ["fields"]',
     ],
@@ -752,23 +708,16 @@ const xhrOver = (fetch: (request: Request) => Promise<Response>) => {
 
 describe("a standalone upload over XMLHttpRequest", () => {
   it.live(
-    "clamps multipart progress to the file size, sets withCredentials for include, and hands the response headers to result",
+    "clamps multipart progress to the file size, sets withCredentials for include, and resolves to the body the endpoint answered",
     () =>
       Effect.gen(function* uploadWithXhr() {
-        const { fetch } = serve(
-          () =>
-            new Response(null, {
-              headers: { location: "/photos/p9" },
-              status: 201,
-            })
-        );
+        const { fetch } = serve(() => json(201, { id: "p9" }));
 
         const { loads, sent } = xhrOver(fetch);
         const progress: (readonly [number, number])[] = [];
 
         const located = httpUpload({
           credentials: "include",
-          result: (response: Response) => response.headers.get("location"),
           url: endpoint,
         });
 
@@ -788,7 +737,7 @@ describe("a standalone upload over XMLHttpRequest", () => {
         const outcome = yield* Fiber.join(uploading);
 
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-          "/photos/p9",
+          { id: "p9" },
         ]);
         expect(progress[0]).toStrictEqual([4, 100]);
         expect(sent).toStrictEqual([true]);

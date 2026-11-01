@@ -20,7 +20,7 @@ puppy uploads files from the browser over plain HTTP, to your own backend or str
 ```ts
 import { httpUpload } from "puppy/client";
 
-const photos = httpUpload({
+const photos = httpUpload<{ id: string }>({
   url: "https://api.example.com/photos",
   accept: ["image/*"],
   maxSize: "8MB",
@@ -29,13 +29,14 @@ const photos = httpUpload({
     authorization: `Bearer ${await getToken()}`,
     "idempotency-key": idempotencyKey,
   }),
-  result: (response) => response.json() as Promise<{ id: string }>,
 });
 
 const { completed, failed, rejections } = await photos.upload(input.files);
 ```
 
 Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `headers` runs before every attempt. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
+
+A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
 `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
@@ -308,7 +309,7 @@ export const AvatarField = () => {
 };
 ```
 
-Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result` your `result` option read from the response. Without a `result` option it is the parsed JSON body, or the body text when it is not JSON.
+Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader.
 
 ## Errors
 
