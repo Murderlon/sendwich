@@ -107,11 +107,11 @@ export const avatar = s3Upload<typeof avatars>({
 });
 ```
 
-Each complete file then carries what `onUploaded` returned as `result.data`, typed from the hook:
+Each complete file's `result` is then what `onUploaded` returned, typed from the hook:
 
 ```tsx
 if (file?.status === "complete") {
-  return <img src={file.result.data.url} alt="" />;
+  return <img src={file.result.url} alt="" />;
 }
 ```
 
@@ -134,13 +134,13 @@ A file's `meta` type goes after the route, as in `s3Upload<typeof avatars, Capti
 - `request`: the confirming `Request`.
 - `url`: the handler's `url` function, described in [Read a private object](#read-a-private-object). Call this one inside the hook. A handler that calls its own `url` in its initializer fails to typecheck with TS7022.
 
-The handler's second argument reaches the hook as its second argument, as it reaches `authorize`. Type it by annotating that parameter, as in `({ owner }, { user }: Locals) => ...`. Passing type arguments to `s3Handler` stops TypeScript from reading `result.data` from the hook. The route answers what the hook returns, so return a value that `JSON.stringify` keeps: plain objects, arrays, strings, numbers, booleans and `null`. `result.data` has the type of that JSON, so a `Date` the hook returns is a string in the browser. A route without `onUploaded` sends no confirm request, and its files resolve to `{ key, token }`.
+The handler's second argument reaches the hook as its second argument, as it reaches `authorize`. Type it by annotating that parameter, as in `({ owner }, { user }: Locals) => ...`. Passing type arguments to `s3Handler` stops TypeScript from reading the type of `result` from the hook. The route answers what the hook returns, so return a value that `JSON.stringify` keeps: plain objects, arrays, strings, numbers, booleans and `null`. `result` has the type of that JSON, so a `Date` the hook returns is a string in the browser. The hook's return value is all the browser gets, so return `object.key` if the page needs it. A hook that returns nothing leaves `result` undefined. A route without `onUploaded` sends no confirm request, and its files resolve to `{ key, token }`.
 
 Write the hook so that a second call with the same `object.key` changes nothing, for example an upsert keyed on the key. The browser keeps the file's grant for 24 hours and can send the confirm request again with it, after a lost answer or on purpose.
 
 The hook does not run when the browser closes after S3 stores the bytes and before it confirms them. Such an object stays in the bucket with no record. Delete those objects with a job that lists the prefix and compares it with your records.
 
-In a form, the upload finishes before the form is submitted. Have the hook insert a file row that no record owns yet and return its id. The form submits the id, and the form's handler attaches the row.
+In a form, the record does not exist yet when the upload finishes. Leave `onUploaded` out and call `verify` when the form is submitted, as [Verify a token without a hook](#verify-a-token-without-a-hook) describes. Use the hook only if a file may attach to one record at most, or if you want to find abandoned uploads in your own tables. Have it insert a file row that no record owns yet and return its id. The form submits the id, and the form's handler attaches the row. That handler must check the row's owner, because nothing else does.
 
 When the route refuses to confirm a file, the browser acts on the refusal:
 
@@ -158,11 +158,11 @@ Until its grant expires, the browser that holds it can upload to the granted key
 
 ### Verify a token without a hook
 
-Each file uploaded through an `s3Handler` route also resolves to a `token`, which is the file's grant. Use `verify` when the code that saves the record is not the route. For example, a form submits the token with its other fields, or the route's server checks tokens for a backend in another language. Do not save a key that the browser sends. Pass the token to `verify` where you save:
+Each file uploaded through a route without `onUploaded` resolves to `{ key, token }`, typed by `s3Upload<typeof attachments>`. The token is the file's grant. Use `verify` when the record does not exist until later. For example, a form submits the token with its other fields, or the route's server checks tokens for a backend in another language. Do not save a key that the browser sends. Pass the token to `verify` where you save:
 
 ```ts
-const upload = await avatars.verify(token, { owner: user.id });
-await db.users.update(user.id, { avatar: upload.key });
+const upload = await attachments.verify(token, { owner: user.id });
+await db.posts.insert({ authorId: user.id, fileKey: upload.key });
 ```
 
 `verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type }` when the stored object has the size and type of the grant. Otherwise it rejects with an `UploadRefusedError`, whose `message` says what to do next and whose `code` is one of these:
@@ -178,7 +178,7 @@ Any other answer from S3 rejects with an `Error` that names the status. An empty
 
 Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
-`verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
+A token stays valid until it expires, so `verify` does not stop one file from being attached to two records. `verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
 
 ### Read a private object
 
@@ -220,7 +220,7 @@ const { completed } = await videos.upload(input.files);
 
 ### Uploads, parts and retries
 
-`s3Upload` returns the same handle as `httpUpload`. Each complete file resolves to `{ key }` with `sign`, and to `{ key, token }` with `endpoint`. A route with `onUploaded` adds `data`. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is a two-hundredth of the file, at least 5 MiB and at most 5 GiB, so a file up to 1 TiB uploads in at most 200 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
+`s3Upload` returns the same handle as `httpUpload`. Each complete file resolves to `{ key }` with `sign`. With `endpoint` it resolves to what `onUploaded` returned, or to `{ key, token }` on a route without the hook. `s3Upload({ endpoint })` with no route type types the result as `unknown`, because it cannot know which one the route answers. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is a two-hundredth of the file, at least 5 MiB and at most 5 GiB, so a file up to 1 TiB uploads in at most 200 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
 
 `s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. A file whose bytes S3 already stored retries only the confirm request. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
 
