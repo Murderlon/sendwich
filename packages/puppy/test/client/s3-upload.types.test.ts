@@ -7,7 +7,6 @@ import type {
   S3Request,
   S3SignOptions,
   S3UploadContext,
-  S3UploadOptions,
   S3SignedRequest,
   UploadHandle,
 } from "puppy/client";
@@ -130,12 +129,15 @@ describe("s3Upload", () => {
     >();
   });
 
-  it("takes a meta type with an index signature in the route slot as the meta of a file that resolves to its key", () => {
+  it("refuses a meta type in the route slot at the call", () => {
     expectTypeOf(
-      s3Upload<Readonly<Record<string, string>>>({ endpoint: "/api" })
-    ).toEqualTypeOf<
-      UploadHandle<S3Object, Readonly<Record<string, string>>, undefined>
-    >();
+      // @ts-expect-error -- the first type argument of an endpoint is its route, and meta goes after it.
+      () => s3Upload<Caption>({ endpoint: "/api" })
+    ).toBeFunction();
+    expectTypeOf(
+      // @ts-expect-error -- an index signature does not make a meta type a route.
+      () => s3Upload<Readonly<Record<string, string>>>({ endpoint: "/api" })
+    ).toBeFunction();
   });
 
   it("takes the meta type after the route", () => {
@@ -156,13 +158,10 @@ describe("s3Upload", () => {
     ).toEqualTypeOf<UploadHandle<S3EndpointObject, NoMeta, undefined>>();
   });
 
-  it("resolves options typed as either mode to the key both modes answer", () => {
-    const either = (options: S3UploadOptions<Caption, Album>) =>
-      s3Upload(options);
-
-    expectTypeOf(either).returns.toEqualTypeOf<
-      UploadHandle<S3Object, Caption, Album>
-    >();
+  it("takes meta and input as the type arguments of sign", () => {
+    expectTypeOf(
+      s3Upload<Caption, Album>({ sign: () => ({ url }) })
+    ).toEqualTypeOf<UploadHandle<S3Object, Caption, Album>>();
   });
 
   it("hands sign one request per S3 operation and the typed context, and takes a value or a Promise back", () => {

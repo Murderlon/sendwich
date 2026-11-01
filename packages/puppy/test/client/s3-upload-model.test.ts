@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
-import type { S3UploadOptions } from "puppy/client";
+import type { S3Object, UploadHandle } from "puppy/client";
 import { s3Upload } from "puppy/client";
 import { vi } from "vitest";
 
@@ -46,20 +46,16 @@ const route = "https://app.example.com/api/uploads";
 
 const inParts = (file: File) => Number(file.name.slice(1)) % 2 === 0;
 
-const handleOf = (mode: Mode) => {
-  const options: S3UploadOptions<
-    Readonly<Record<string, never>>,
-    undefined
-  > = mode === "sign"
-    ? {
+const handleOf = (
+  mode: Mode
+): UploadHandle<S3Object, Readonly<Record<string, never>>, undefined> =>
+  mode === "sign"
+    ? s3Upload({
         key: ({ file }) => file.name,
         multipart: inParts,
         sign: presignedFor,
-      }
-    : { endpoint: route, multipart: inParts };
-
-  return s3Upload(options);
-};
+      })
+    : s3Upload({ endpoint: route, multipart: inParts });
 
 type Uploader = ReturnType<ReturnType<typeof handleOf>["uploader"]>;
 

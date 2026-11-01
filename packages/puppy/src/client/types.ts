@@ -331,7 +331,3 @@ export interface S3EndpointOptions extends S3UploadCommon {
   readonly sign?: never;
   readonly key?: never;
 }
-
-export type S3UploadOptions<Meta, Input> =
-  | S3SignOptions<Meta, Input>
-  | S3EndpointOptions;

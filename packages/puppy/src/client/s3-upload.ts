@@ -50,8 +50,8 @@ import type {
   S3Route,
   S3RouteInput,
   S3RouteObject,
+  S3SignOptions,
   S3UploadContext,
-  S3UploadOptions,
   UploadError,
   UploadHandle,
 } from "./types.js";
@@ -361,9 +361,9 @@ export function s3Upload<
 export function s3Upload<
   Meta = Readonly<Record<string, never>>,
   Input = undefined,
->(options: S3UploadOptions<Meta, Input>): UploadHandle<S3Object, Meta, Input>;
+>(options: S3SignOptions<Meta, Input>): UploadHandle<S3Object, Meta, Input>;
 export function s3Upload<Meta, Input>(
-  options: S3UploadOptions<Meta, Input>
+  options: S3SignOptions<Meta, Input> | S3EndpointOptions
 ): UploadHandle<S3Object, Meta, Input> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(

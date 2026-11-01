@@ -115,7 +115,7 @@ if (file?.status === "complete") {
 }
 ```
 
-A file's `meta` type goes after the route, as in `s3Upload<typeof avatars, Caption>`. Given alone, `s3Upload<Caption>` types the result as `{ key }`, so `result.token` and `result.data` fail to typecheck.
+A file's `meta` type goes after the route, as in `s3Upload<typeof avatars, Caption>`. `s3Upload<Caption>({ endpoint })` fails to typecheck, because the first type argument of an endpoint is its route.
 
 `authorize` runs once per batch with the files' names, sizes and types, the batch `input`, and the `Request`. It returns `{ owner, key }` or `{ deny }`. `owner` names the user who uploads, such as their id, and `key` is a function that names each file's object. `deny` is the message the browser shows as a `forbidden` error. Anything `authorize` throws reaches your framework unchanged. A route that gets its session from the framework passes it as the handler's second argument, and `authorize` receives it as its second argument. In SvelteKit that is `({ request, locals }) => avatars(request, locals)`. In Nuxt, pass what your server middleware put on `event.context`.
 
