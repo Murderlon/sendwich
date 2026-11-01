@@ -37,7 +37,7 @@ const { rootProps, inputProps } = useDropzone(avatar, { required: true });
   </ul>
   <p v-if="avatar.files[0]?.status === 'complete'" id="saved-avatar">
     Saved as {{ avatar.files[0].result.key }}
-    <img :src="avatar.files[0].result.data.url" alt="Your avatar" />
+    <img :src="avatar.files[0].result.url" alt="Your avatar" />
   </p>
   <p v-if="avatar.files[0]?.status === 'failed'" role="alert">
     {{ avatar.files[0].error.message }}

@@ -251,10 +251,6 @@ export interface S3EndpointObject extends S3Object {
   readonly token: string;
 }
 
-export interface S3ConfirmedObject<Data> extends S3EndpointObject {
-  readonly data: Data;
-}
-
 export interface S3Route<Input = unknown, Data = unknown> extends RouteTypes<
   Input,
   Data
@@ -289,11 +285,11 @@ type JsonOf<Value> = Value extends { readonly toJSON: () => infer Sent }
           }
         : Value;
 
-export type S3RouteObject<Route extends S3Route> =
+export type S3RouteResult<Route extends S3Route> =
   Route extends RouteTypes<unknown, infer Data>
     ? [Data] extends [never]
       ? S3EndpointObject
-      : S3ConfirmedObject<JsonOf<Data>>
+      : JsonOf<Data>
     : S3EndpointObject;
 
 export type S3RouteInput<Route extends S3Route> =

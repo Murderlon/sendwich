@@ -9,7 +9,7 @@ Each playground's avatar uploads to S3 through an `s3Handler` route at `/api/upl
 cd "$S/browser" && F="$S/files"
 ```
 
-After S3 stores an avatar, the client posts the complete message to the same route. Its `onUploaded` logs `saved avatar avatars/demo-user/<uuid> for demo-user` in the server log and answers `{ url }`. The file completes only with that answer. `#saved-avatar` then reads `Saved as avatars/demo-user/<uuid>` and shows an `img` whose `src` is `result.data.url`, a presigned URL. `curl -s -o /dev/null -w '%{http_code} %{content_type}' <src>` answers `200 image/webp`, and the same object without a signature answers 403. The URL is presigned for `GET`, so `curl -I` answers 403 too. The cookie `signed-out=1` makes the route refuse with `Sign in to upload an avatar.`.
+After S3 stores an avatar, the client posts the complete message to the same route. Its `onUploaded` logs `saved avatar avatars/demo-user/<uuid> for demo-user` in the server log and answers `{ key, url }`. The file completes only with that answer. `#saved-avatar` then reads `Saved as avatars/demo-user/<uuid>` and shows an `img` whose `src` is `result.url`, a presigned URL. `curl -s -o /dev/null -w '%{http_code} %{content_type}' <src>` answers `200 image/webp`, and the same object without a signature answers 403. The URL is presigned for `GET`, so `curl -I` answers 403 too. The cookie `signed-out=1` makes the route refuse with `Sign in to upload an avatar.`.
 
 ### Fail a completion
 

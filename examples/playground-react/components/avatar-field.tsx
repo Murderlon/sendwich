@@ -42,7 +42,7 @@ export const AvatarField = () => {
       {file?.status === "complete" && (
         <p id="saved-avatar">
           Saved as {file.result.key}{" "}
-          <img src={file.result.data.url} alt="Your avatar" />
+          <img src={file.result.url} alt="Your avatar" />
         </p>
       )}
       {file?.status === "failed" && <p role="alert">{file.error.message}</p>}

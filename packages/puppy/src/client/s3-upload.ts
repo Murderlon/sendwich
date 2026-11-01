@@ -43,13 +43,12 @@ import type { Batch, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
 import { fetchUpload, placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
-  S3ConfirmedObject,
   S3EndpointObject,
   S3EndpointOptions,
   S3Object,
   S3Route,
   S3RouteInput,
-  S3RouteObject,
+  S3RouteResult,
   S3SignOptions,
   S3UploadContext,
   UploadError,
@@ -353,18 +352,18 @@ const objectOf = ({ grant, key }: Granted): S3Object =>
   });
 
 export function s3Upload<
-  Route extends S3Route = S3Route<undefined, never>,
+  Route extends S3Route = S3Route<undefined>,
   Meta = Readonly<Record<string, never>>,
 >(
   options: S3EndpointOptions
-): UploadHandle<S3RouteObject<Route>, Meta, S3RouteInput<Route>>;
+): UploadHandle<S3RouteResult<Route>, Meta, S3RouteInput<Route>>;
 export function s3Upload<
   Meta = Readonly<Record<string, never>>,
   Input = undefined,
 >(options: S3SignOptions<Meta, Input>): UploadHandle<S3Object, Meta, Input>;
 export function s3Upload<Meta, Input>(
   options: S3SignOptions<Meta, Input> | S3EndpointOptions
-): UploadHandle<S3Object, Meta, Input> {
+): UploadHandle<unknown, Meta, Input> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -685,7 +684,7 @@ export function s3Upload<Meta, Input>(
 
   const confirmed = (
     held: Held<Input>
-  ): Effect.Effect<S3Object, UploadFailure> => {
+  ): Effect.Effect<unknown, UploadFailure> => {
     if (
       options.endpoint === undefined ||
       Option.isNone(held.grant) ||
@@ -694,20 +693,12 @@ export function s3Upload<Meta, Input>(
       return Effect.succeed(objectOf(held));
     }
 
-    const token = held.grant.value;
-
     return post(
       options.endpoint,
-      { grant: token, type: "complete" },
+      { grant: held.grant.value, type: "complete" },
       decodeComplete,
       held.forget
-    ).pipe(
-      Effect.map(({ data }): S3ConfirmedObject<unknown> => ({
-        data,
-        key: held.key,
-        token,
-      }))
-    );
+    ).pipe(Effect.map(({ data }) => data));
   };
 
   const upload = Effect.fnUntraced(function* uploadFile(
@@ -864,7 +855,7 @@ export function s3Upload<Meta, Input>(
     );
   });
 
-  const strategy: Strategy<S3Object, Meta, Input> = {
+  const strategy: Strategy<unknown, Meta, Input> = {
     prepare: (batch) =>
       options.endpoint === undefined
         ? Effect.succeed(plansOf(batch, named(batch.input)))

@@ -70,7 +70,11 @@ const notes = (name: string, size: number) =>
   );
 
 const uploaded = (file: File, multipart = false) =>
-  run(s3Upload({ endpoint: app, multipart }).upload, [file]).pipe(
+  run(
+    s3Upload<ReturnType<typeof routeNaming>>({ endpoint: app, multipart })
+      .upload,
+    [file]
+  ).pipe(
     Effect.map(({ completed, failed }) => {
       expect(failed).toStrictEqual([]);
 
@@ -148,7 +152,10 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             onUploaded: ({ object, owner, url }) => {
               recorded.push([object, owner]);
 
-              return url(object.key).then((signed) => ({ url: signed }));
+              return url(object.key).then((signed) => ({
+                key: object.key,
+                url: signed,
+              }));
             },
           });
 
@@ -167,7 +174,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           const [result] = outcome.completed.map((file) => file.result);
 
           expect(result?.key).toBe(`confirmed/${name}`);
-          expect(yield* fetched(result?.data.url ?? "")).toStrictEqual({
+          expect(yield* fetched(result?.url ?? "")).toStrictEqual({
             size,
             status: 200,
             type: "text/plain",

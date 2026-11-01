@@ -18,7 +18,7 @@
 </div>
 {#if file?.status === "uploading"}<progress value={file.progress.percent} max="100"></progress>{/if}
 {#if file?.status === "complete"}
-  <p id="saved-avatar">Saved as {file.result.key} <img src={file.result.data.url} alt="Your avatar" /></p>
+  <p id="saved-avatar">Saved as {file.result.key} <img src={file.result.url} alt="Your avatar" /></p>
 {/if}
 {#if file?.status === "failed"}
   <p role="alert">{file.error.message}</p>

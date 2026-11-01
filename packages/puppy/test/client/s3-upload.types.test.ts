@@ -1,7 +1,6 @@
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type {
-  S3ConfirmedObject,
   S3EndpointObject,
   S3Object,
   S3Request,
@@ -57,6 +56,11 @@ const numbered = s3Handler({
   ),
 });
 
+const silent = s3Handler({
+  ...routeOptions,
+  onUploaded: (): Promise<void> => Promise.resolve(),
+});
+
 declare const midnight: Date;
 
 const dated = s3Handler({
@@ -78,31 +82,24 @@ describe("s3Upload", () => {
     expectTypeOf<S3Object>().toEqualTypeOf<{ readonly key: string }>();
   });
 
-  it("resolves each file uploaded through an endpoint to its key and the token verify takes", () => {
+  it("types a file uploaded through an endpoint with no route type as unknown, because the route may have a hook", () => {
     expectTypeOf(s3Upload({ endpoint: "/api/uploads/avatar" })).toEqualTypeOf<
-      UploadHandle<S3EndpointObject, NoMeta, undefined>
+      UploadHandle<unknown, NoMeta, undefined>
     >();
-    expectTypeOf<S3EndpointObject>().toEqualTypeOf<{
-      readonly key: string;
-      readonly token: string;
-    }>();
   });
 
-  it("resolves each file uploaded through a route with onUploaded to the hook's data, and takes the route's input", () => {
+  it("resolves each file uploaded through a route with onUploaded to what the hook returned, and takes the route's input", () => {
     expectTypeOf(
       s3Upload<typeof albums>({ endpoint: "/api/uploads/album" })
     ).toEqualTypeOf<
-      UploadHandle<
-        S3ConfirmedObject<{ url: string }>,
-        NoMeta,
-        { readonly albumId: string }
-      >
+      UploadHandle<{ url: string }, NoMeta, { readonly albumId: string }>
     >();
-    expectTypeOf<S3ConfirmedObject<{ url: string }>>().toEqualTypeOf<{
-      readonly data: { url: string };
-      readonly key: string;
-      readonly token: string;
-    }>();
+  });
+
+  it("resolves each file uploaded through a route whose hook returns nothing to nothing", () => {
+    expectTypeOf(
+      s3Upload<typeof silent>({ endpoint: "/api/uploads/album" })
+    ).toEqualTypeOf<UploadHandle<void, NoMeta, undefined>>();
   });
 
   it("takes the input the route's schema accepts, not what it parses to", () => {
@@ -113,16 +110,16 @@ describe("s3Upload", () => {
     >();
   });
 
-  it("types the hook's data as the JSON the route answers", () => {
+  it("types what the hook returned as the JSON the route answers", () => {
     expectTypeOf(
       s3Upload<typeof dated>({ endpoint: "/api/uploads/album" })
     ).toEqualTypeOf<
       UploadHandle<
-        S3ConfirmedObject<{
+        {
           at: string;
           key: string;
           times: (string | null)[];
-        }>,
+        },
         NoMeta,
         undefined
       >
@@ -144,11 +141,7 @@ describe("s3Upload", () => {
     expectTypeOf(
       s3Upload<typeof albums, Caption>({ endpoint: "/api/uploads/album" })
     ).toEqualTypeOf<
-      UploadHandle<
-        S3ConfirmedObject<{ url: string }>,
-        Caption,
-        { readonly albumId: string }
-      >
+      UploadHandle<{ url: string }, Caption, { readonly albumId: string }>
     >();
   });
 
@@ -156,6 +149,10 @@ describe("s3Upload", () => {
     expectTypeOf(
       s3Upload<typeof unconfirmed>({ endpoint: "/api/uploads/avatar" })
     ).toEqualTypeOf<UploadHandle<S3EndpointObject, NoMeta, undefined>>();
+    expectTypeOf<S3EndpointObject>().toEqualTypeOf<{
+      readonly key: string;
+      readonly token: string;
+    }>();
   });
 
   it("takes meta and input as the type arguments of sign", () => {
@@ -202,9 +199,7 @@ describe("s3Upload", () => {
         maxSize: "4MB",
         multipart: true,
       })
-    ).returns.toEqualTypeOf<
-      UploadHandle<S3EndpointObject, NoMeta, undefined>
-    >();
+    ).returns.toEqualTypeOf<UploadHandle<unknown, NoMeta, undefined>>();
     expectTypeOf(
       // @ts-expect-error -- every upload needs a signed URL.
       () => s3Upload({ maxFiles: 1 })

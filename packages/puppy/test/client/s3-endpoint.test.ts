@@ -194,10 +194,10 @@ describe("s3Upload with endpoint", () => {
             : s3Answer(request, url)
         );
 
-        const outcome = yield* run(s3Upload({ endpoint: app }).upload, [
-          textFile("a.txt", "text/plain"),
-          textFile("b.txt", "text/plain"),
-        ]);
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")]
+        );
 
         expect(outcome.failed).toStrictEqual([]);
         expect(
@@ -287,7 +287,7 @@ describe("s3Upload with endpoint", () => {
         );
 
         const outcome = yield* run(
-          s3Upload({ endpoint: app, multipart: true }).upload,
+          s3Upload<typeof route>({ endpoint: app, multipart: true }).upload,
           [textFile("v.bin", "video/mp4", 5 * 1024 * 1024 + 1)]
         );
 
@@ -378,7 +378,35 @@ describe("s3Upload with endpoint", () => {
   );
 
   it.effect(
-    "confirms the stored file at a route with onUploaded, and answers the data the hook returned",
+    "completes the file with nothing when the route's onUploaded returns nothing",
+    () =>
+      Effect.gen(function* confirmedSilently() {
+        const route = s3Handler({
+          ...routeOptions(() => ({
+            key: (file) => `avatars/user-1/${file.name}`,
+            owner: "user-1",
+          })),
+          onUploaded: (): Promise<void> => Promise.resolve(),
+        });
+
+        const seen = serve(route, (request, url) =>
+          storing(seen)(request, url)
+        );
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [textFile("a.txt", "text/plain")]
+        );
+
+        expect(outcome.failed).toStrictEqual([]);
+        expect(
+          outcome.completed.map(({ name, result }) => [name, result])
+        ).toStrictEqual([["a.txt", undefined]]);
+      })
+  );
+
+  it.effect(
+    "confirms the stored file at a route with onUploaded, and resolves to what the hook returned",
     () =>
       Effect.gen(function* confirmed() {
         const saved: VerifiedUpload[] = [];
@@ -394,22 +422,9 @@ describe("s3Upload with endpoint", () => {
         );
 
         expect(outcome.failed).toStrictEqual([]);
-        expect(
-          outcome.completed.map(({ result }) => [result.key, result.data])
-        ).toStrictEqual([
-          ["avatars/user-1/a.txt", { avatar: "user-1:avatars/user-1/a.txt" }],
+        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
+          { avatar: "user-1:avatars/user-1/a.txt" },
         ]);
-        expect(
-          yield* Effect.promise(() =>
-            route.verify(outcome.completed[0]?.result.token ?? "", {
-              owner: "user-1",
-            })
-          )
-        ).toStrictEqual({
-          key: "avatars/user-1/a.txt",
-          size: 4,
-          type: "text/plain",
-        });
         expect(saved).toStrictEqual([
           { key: "avatars/user-1/a.txt", size: 4, type: "text/plain" },
         ]);
@@ -418,7 +433,7 @@ describe("s3Upload with endpoint", () => {
           ["sign", "putObject"],
           ["complete", ""],
         ]);
-        expect(s3Log(seen)).toStrictEqual(["PUT", "HEAD", "HEAD"]);
+        expect(s3Log(seen)).toStrictEqual(["PUT", "HEAD"]);
       })
   );
 
@@ -485,7 +500,7 @@ describe("s3Upload with endpoint", () => {
 
         expect(
           done.files.map((file) =>
-            file.status === "complete" ? file.result.data : file.status
+            file.status === "complete" ? file.result : file.status
           )
         ).toStrictEqual([{ avatar: "user-1:avatars/user-1/a.txt" }]);
         expect(routeLog(seen)).toStrictEqual(routeCalls);
@@ -536,7 +551,7 @@ describe("s3Upload with endpoint", () => {
 
         expect(
           done.files.map((file) =>
-            file.status === "complete" ? file.result.data : file.status
+            file.status === "complete" ? file.result : file.status
           )
         ).toStrictEqual([{ avatar: "user-1:avatars/user-1/a.txt" }]);
         expect(routeLog(seen)).toStrictEqual([
@@ -584,9 +599,9 @@ describe("s3Upload with endpoint", () => {
 
         const outcome = yield* run(uploader.upload);
 
-        expect(
-          outcome.completed.map(({ result }) => result.data)
-        ).toStrictEqual([{ avatar: "user-1:avatars/user-1/a.txt" }]);
+        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
+          { avatar: "user-1:avatars/user-1/a.txt" },
+        ]);
         expect(routeLog(seen)).toStrictEqual([
           ["start", ""],
           ["sign", "putObject"],

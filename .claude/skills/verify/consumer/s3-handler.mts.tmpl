@@ -14,6 +14,7 @@ const { positionals, values } = parseArgs({
     multipart: { default: false, type: "boolean" },
     region: { default: "us-east-1", type: "string" },
     "secret-access-key": { type: "string" },
+    verify: { default: false, type: "boolean" },
   },
 });
 
@@ -24,16 +25,19 @@ if (
   positionals.length === 0
 ) {
   throw new Error(
-    "Usage: s3-handler.mts --endpoint <bucket-url> --access-key-id <key> --secret-access-key <secret> [--region <region>] [--multipart] [--deny] <files...>"
+    "Usage: s3-handler.mts --endpoint <bucket-url> --access-key-id <key> --secret-access-key <secret> [--region <region>] [--multipart] [--deny] [--verify] <files...>"
   );
 }
 
-const route = s3Handler({
-  authorize: ({ files }) => {
+const options = {
+  authorize: ({ files }: { readonly files: readonly { readonly name: string; readonly type: string }[] }) => {
     console.log(`authorize ${files.map(({ name, type }) => `${name} ${type}`).join(", ")}`);
     return values.deny
       ? { deny: "Sign in to upload." }
-      : { key: (file) => `verify-handler/${file.name}`, owner: "verify-user" };
+      : {
+          key: (file: { readonly name: string }) => `verify-handler/${file.name}`,
+          owner: "verify-user",
+        };
   },
   bucket: {
     credentials: {
@@ -44,12 +48,20 @@ const route = s3Handler({
     region: values.region,
   },
   name: "verify-handler",
+  secret: "verify secret that is at least 32 bytes long",
+};
+
+const confirming = s3Handler({
+  ...options,
   onUploaded: ({ object, owner }) => {
     console.log(`uploaded ${object.key} ${object.size} ${object.type} ${owner}`);
-    return { owner };
+    return { key: object.key, owner };
   },
-  secret: "verify secret that is at least 32 bytes long",
 });
+
+const verifying = s3Handler(options);
+
+const route = values.verify ? verifying : confirming;
 
 const app = "https://app.verify.test/api/uploads";
 const platformFetch = globalThis.fetch;
@@ -77,22 +89,48 @@ const files = positionals.map(
     new File([readFileSync(path)], basename(path), { type: "text/plain" })
 );
 
-const result = await s3Upload<typeof route>({
-  endpoint: app,
-  multipart: values.multipart,
-}).upload(files, {
-  onProgress: ({ percent }) => console.log(`progress ${percent}%`),
-});
+const uploadOptions = {
+  onProgress: ({ percent }: { readonly percent: number }) => console.log(`progress ${percent}%`),
+};
 
-console.log(JSON.stringify(result, null, 2));
+const stored = async (key: string) => {
+  const response = await platformFetch(await route.url(key));
+  console.log(`stored ${key} ${response.status} ${response.headers.get("content-type")}`);
+};
 
-for (const { result: done } of result.completed) {
-  const upload = await route.verify(done.token, { owner: "verify-user" });
-  console.log(`verified ${upload.key} ${upload.size} ${upload.type}`);
+const report = async () => {
+  if (values.verify) {
+    const result = await s3Upload<typeof verifying>({
+      endpoint: app,
+      multipart: values.multipart,
+    }).upload(files, uploadOptions);
 
-  const response = await platformFetch(await route.url(upload.key));
-  console.log(`stored ${upload.key} ${response.status} ${response.headers.get("content-type")}`);
-}
+    console.log(JSON.stringify(result, null, 2));
+
+    for (const { result: done } of result.completed) {
+      const upload = await verifying.verify(done.token, { owner: "verify-user" });
+      console.log(`verified ${upload.key} ${upload.size} ${upload.type}`);
+      await stored(upload.key);
+    }
+
+    return result;
+  }
+
+  const result = await s3Upload<typeof confirming>({
+    endpoint: app,
+    multipart: values.multipart,
+  }).upload(files, uploadOptions);
+
+  console.log(JSON.stringify(result, null, 2));
+
+  for (const { result: done } of result.completed) {
+    await stored(done.key);
+  }
+
+  return result;
+};
+
+const result = await report();
 
 const expected = values.deny ? 0 : files.length;
 

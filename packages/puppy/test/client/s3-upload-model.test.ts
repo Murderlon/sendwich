@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
-import type { S3Object, UploadHandle } from "puppy/client";
+import type { UploadHandle } from "puppy/client";
 import { s3Upload } from "puppy/client";
 import { vi } from "vitest";
 
@@ -48,7 +48,7 @@ const inParts = (file: File) => Number(file.name.slice(1)) % 2 === 0;
 
 const handleOf = (
   mode: Mode
-): UploadHandle<S3Object, Readonly<Record<string, never>>, undefined> =>
+): UploadHandle<unknown, Readonly<Record<string, never>>, undefined> =>
   mode === "sign"
     ? s3Upload({
         key: ({ file }) => file.name,
@@ -642,16 +642,9 @@ const runSequence = ({
         uploader
           .getSnapshot()
           .files.flatMap((file) =>
-            file.status === "complete"
-              ? [
-                  [
-                    file.name,
-                    "data" in file.result ? file.result.data : "no data",
-                  ],
-                ]
-              : []
+            file.status === "complete" ? [[file.name, file.result]] : []
           ),
-        `${label}: a file completes through a route only with the data its complete message answered`
+        `${label}: a file completes through a route with onUploaded only with what its complete message answered, and otherwise with its key`
       ).toStrictEqual(
         uploader
           .getSnapshot()
@@ -662,7 +655,7 @@ const runSequence = ({
                     file.name,
                     mode === "route with onUploaded"
                       ? (s3.confirmed.get(file.name) ?? "never confirmed")
-                      : "no data",
+                      : expect.objectContaining({ key: file.name }),
                   ],
                 ]
               : []

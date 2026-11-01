@@ -139,7 +139,11 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             },
             name: "routed",
             onUploaded: ({ object, owner, url }) =>
-              url(object.key).then((signed) => ({ owner, url: signed })),
+              url(object.key).then((signed) => ({
+                key: object.key,
+                owner,
+                url: signed,
+              })),
             secret: "a test secret that is at least 32 bytes long",
           });
 
@@ -170,22 +174,12 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
 
           expect(outcome.failed).toStrictEqual([]);
           expect(
-            outcome.completed.map(({ result }) => [
-              result.key,
-              result.data.owner,
-            ])
+            outcome.completed.map(({ result }) => [result.key, result.owner])
           ).toStrictEqual([[`routed/${name}`, "user-1"]]);
-          expect(
-            yield* Effect.promise(() =>
-              route.verify(outcome.completed[0]?.result.token ?? "", {
-                owner: "user-1",
-              })
-            )
-          ).toStrictEqual({ key: `routed/${name}`, size, type: "text/plain" });
 
           const response = yield* Effect.promise(() =>
             // @effect-diagnostics-next-line globalFetchInEffect:off -- the browser integration test reads the stored object through platform fetch
-            platformFetch(outcome.completed[0]?.result.data.url ?? "")
+            platformFetch(outcome.completed[0]?.result.url ?? "")
           );
 
           expect([
