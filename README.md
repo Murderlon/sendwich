@@ -114,6 +114,8 @@ if (file?.status === "complete") {
 }
 ```
 
+A file's `meta` type goes after the route, as in `s3Upload<typeof avatars, Caption>`. Given alone, `s3Upload<Caption>` types the result as `{ key }`, so `result.token` and `result.data` fail to typecheck.
+
 `authorize` runs once per batch with the files' names, sizes and types, the batch `input`, and the `Request`. It returns `{ owner, key }` or `{ deny }`. `owner` names the user who uploads, such as their id, and `key` is a function that names each file's object. `deny` is the message the browser shows as a `forbidden` error. Anything `authorize` throws reaches your framework unchanged. A route that gets its session from the framework passes it as the handler's second argument, and `authorize` receives it as its second argument. In SvelteKit that is `({ request, locals }) => avatars(request, locals)`. In Nuxt, pass what your server middleware put on `event.context`.
 
 `input` takes a Standard Schema, such as a Zod, Valibot or Effect schema. The route parses `input` with it before `authorize` runs and refuses input that does not match with `bad_input`. `authorize` receives the parsed value, and `s3Upload<typeof avatars>` takes the input the schema accepts before it parses. A field that parses a number from a string takes a string in the browser.
@@ -131,7 +133,7 @@ if (file?.status === "complete") {
 - `request`: the confirming `Request`.
 - `url`: the handler's `url` function, described in [Read a private object](#read-a-private-object). Call this one inside the hook. A handler that calls its own `url` in its initializer fails to typecheck with TS7022.
 
-The handler's second argument reaches the hook as its second argument, as it reaches `authorize`. The route answers what the hook returns, so return a value that `JSON.stringify` keeps: plain objects, arrays, strings, numbers, booleans and `null`. `result.data` has the type of that JSON, so a `Date` the hook returns is a string in the browser. A route without `onUploaded` sends no confirm request, and its files resolve to `{ key, token }`.
+The handler's second argument reaches the hook as its second argument, as it reaches `authorize`. Type it by annotating that parameter, as in `({ owner }, { user }: Locals) => ...`. Passing type arguments to `s3Handler` stops TypeScript from reading `result.data` from the hook. The route answers what the hook returns, so return a value that `JSON.stringify` keeps: plain objects, arrays, strings, numbers, booleans and `null`. `result.data` has the type of that JSON, so a `Date` the hook returns is a string in the browser. A route without `onUploaded` sends no confirm request, and its files resolve to `{ key, token }`.
 
 Write the hook so that a second call with the same `object.key` changes nothing, for example an upsert keyed on the key. The browser keeps the file's grant for 24 hours and can send the confirm request again with it, after a lost answer or on purpose.
 
@@ -175,7 +177,7 @@ Any other answer from S3 rejects with an `Error` that names the status. An empty
 
 Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
-`verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with an S3 lifecycle rule.
+`verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
 
 ### Read a private object
 
