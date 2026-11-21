@@ -1688,6 +1688,21 @@ describe("s3Handler file paths and meta", () => {
       })
   );
 
+  it.effect(
+    "takes a relativePath of 1024 characters, counting a character outside the Basic Multilingual Plane as one",
+    () =>
+      Effect.gen(function* longPath() {
+        const relativePath = `${"📷".repeat(1018)}/a.png`;
+
+        const { json } = yield* post(unlimited, {
+          files: [inFolder(relativePath)],
+          type: "start",
+        });
+
+        expect(yield* keysOf(json)).toStrictEqual(["files/me.png"]);
+      })
+  );
+
   it.effect.each([
     { name: "a leading slash", relativePath: "/trip/me.png" },
     { name: "an empty segment", relativePath: "trip//me.png" },
@@ -1695,6 +1710,10 @@ describe("s3Handler file paths and meta", () => {
     { name: "a . segment", relativePath: "./me.png" },
     { name: "an empty path", relativePath: "" },
     { name: "a path over 1024 characters", relativePath: "a".repeat(1025) },
+    {
+      name: "a path over 1024 characters outside the Basic Multilingual Plane",
+      relativePath: "📷".repeat(1025),
+    },
   ])(
     "refuses a relativePath with $name with 400 before authorize runs",
     ({ relativePath }) =>

@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 
 const isWellFormed = (text: string) => !/\p{Surrogate}/u.test(text);
@@ -25,7 +26,7 @@ const relativePath = Schema.String.check(
   wellFormed("relativePath"),
   Schema.makeFilter(
     (path: string) =>
-      (path.length <= maxPathLength &&
+      (Arr.fromIterable(path).length <= maxPathLength &&
         path
           .split("/")
           .every(
