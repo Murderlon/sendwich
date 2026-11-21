@@ -54,6 +54,11 @@ const gallery = () =>
 
 const avatar = () => httpUpload({ ...limits, maxFiles: 1 });
 
+type Avatar = ReturnType<typeof avatar>;
+
+const heicToPng = (file: File) =>
+  file.type === "image/heic" ? new Blob([png], { type: "image/png" }) : file;
+
 const refusing =
   (name: string) =>
   (sent: Sent): Answer =>
@@ -293,6 +298,78 @@ describe("httpUpload(...).uploader", () => {
           { name: "second.png", status: "complete" },
         ]);
         expect(replaced.rejections).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
+    "keeps the current file when maxFiles is 1 and a transform is set but the new file is not a sourceAccept type, else not an accept type",
+    () =>
+      Effect.gen(function* keepAvatar() {
+        receiver();
+        const pdf = new File([png], "notes.pdf", { type: "application/pdf" });
+        const heic = new File([jpeg], "photo.heic", { type: "image/heic" });
+
+        const refusedOn = (uploader: ReturnType<Avatar["uploader"]>) =>
+          Effect.gen(function* addRefused() {
+            uploader.add([pngFile("first.png")]);
+            yield* until(uploader, ({ status }) => status === "complete");
+            uploader.add([pdf, heic]);
+            yield* quiet;
+
+            const { files, rejections } = uploader.getSnapshot();
+
+            return { files: named(files), rejections };
+          });
+
+        const outcomes = [
+          yield* refusedOn(
+            avatar().uploader({
+              autoUpload: true,
+              sourceAccept: ["image/png", "image/heic"],
+              transform: heicToPng,
+            })
+          ),
+          yield* refusedOn(
+            avatar().uploader({ autoUpload: true, transform: heicToPng })
+          ),
+        ];
+
+        expect(outcomes).toStrictEqual([
+          {
+            files: [{ name: "photo.png", status: "complete" }],
+            rejections: [
+              {
+                accept: ["image/png", "image/heic"],
+                file: pdf,
+                id: fileId,
+                message:
+                  "notes.pdf is not an accepted type. Accepted types: image/png, image/heic.",
+                reason: "type",
+              },
+            ],
+          },
+          {
+            files: [{ name: "first.png", status: "complete" }],
+            rejections: [
+              {
+                accept: ["image/png"],
+                file: pdf,
+                id: fileId,
+                message:
+                  "notes.pdf is not an accepted type. Accepted types: image/png.",
+                reason: "type",
+              },
+              {
+                accept: ["image/png"],
+                file: heic,
+                id: fileId,
+                message:
+                  "photo.heic is not an accepted type. Accepted types: image/png.",
+                reason: "type",
+              },
+            ],
+          },
+        ]);
       })
   );
 
@@ -575,6 +652,7 @@ describe("httpUpload(...).uploader", () => {
         const statuses: string[] = [];
 
         const converted = avatar().uploader({
+          sourceAccept: ["image/jpeg"],
           transform: () => new Blob([png], { type: "image/png" }),
         });
 
@@ -593,6 +671,7 @@ describe("httpUpload(...).uploader", () => {
         const result = yield* run(converted.upload);
 
         const broken = avatar().uploader({
+          sourceAccept: ["image/jpeg"],
           transform: () => {
             throw new Error("canvas is not available");
           },

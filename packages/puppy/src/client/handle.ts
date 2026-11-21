@@ -2,6 +2,8 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import { acceptList } from "#protocol";
+
 import { addedOf } from "./lifecycle.js";
 import { atLeastOne } from "./shared.js";
 import type { StoreOptions } from "./store.js";
@@ -68,6 +70,7 @@ const limits = Schema.decodeUnknownSync(
       Schema.Boolean,
       Schema.Struct({ size: atLeastOne }),
     ]),
+    sourceAccept: Schema.optional(acceptList),
   })
 );
 
@@ -144,10 +147,11 @@ export const looseHandle = <Done, Meta, Input>({
       )
     ),
   uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
-    const { attempts, concurrency, preview } = limits({
+    const { attempts, concurrency, preview, sourceAccept } = limits({
       attempts: uploader.retry?.attempts ?? defaultAttempts,
       concurrency: uploader.concurrency ?? 3,
       preview: uploader.preview ?? false,
+      sourceAccept: uploader.sourceAccept,
     });
 
     const store: StoreOptions<Done, Meta, Input> = {
@@ -161,7 +165,7 @@ export const looseHandle = <Done, Meta, Input>({
       onBeforeUpload: uploader.onBeforeUpload,
       onFileComplete: uploader.onFileComplete,
       preview,
-      sourceAccept: uploader.sourceAccept,
+      sourceAccept,
       strategy,
       transforms:
         uploader.transform === undefined ? [] : [uploader.transform].flat(),

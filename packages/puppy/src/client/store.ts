@@ -13,6 +13,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { restrictionsOf } from "#protocol";
+import type { Restrictions } from "#protocol";
+
 import { messageOf, retrying, UploadFailure } from "./failure.js";
 import type {
   Added,
@@ -194,10 +197,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const loaded = new Map<string, number>();
   const start = initial<Done, Meta>();
 
-  const declared: Declared = {
-    accept: options.sourceAccept ?? restrictions.accept,
-    maxFiles: restrictions.maxFiles,
-  };
+  const accept = options.sourceAccept ?? restrictions.accept;
+
+  const admission: Restrictions =
+    options.transforms.length === 0
+      ? restrictions
+      : { ...restrictionsOf({ accept }), maxFiles: restrictions.maxFiles };
+
+  const declared: Declared = { accept, maxFiles: restrictions.maxFiles };
 
   const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
@@ -630,10 +637,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
       yield* commit((state) =>
         admit(
           state,
-          restrictions,
+          admission,
           options.messages,
           incoming,
-          options.transforms.length === 0
+          options.transforms.length === 0 ? "idle" : "preparing"
         )
       );
 

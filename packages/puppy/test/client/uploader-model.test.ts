@@ -43,6 +43,7 @@ type Command =
 
 interface Sequence {
   readonly transform: boolean;
+  readonly maxFiles: 1 | 4;
   readonly commands: readonly Command[];
 }
 
@@ -54,9 +55,7 @@ const concurrency = 2;
 
 const attempts = 3;
 
-const maxFiles = 4;
-
-const handleOf = () =>
+const handleOf = (maxFiles: number) =>
   httpUpload<unknown, Touch>({
     accept: ["image/png"],
     maxFiles,
@@ -226,15 +225,24 @@ const failed =
 const added = (
   model: Model,
   files: readonly Added[],
-  transform: boolean
+  { maxFiles, transform }: Sequence
 ): Model => {
-  const passed = transform ? files : files.filter(({ kind }) => kind === "ok");
-  const accepted = passed.slice(0, Math.max(0, maxFiles - model.files.length));
+  const admitted = ({ kind }: Added) =>
+    kind === "ok" || (transform && kind === "size");
+
+  const passed = files.filter(admitted);
+
+  const accepted = passed.slice(
+    0,
+    maxFiles === 1 ? 1 : Math.max(0, maxFiles - model.files.length)
+  );
+
+  const replace = maxFiles === 1 && accepted.length > 0;
 
   return {
     ...model,
     files: [
-      ...model.files,
+      ...(replace ? [] : model.files),
       ...accepted.map(({ kind, name }) => ({
         backoff: false,
         code: null,
@@ -248,11 +256,9 @@ const added = (
       ? [...model.groups, accepted.map(({ name }) => name)]
       : model.groups,
     rejections: [
-      ...(transform
-        ? []
-        : files.flatMap(({ kind, name }) =>
-            kind === "ok" ? [] : [{ name, reason: kind }]
-          )),
+      ...files.flatMap((file) =>
+        admitted(file) ? [] : [{ name: file.name, reason: file.kind }]
+      ),
       ...passed
         .slice(accepted.length)
         .map(({ name }) => ({ name, reason: "count" })),
@@ -340,17 +346,13 @@ const retried = (model: Model, target: ModelFile | undefined): Model =>
     ? startBatch(model, new Set([target.name]))
     : model;
 
-const nextModel = (
-  model: Model,
-  step: Step,
-  { transform }: Sequence
-): Model => {
+const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
   const target = model.files[step.target];
   const sending = step.request?.name;
 
   switch (step.command.kind) {
     case "add": {
-      return added(model, step.added, transform);
+      return added(model, step.added, sequence);
     }
 
     case "upload": {
@@ -541,11 +543,11 @@ const picked = <A>(list: readonly A[], pick: number) =>
 
 const runSequence = (sequence: Sequence) =>
   Effect.gen(function* runCommands() {
-    const { commands, transform } = sequence;
+    const { commands, maxFiles, transform } = sequence;
     const backend = receiver(() => "hold");
     const preparing: Preparing[] = [];
 
-    const uploader = handleOf().uploader({
+    const uploader = handleOf(maxFiles).uploader({
       concurrency,
       retry: { attempts },
       transform: transform ? [heldTransform(preparing)] : [],
@@ -764,6 +766,7 @@ const examples: [Sequence][] = [
         { kind: "dismiss", pick: 1, via: "listener" },
         { kind: "dismissAll", via: "listener" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -778,18 +781,21 @@ const examples: [Sequence][] = [
         { kind: "network", pick: 0 },
         { kind: "retry", pick: 0, via: "direct" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "server", pick: 1, status: 415 }],
+      maxFiles: 4,
       transform: false,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "server", pick: 0, status: 503 }],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -800,6 +806,7 @@ const examples: [Sequence][] = [
         { kind: "upload", via: "direct" },
         { kind: "cancel", pick: 0, via: "direct" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -810,12 +817,14 @@ const examples: [Sequence][] = [
         { kind: "cancel", pick: 1, via: "direct" },
         { kind: "transformed", pick: 0 },
       ],
+      maxFiles: 4,
       transform: true,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "cancel", pick: 0, via: "listener" }],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -834,6 +843,7 @@ const examples: [Sequence][] = [
         clear,
         { kind: "elapse" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ]),
@@ -846,6 +856,7 @@ const examples: [Sequence][] = [
         { kind: "retry", pick: 0, via: "direct" },
         { kind: "succeed", pick: 0 },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -860,6 +871,24 @@ const examples: [Sequence][] = [
         { kind: "transformed", pick: 0 },
         { kind: "succeed", pick: 1 },
       ],
+      maxFiles: 4,
+      transform: true,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { kind: "transformed", pick: 0 },
+        { kind: "upload", via: "direct" },
+        { kind: "succeed", pick: 0 },
+        { files: ["type"], kind: "add" },
+        { files: ["type", "ok", "size"], kind: "add" },
+        { kind: "transformed", pick: 0 },
+        { files: ["size"], kind: "add" },
+        { kind: "transformed", pick: 0 },
+      ],
+      maxFiles: 1,
       transform: true,
     },
   ],
@@ -879,6 +908,7 @@ describe("generated uploader model", () => {
               minLength: 1,
               size: "max",
             }),
+            maxFiles: fc.constantFrom<1 | 4>(1, 4, 4),
             transform: fc.boolean(),
           }),
           runSequence,

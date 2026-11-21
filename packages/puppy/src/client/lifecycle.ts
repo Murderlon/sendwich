@@ -166,17 +166,15 @@ export const admit = <Done, Meta>(
   restrictions: Restrictions,
   messages: Messages,
   incoming: readonly Incoming<Meta>[],
-  checkNow: boolean
+  status: "idle" | "preparing"
 ): State<Done, Meta> => {
   const maxFiles = restrictions.maxFiles ?? Number.POSITIVE_INFINITY;
 
-  const [passed, refused] = checkNow
-    ? Array.partition(incoming, (entry) =>
-        Result.mapError(restrictions.check(entry.file), (rejection) =>
-          rejectionOf(restrictions, messages, entry, rejection)
-        ).pipe(Result.map(() => entry))
-      )
-    : [incoming, []];
+  const [passed, refused] = Array.partition(incoming, (entry) =>
+    Result.mapError(restrictions.check(entry.file), (rejection) =>
+      rejectionOf(restrictions, messages, entry, rejection)
+    ).pipe(Result.map(() => entry))
+  );
 
   const slots = maxFiles === 1 ? 1 : Math.max(0, maxFiles - state.files.length);
 
@@ -211,7 +209,7 @@ export const admit = <Done, Meta>(
             preview: null,
             relativePath,
             size: file.size,
-            status: checkNow ? "idle" : "preparing",
+            status,
             type: file.type,
           },
         })
