@@ -209,7 +209,7 @@ describe("@puppy/svelte", () => {
       props.ticketId = "T-2";
       flushSync();
       yield* browser.click(uploadButton());
-      yield* until(() => uploader.status === "complete");
+      yield* until(() => uploader.status === "done");
       flushSync();
 
       expect(states()).toStrictEqual(["complete", "complete"]);
@@ -322,13 +322,13 @@ describe("@puppy/svelte", () => {
 
       yield* browser.failNextPost(400);
       yield* browser.click(uploadButton());
-      yield* until(() => uploader.status === "complete");
+      yield* until(() => uploader.status === "done");
       flushSync();
       expect(states()).toStrictEqual(["failed"]);
 
       yield* browser.click(one("li button", HTMLButtonElement));
       yield* until(
-        () => uploader.status === "complete" && states()[0] !== "failed"
+        () => uploader.status === "done" && states()[0] !== "failed"
       );
       flushSync();
       expect(states()).toStrictEqual(["complete"]);
@@ -367,7 +367,7 @@ describe("@puppy/svelte", () => {
         yield* until(() => all("li").length === 1);
         yield* browser.holdPosts;
         yield* browser.click(uploadButton());
-        yield* until(() => uploader.status === "busy");
+        yield* until(() => uploader.status === "uploading");
         flushSync();
         expect(uploadButton().disabled).toBe(true);
 
@@ -380,7 +380,7 @@ describe("@puppy/svelte", () => {
           unhandled,
           uploader.getSnapshot().status,
           uploader.getSnapshot().files.map((file) => file.name),
-        ]).toStrictEqual([[], "busy", ["held.png"]]);
+        ]).toStrictEqual([[], "uploading", ["held.png"]]);
       })
   );
 });

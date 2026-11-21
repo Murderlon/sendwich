@@ -191,7 +191,7 @@ const outcomeOf = <Done, Meta>(
 ): UploadResult<Done, Meta> => ({
   completed: snapshot.files.filter((view) => view.status === "complete"),
   error: snapshot.error,
-  failed: snapshot.files.filter((view) => view.status === "failed"),
+  failed: snapshot.failed,
   rejections: snapshot.rejections,
 });
 
@@ -716,7 +716,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     }
 
     const { snapshot } = yield* waitFor(
-      (now) => now.snapshot.status !== "busy"
+      (now) => now.snapshot.status !== "uploading"
     );
 
     return outcomeOf(snapshot);

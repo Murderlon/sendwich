@@ -108,7 +108,8 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly files: readonly UploadFile<Result, Meta>[];
   readonly rejections: readonly Rejection[];
   readonly error: UploadError | null;
-  readonly status: "idle" | "busy" | "complete";
+  readonly status: "idle" | "uploading" | "done";
+  readonly failed: readonly FailedFile<Meta>[];
   readonly progress: Progress;
 }
 

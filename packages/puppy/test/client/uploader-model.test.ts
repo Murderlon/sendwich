@@ -162,12 +162,12 @@ const active: ReadonlySet<Status> = new Set([
 
 const statusOf = (files: readonly ModelFile[]) => {
   if (files.some((file) => active.has(file.status))) {
-    return "busy";
+    return "uploading";
   }
 
   return files.length === 0 || files.some((file) => file.status === "idle")
     ? "idle"
-    : "complete";
+    : "done";
 };
 
 const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
@@ -313,6 +313,7 @@ const transformed = (model: Model, preparing: Preparing | undefined): Model => {
 };
 
 const view = (snapshot: Snapshot) => ({
+  failed: snapshot.failed.map(({ name }) => name),
   files: snapshot.files.map((file) => ({
     attempts: file.status === "failed" ? file.attempts : null,
     code: file.status === "failed" ? file.error.code : null,
@@ -327,6 +328,9 @@ const view = (snapshot: Snapshot) => ({
 });
 
 const expected = (model: Model) => ({
+  failed: model.files.flatMap((file) =>
+    file.status === "failed" ? [file.name] : []
+  ),
   files: model.files.map((file) => ({
     attempts: file.status === "failed" ? file.tries : null,
     code: file.status === "failed" ? file.code : null,
@@ -709,8 +713,8 @@ const runSequence = (sequence: Sequence) =>
         `${label}: every listener saw the latest snapshot last`
       ).toBe(uploader.getSnapshot());
       expect(
-        statusOf(model.files) === "busy" || model.waiting ? 0 : unsettled,
-        `${label}: upload() settles once nothing is busy`
+        statusOf(model.files) === "uploading" || model.waiting ? 0 : unsettled,
+        `${label}: upload() settles once nothing is uploading`
       ).toBe(0);
     }
 

@@ -555,12 +555,27 @@ const statusOf = <Done, Meta>(
   views: readonly View<Done, Meta>[]
 ): Snapshot<Done, Meta>["status"] => {
   if (views.some(isActive)) {
-    return "busy";
+    return "uploading";
   }
 
   return views.length === 0 || views.some((view) => view.status === "idle")
     ? "idle"
-    : "complete";
+    : "done";
+};
+
+const failedOf = <Done, Meta>(
+  views: readonly View<Done, Meta>[],
+  previous: Snapshot<Done, Meta> | null
+): Snapshot<Done, Meta>["failed"] => {
+  const failed = views.flatMap((view) =>
+    view.status === "failed" ? [view] : []
+  );
+
+  return previous !== null &&
+    previous.failed.length === failed.length &&
+    previous.failed.every((view, index) => view === failed[index])
+    ? previous.failed
+    : failed;
 };
 
 export const sameView = <Done, Meta>(
@@ -587,6 +602,7 @@ export const snapshotOf = <Done, Meta>(
   return {
     accept,
     error: state.error,
+    failed: failedOf(files, previous),
     files,
     maxFiles,
     progress:

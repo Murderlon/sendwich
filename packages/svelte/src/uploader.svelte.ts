@@ -36,6 +36,9 @@ export const createUploader = <
     get error() {
       return snapshot.error;
     },
+    get failed() {
+      return snapshot.failed;
+    },
     get files() {
       return snapshot.files;
     },

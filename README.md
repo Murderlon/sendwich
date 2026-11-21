@@ -311,6 +311,18 @@ export const AvatarField = () => {
 
 Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader.
 
+The uploader has a `status` of its own: `idle`, `uploading` or `done`.
+
+- `uploading`: a file is preparing, queued or uploading.
+- `idle`: there is no file, or a file waits for `upload()`.
+- `done`: every file has settled. Failed files count as settled, so `done` does not mean that every upload succeeded.
+
+`uploader.failed` lists the failed files. Before a form submits, check both:
+
+```tsx
+const ready = uploader.status === "done" && uploader.failed.length === 0;
+```
+
 ## Errors
 
 A failed file carries `error: { code, message, retryable }`. The backend's status code picks the code:

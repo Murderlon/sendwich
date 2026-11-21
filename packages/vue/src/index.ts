@@ -72,6 +72,7 @@ export function useUploader<Input>(
     cancel: store.cancel,
     dismissRejection: store.dismissRejection,
     error: toRef(() => snapshot.value.error),
+    failed: toRef(() => snapshot.value.failed),
     files: toRef(() => snapshot.value.files),
     getSnapshot: store.getSnapshot,
     maxFiles: toRef(() => snapshot.value.maxFiles),
