@@ -478,6 +478,162 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "uploads a file canceled mid-upload again on retry(id), and leaves it canceled on retry()",
+    () =>
+      Effect.gen(function* retryCanceled() {
+        let held = true;
+
+        const backend = receiver((sent) => (held ? "hold" : echo(sent)));
+        const uploader = gallery().uploader();
+
+        uploader.add([pngFile("a.png")]);
+
+        const added = yield* until(uploader, ({ files }) => files.length === 1);
+
+        const id = added.files[0]?.id ?? "";
+        const first = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => backend.sent.length === 1);
+        uploader.cancel(id);
+        yield* Fiber.join(first);
+        uploader.retry();
+        yield* quiet;
+
+        const afterRetryAll = named(uploader.getSnapshot().files);
+
+        held = false;
+        uploader.retry(id);
+        yield* quiet;
+
+        const done = uploader.getSnapshot();
+
+        expect([afterRetryAll, named(done.files), backend.log()]).toStrictEqual(
+          [
+            [{ name: "a.png", status: "canceled" }],
+            [{ name: "a.png", status: "complete" }],
+            ["POST a.png aborted", "POST a.png 200"],
+          ]
+        );
+      })
+  );
+
+  it.effect(
+    "runs the transform again on retry(id) for a file canceled while it was preparing, and uploads its output",
+    () =>
+      Effect.gen(function* retryPreparing() {
+        const backend = receiver();
+        const started: string[] = [];
+        const statuses: string[] = [];
+
+        const uploader = gallery().uploader({
+          transform: (file) => {
+            started.push(file.name);
+
+            return started.length === 1
+              ? gate<File>().promise
+              : pngFile("resized.png");
+          },
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file !== undefined && statuses.at(-1) !== file.status) {
+            statuses.push(file.status);
+          }
+        });
+
+        uploader.add([pngFile("photo.png")]);
+        yield* poll(() => started.length === 1);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        uploader.cancel(id);
+        uploader.retry(id);
+        yield* quiet;
+
+        const done = uploader.getSnapshot();
+
+        expect([
+          started,
+          statuses,
+          done.files.map((file) =>
+            file.status === "complete" ? [file.name, file.result] : file.status
+          ),
+          backend.log(),
+        ]).toStrictEqual([
+          ["photo.png", "photo.png"],
+          [
+            "preparing",
+            "canceled",
+            "preparing",
+            "idle",
+            "queued",
+            "uploading",
+            "complete",
+          ],
+          [["resized.png", { name: "resized.png" }]],
+          ["POST resized.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "runs the transform again on retry(id) after it threw, and uploads its output",
+    () =>
+      Effect.gen(function* retryTransformFailure() {
+        const backend = receiver();
+        let calls = 0;
+
+        const uploader = gallery().uploader({
+          transform: () => {
+            calls += 1;
+
+            if (calls === 1) {
+              throw new Error("the decoder crashed");
+            }
+
+            return pngFile("resized.png");
+          },
+        });
+
+        uploader.add([pngFile("photo.png")]);
+
+        const { files } = yield* until(
+          uploader,
+          (snapshot) => snapshot.files[0]?.status === "failed"
+        );
+
+        uploader.retry(files[0]?.id ?? "");
+        yield* quiet;
+
+        expect([
+          files.map((file) =>
+            file.status === "failed"
+              ? [file.name, file.error.code, file.error.message]
+              : file.status
+          ),
+          uploader
+            .getSnapshot()
+            .files.map((file) =>
+              file.status === "complete"
+                ? [file.name, file.result]
+                : file.status
+            ),
+          backend.log(),
+        ]).toStrictEqual([
+          [
+            [
+              "photo.png",
+              "transform",
+              "photo.png could not be prepared for upload: the decoder crashed",
+            ],
+          ],
+          [["resized.png", { name: "resized.png" }]],
+          ["POST resized.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
     "reports complete once every file finished, canceled and failed ones included, and idle again on the next add",
     () =>
       Effect.gen(function* settleMixed() {

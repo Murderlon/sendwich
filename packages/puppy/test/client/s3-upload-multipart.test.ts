@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import {
   advance,
   fakeTime,
+  gate,
   poll,
   presignedFor,
   quiet,
@@ -85,6 +86,50 @@ const videos = (options: { readonly timeout?: number } = {}) =>
     sign: presignedFor,
     ...options,
   });
+
+const answerer = (backend: ReturnType<typeof receiver>) => {
+  let opened = 0;
+
+  return Effect.sync(() => {
+    for (const entry of backend.open()) {
+      const query = new URL(entry.url).searchParams;
+
+      if (query.has("uploads")) {
+        opened += 1;
+        entry.reply(200, created(`up-${opened}`), {});
+      } else if (entry.method === "PUT") {
+        entry.reply(200, "", {
+          etag: `"etag-${query.get("partNumber") ?? ""}"`,
+        });
+      } else {
+        entry.reply(
+          entry.method === "DELETE" ? 204 : 200,
+          entry.method === "POST" ? completed : "",
+          {}
+        );
+      }
+    }
+  });
+};
+
+const answerRounds = (answer: Effect.Effect<void>) =>
+  Effect.repeat(quiet.pipe(Effect.andThen(answer)), { times: 9 });
+
+const sentLines = (backend: ReturnType<typeof receiver>) =>
+  backend.sent.map(
+    (entry) =>
+      `${entry.method} ${entry.url.slice(s3Bucket.length).replace(/&?X-Amz-Signature=s/u, "")} ${entry.state()}`
+  );
+
+const restarted = [
+  "POST /videos/big.mp4?uploads 200",
+  "PUT /videos/big.mp4?partNumber=1&uploadId=up-1 aborted",
+  "DELETE /videos/big.mp4?uploadId=up-1 204",
+  "POST /videos/big.mp4?uploads 200",
+  "PUT /videos/big.mp4?partNumber=1&uploadId=up-2 200",
+  "PUT /videos/big.mp4?partNumber=2&uploadId=up-2 200",
+  "POST /videos/big.mp4?uploadId=up-2 200",
+];
 
 describe("s3Upload multipart", () => {
   it.effect(
@@ -384,6 +429,90 @@ describe("s3Upload multipart", () => {
             "POST /videos/big.mp4?uploadId=up-1",
           ],
         ]);
+      })
+  );
+
+  it.effect.each(["direct", "listener"] as const)(
+    "aborts the canceled upload and opens a new one when retry(id) restarts the file, called %s",
+    (via) =>
+      Effect.gen(function* retryCanceledParts() {
+        const backend = receiver(() => "hold");
+        const uploader = videos().uploader();
+        const answerOpen = answerer(backend);
+
+        uploader.add([video()]);
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* poll(() => backend.sent.length === 1);
+        yield* answerOpen;
+        yield* poll(() => backend.sent.length === 2);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        if (via === "listener") {
+          const stop = uploader.subscribe(({ files: [file] }) => {
+            if (file?.status === "canceled") {
+              stop();
+              uploader.retry(id);
+            }
+          });
+
+          uploader.cancel(id);
+        } else {
+          uploader.cancel(id);
+          uploader.retry(id);
+        }
+
+        yield* answerRounds(answerOpen);
+
+        expect([
+          sentLines(backend),
+          uploader.getSnapshot().files.map(({ status }) => status),
+        ]).toStrictEqual([restarted, ["complete"]]);
+      })
+  );
+
+  it.effect(
+    "opens the new upload only after the canceled one is aborted, when retry(id) restarts the file twice while the abort is pending",
+    () =>
+      Effect.gen(function* retryAfterAbort() {
+        const backend = receiver(() => "hold");
+        const abort = gate<null>();
+
+        const uploader = s3Upload({
+          key: ({ file }) => `videos/${file.name}`,
+          multipart: true,
+          sign: (request) =>
+            request.operation === "abortMultipartUpload"
+              ? abort.promise.then(() => presignedFor(request))
+              : presignedFor(request),
+        }).uploader();
+
+        const answerOpen = answerer(backend);
+
+        uploader.add([video()]);
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* poll(() => backend.sent.length === 1);
+        yield* answerOpen;
+        yield* poll(() => backend.sent.length === 2);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        for (let restart = 0; restart < 2; restart += 1) {
+          uploader.cancel(id);
+          uploader.retry(id);
+          yield* answerRounds(answerOpen);
+        }
+
+        const whileAborting = sentLines(backend);
+
+        abort.open(null);
+        yield* answerRounds(answerOpen);
+
+        expect([
+          whileAborting,
+          sentLines(backend),
+          uploader.getSnapshot().files.map(({ status }) => status),
+        ]).toStrictEqual([restarted.slice(0, 2), restarted, ["complete"]]);
       })
   );
 

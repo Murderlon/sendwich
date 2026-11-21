@@ -22,11 +22,12 @@ export type View<Done, Meta> = UploadFile<Done, Meta>;
 
 export type Snapshot<Done, Meta> = UploaderSnapshot<Done, Meta>;
 
-type Status = UploadFile<unknown, unknown>["status"];
+export type Status = UploadFile<unknown, unknown>["status"];
 
 export interface Tracked<Done, Meta> {
   readonly view: View<Done, Meta>;
   readonly file: File;
+  readonly transformed: boolean;
   readonly plan: Plan<Done> | null;
   readonly started: number;
 }
@@ -202,6 +203,7 @@ export const admit = <Done, Meta>(
           file,
           plan: null,
           started: 0,
+          transformed: status === "idle",
           view: {
             id,
             meta,
@@ -247,6 +249,7 @@ export const prepared = <Done, Meta>(
               (tracked) => ({
                 ...tracked,
                 file,
+                transformed: true,
                 view: {
                   ...baseOf(tracked.view),
                   name: file.name,
@@ -260,19 +263,17 @@ export const prepared = <Done, Meta>(
     }
   );
 
-export const queueable = <Done, Meta>(view: View<Done, Meta>) =>
-  view.status === "idle" ||
-  (view.status === "failed" && view.error.code !== "transform");
+export const movable =
+  (ids: ReadonlySet<string>, from: readonly Status[]) =>
+  <Done, Meta>(tracked: Tracked<Done, Meta>) =>
+    tracked.transformed && among(ids, from)(tracked);
 
 export const queue = <Done, Meta>(
   state: State<Done, Meta>,
-  ids: ReadonlySet<string>
+  ids: ReadonlySet<string>,
+  from: readonly Status[]
 ): State<Done, Meta> => {
-  const next = edit(
-    state,
-    ({ view }) => ids.has(view.id) && queueable(view),
-    moveTo("queued")
-  );
+  const next = edit(state, movable(ids, from), moveTo("queued"));
 
   return next === state ? state : { ...next, error: null };
 };
@@ -405,6 +406,18 @@ export const fail = <Done, Meta>(
     plan: null,
     view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
   }));
+
+export const reprepare = <Done, Meta>(
+  state: State<Done, Meta>,
+  id: string
+): State<Done, Meta> =>
+  edit(
+    state,
+    (tracked) =>
+      among(new Set([id]), ["canceled", "failed"])(tracked) &&
+      !tracked.transformed,
+    moveTo("preparing")
+  );
 
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
