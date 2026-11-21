@@ -8,8 +8,25 @@ export const objectKey = Schema.NonEmptyString.check(
 
 const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+const maxPathLength = 1024;
+
+const relativePath = Schema.String.check(
+  Schema.makeFilter(
+    (path: string) =>
+      (path.length <= maxPathLength &&
+        path
+          .split("/")
+          .every(
+            (segment) => segment !== "" && segment !== "." && segment !== ".."
+          )) ||
+      `relativePath ${JSON.stringify(path.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most ${maxPathLength} characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`
+  )
+);
+
 const fileClaim = Schema.Struct({
+  meta: Schema.optionalKey(Schema.Json),
   name: Schema.String,
+  relativePath: Schema.NullOr(relativePath),
   size: byteCount,
   type: Schema.String,
 });
@@ -101,8 +118,12 @@ export const completeResponse = Schema.Struct({
   data: Schema.optionalKey(Schema.Unknown),
 });
 
-export interface RouteTypes<Input, Data> {
-  readonly "~puppy"?: { readonly input: Input; readonly data: Data };
+export interface RouteTypes<Input, Data, Meta = undefined> {
+  readonly "~puppy"?: {
+    readonly input: Input;
+    readonly data: Data;
+    readonly meta: Meta;
+  };
 }
 
 const refusalCodes = [

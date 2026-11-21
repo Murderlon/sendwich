@@ -4,6 +4,7 @@ export { UploadRefusedError } from "./upload-refused.js";
 
 export type {
   Authorization,
+  ClaimedFile,
   S3Bucket,
   S3Handler,
   S3HandlerOptions,
@@ -14,6 +15,6 @@ export type {
 
 export type { VerifiedUpload } from "./verify.js";
 
-export type { FileClaim, Size } from "#protocol";
+export type { Size } from "#protocol";
 
 export type { StandardSchemaV1 } from "./standard-schema.js";

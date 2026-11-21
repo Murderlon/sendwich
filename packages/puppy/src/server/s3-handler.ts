@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -60,15 +61,20 @@ export interface S3Bucket {
   readonly credentials: S3Keys | (() => S3Keys | Promise<S3Keys>);
 }
 
-export interface UploadBatch<Input> {
-  readonly files: readonly FileClaim[];
+export interface ClaimedFile<Meta = undefined> extends FileClaim {
+  readonly relativePath: string | null;
+  readonly meta: Meta;
+}
+
+export interface UploadBatch<Input, Meta = undefined> {
+  readonly files: readonly ClaimedFile<Meta>[];
   readonly input: Input;
   readonly request: Request;
 }
 
-export type Authorization =
+export type Authorization<Meta = undefined> =
   | {
-      readonly key: (file: FileClaim) => string;
+      readonly key: (file: ClaimedFile<Meta>) => string;
       readonly owner: string;
       readonly deny?: never;
     }
@@ -79,14 +85,22 @@ type ReadUrl = (
   options?: { readonly expiresIn?: number | undefined }
 ) => Promise<string>;
 
-export interface Uploaded {
+export interface Uploaded<Meta = undefined> {
   readonly object: VerifiedUpload;
   readonly owner: string;
   readonly request: Request;
   readonly url: ReadUrl;
+  readonly meta: Meta;
 }
 
-export interface S3HandlerOptions<Input, Context, Data = never, Sent = Input> {
+export interface S3HandlerOptions<
+  Input,
+  Context,
+  Data = never,
+  Sent = Input,
+  Meta = undefined,
+  SentMeta = Meta,
+> {
   readonly name: string;
   readonly accept?: readonly string[];
   readonly maxSize?: Size;
@@ -94,12 +108,13 @@ export interface S3HandlerOptions<Input, Context, Data = never, Sent = Input> {
   readonly bucket: S3Bucket;
   readonly secret: string;
   readonly input?: StandardSchemaV1<Sent, Input>;
+  readonly meta?: StandardSchemaV1<SentMeta, Meta>;
   readonly authorize: (
-    batch: UploadBatch<Input>,
+    batch: UploadBatch<Input, Meta>,
     context: Context
-  ) => Authorization | Promise<Authorization>;
+  ) => Authorization<Meta> | Promise<Authorization<Meta>>;
   readonly onUploaded?: (
-    uploaded: Uploaded,
+    uploaded: Uploaded<Meta>,
     context: Context
   ) => Data | Promise<Data>;
 }
@@ -112,7 +127,8 @@ export interface S3Handler<
   Context,
   Input = undefined,
   Data = never,
-> extends RouteTypes<Input, Data> {
+  Meta = undefined,
+> extends RouteTypes<Input, Data, Meta> {
   (request: Request, ...context: ContextArgument<Context>): Promise<Response>;
   readonly verify: (
     token: string,
@@ -143,8 +159,17 @@ const maxObjectSize = 5 * 1024 ** 4;
 
 const maxPutSize = 5 * 1024 ** 3;
 
+const maxMetaBytes = 4096;
+
 const nameEachRoute =
   'Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.';
+
+const standardSchema = Schema.declare(
+  (value): value is StandardSchemaV1 =>
+    Predicate.hasProperty(value, "~standard") &&
+    Predicate.isObject(value["~standard"]),
+  { expected: "a Standard Schema, such as a Zod, Valibot or Effect schema" }
+);
 
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
@@ -160,21 +185,12 @@ const decodeOptions = Schema.decodeUnknownResult(
       endpoint: Schema.URLFromString,
       region: Schema.NonEmptyString,
     }),
-    input: Schema.optionalKey(
-      Schema.declare(
-        (value): value is StandardSchemaV1 =>
-          Predicate.hasProperty(value, "~standard") &&
-          Predicate.isObject(value["~standard"]),
-        {
-          expected:
-            "a Standard Schema, such as a Zod, Valibot or Effect schema",
-        }
-      )
-    ),
+    input: Schema.optionalKey(standardSchema),
     maxFiles: Schema.optionalKey(
       Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
     ),
     maxSize: Schema.optionalKey(sizeBytes),
+    meta: Schema.optionalKey(standardSchema),
     name: Schema.String.check(
       Schema.makeFilter(
         (name: string) => name !== "" || `it is empty. ${nameEachRoute}`
@@ -203,7 +219,9 @@ const decodeSign = Schema.decodeUnknownEffect(signRequest);
 
 const decodeComplete = Schema.decodeUnknownEffect(completeRequest);
 
-const isKeyFunction = (value: unknown): value is (file: FileClaim) => string =>
+const isKeyFunction = (
+  value: unknown
+): value is (file: ClaimedFile<unknown>) => string =>
   Predicate.isFunction(value);
 
 const decodeAuthorization = Schema.decodeUnknownResult(
@@ -267,6 +285,41 @@ const issuesText = (issues: readonly StandardSchemaV1Issue[]) =>
       return at === "" ? message : `${at}: ${message}`;
     })
     .join("; ");
+
+type Claim = StartRequest["files"][number];
+
+const labelOf = (file: Pick<Claim, "name" | "relativePath">) =>
+  file.relativePath ?? file.name;
+
+const jsonBytes = (value: Schema.Json | undefined) =>
+  value === undefined
+    ? 0
+    : new TextEncoder().encode(JSON.stringify(value)).length;
+
+const distinctKeys = (
+  files: readonly ClaimedFile<unknown>[],
+  keys: readonly string[]
+): Result.Result<void, Refusal> => {
+  const named = new Map<string, ClaimedFile<unknown>>();
+
+  for (const [file, key] of Arr.zip(files, keys)) {
+    const first = named.get(key);
+
+    if (first !== undefined) {
+      return Result.fail(
+        refuse(
+          400,
+          "bad_input",
+          `${labelOf(first)} and ${labelOf(file)} would both upload to the key "${key}", so one would overwrite the other. Return a key from authorize that includes the file's relativePath or a random id, so each file in a batch gets its own key.`
+        )
+      );
+    }
+
+    named.set(key, file);
+  }
+
+  return Result.void;
+};
 
 const checkFiles = (
   restrictions: Restrictions,
@@ -360,9 +413,11 @@ export const s3Handler = <
   Context = undefined,
   Data = never,
   Sent = Input,
+  Meta = undefined,
+  SentMeta = Meta,
 >(
-  options: S3HandlerOptions<Input, Context, Data, Sent>
-): S3Handler<Context, Sent, Data> => {
+  options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
+): S3Handler<Context, Sent, Data, SentMeta> => {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -462,24 +517,80 @@ export const s3Handler = <
     );
   };
 
-  const grantFile = Effect.fnUntraced(function* grantFile(
-    keyOf: (file: FileClaim) => string,
-    owner: string,
-    file: FileClaim,
-    now: number
+  const metaOf = (
+    sent: Schema.Json | undefined,
+    refusal: (issues: readonly StandardSchemaV1Issue[]) => Refusal
+  ): Effect.Effect<Meta, Refusal> => {
+    const schema = options.meta;
+
+    if (schema === undefined) {
+      // SAFETY: without a meta schema, Meta defaults to undefined and the route drops the meta the browser sent.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Meta is undefined when no schema is passed
+      return Effect.succeed(undefined as Meta);
+    }
+
+    return Effect.promise(() =>
+      Promise.resolve(schema["~standard"].validate(sent))
+    ).pipe(
+      Effect.flatMap((result) =>
+        result.issues === undefined
+          ? Effect.succeed(result.value)
+          : Effect.fail(refusal(result.issues))
+      )
+    );
+  };
+
+  const claimedOf = Effect.fnUntraced(function* claimedOf({
+    meta,
+    ...file
+  }: Claim) {
+    const label = labelOf(file);
+    const bytes = jsonBytes(meta);
+
+    if (options.meta !== undefined && bytes > maxMetaBytes) {
+      return yield* refuse(
+        400,
+        "bad_input",
+        `The meta of ${label} is ${bytes} bytes of JSON, and this route takes at most ${maxMetaBytes}. Keep large values out of meta, and send an id the backend can look up instead.`
+      );
+    }
+
+    const parsedMeta = yield* metaOf(meta, (issues) =>
+      refuse(
+        400,
+        "bad_input",
+        `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`
+      )
+    );
+
+    return { ...file, meta: parsedMeta };
+  });
+
+  const keyFor = Effect.fnUntraced(function* keyFor(
+    keyOf: (file: ClaimedFile<Meta>) => string,
+    file: ClaimedFile<Meta>
   ) {
     const named = keyOf(file);
     const key = decodeKey(named);
 
     if (Result.isFailure(key)) {
       return yield* misuse(
-        `the key function returned ${JSON.stringify(named)} for ${file.name}. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
+        `the key function returned ${JSON.stringify(named)} for ${labelOf(file)}. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
       );
     }
 
+    return key.success;
+  });
+
+  const grantFile = Effect.fnUntraced(function* grantFile(
+    file: Claim,
+    key: string,
+    owner: string,
+    now: number
+  ) {
     const grant: Grant = {
       expires: now + grantLifetime,
-      key: key.success,
+      key,
       owner,
       partSize: partSizeOf(file.size),
       size: file.size,
@@ -487,6 +598,8 @@ export const s3Handler = <
         file.type !== "" && restrictions.acceptsType(file.type)
           ? file.type
           : contentTypeOf(""),
+      ...(options.meta !== undefined &&
+        file.meta !== undefined && { meta: file.meta }),
     };
 
     return {
@@ -501,7 +614,7 @@ export const s3Handler = <
     request: Request,
     context: Context
   ) {
-    const files = message.files.map((file): FileClaim => ({
+    const files = message.files.map((file): Claim => ({
       ...file,
       type: Option.getOrElse(mediaTypeOf(file.type), () => ""),
     }));
@@ -509,9 +622,12 @@ export const s3Handler = <
     yield* Effect.fromResult(checkFiles(restrictions, files));
 
     const input = yield* inputOf(message);
+    const claimed = yield* Effect.all(files.map(claimedOf));
 
     const answer = yield* Effect.promise(() =>
-      Promise.resolve(options.authorize({ files, input, request }, context))
+      Promise.resolve(
+        options.authorize({ files: claimed, input, request }, context)
+      )
     );
 
     const authorization = decodeAuthorization(answer);
@@ -527,10 +643,16 @@ export const s3Handler = <
     }
 
     const { key, owner } = authorization.success;
+    const keys = yield* Effect.all(claimed.map((file) => keyFor(key, file)));
+
+    yield* Effect.fromResult(distinctKeys(claimed, keys));
+
     const now = yield* Clock.currentTimeMillis;
 
     const granted = yield* Effect.all(
-      files.map((file) => grantFile(key, owner, file, now))
+      Arr.zipWith(files, keys, (file, named) =>
+        grantFile(file, named, owner, now)
+      )
     );
 
     return { complete: options.onUploaded !== undefined, files: granted };
@@ -631,6 +753,14 @@ export const s3Handler = <
       Effect.mapError(grantRefusal)
     );
 
+    const meta = yield* metaOf(grant.meta, () =>
+      refuse(
+        403,
+        "forbidden",
+        "The meta in the upload grant no longer matches the meta schema of this route. Retry the file to start the upload again."
+      )
+    );
+
     const object = yield* storedUpload(
       { endpoint: bucket.endpoint, signingKey },
       grant
@@ -649,7 +779,7 @@ export const s3Handler = <
     const data = yield* Effect.promise(() =>
       Promise.resolve(
         onUploaded(
-          { object, owner: grant.owner, request, url: readUrl },
+          { meta, object, owner: grant.owner, request, url: readUrl },
           context
         )
       )
