@@ -329,20 +329,23 @@ const endpointRefusal = (
     },
   });
 
-const claimOf = ({ file, meta, relativePath }: PreparedFile<unknown>) =>
+const labelOf = ({ file, relativePath }: PreparedFile<unknown>) =>
+  relativePath ?? file.name;
+
+const claimOf = (prepared: PreparedFile<unknown>) =>
   Effect.try({
     catch: (cause) =>
       serverFailure(
-        `puppy/client could not send the meta of ${relativePath ?? file.name} to the s3Handler route as JSON: ${messageOf(cause)}. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
+        `puppy/client could not send the meta of ${labelOf(prepared)} to the s3Handler route as JSON: ${messageOf(cause)}. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
       ),
-    try: () => JSON.stringify(meta),
+    try: () => JSON.stringify(prepared.meta),
   }).pipe(
     Effect.as({
-      meta,
-      name: file.name,
-      relativePath,
-      size: file.size,
-      type: file.type,
+      meta: prepared.meta,
+      name: prepared.file.name,
+      relativePath: prepared.relativePath,
+      size: prepared.file.size,
+      type: prepared.file.type,
     })
   );
 
@@ -917,10 +920,56 @@ export function s3Upload<Meta, Input>(
     );
   });
 
+  const namedPlans = Effect.fnUntraced(function* namedPlans(
+    batch: Batch<Meta, Input>
+  ) {
+    const name = named(batch.input);
+
+    const keyed = yield* Effect.all(
+      batch.files.map((prepared) =>
+        Option.match(files.find(prepared), {
+          onNone: () =>
+            name(prepared).pipe(
+              Effect.map((target) => ({ prepared, target, unheld: true }))
+            ),
+          onSome: (held) =>
+            Effect.succeed({ prepared, target: held, unheld: false }),
+        })
+      )
+    );
+
+    const firstByKey = new Map<string, PreparedFile<Meta>>();
+
+    for (const { prepared, target } of keyed) {
+      const first = firstByKey.get(target.key);
+
+      if (first !== undefined) {
+        const labels = [labelOf(first), labelOf(prepared)];
+
+        return yield* failure({
+          code: "bad_input",
+          data: { files: labels, key: target.key },
+          message: `${labels.join(" and ")} would both upload to the key "${target.key}", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file's relativePath or a random id, so each file in a batch gets its own key.`,
+          retryable: false,
+        });
+      }
+
+      firstByKey.set(target.key, prepared);
+    }
+
+    for (const { prepared, target, unheld } of keyed) {
+      if (unheld) {
+        yield* hold(prepared, Effect.succeed(target));
+      }
+    }
+
+    return plansOf(batch, name);
+  });
+
   const strategy: Strategy<unknown, Meta, Input> = {
     prepare: (batch) =>
       options.endpoint === undefined
-        ? Effect.succeed(plansOf(batch, named(batch.input)))
+        ? namedPlans(batch)
         : grantedPlans(options.endpoint, batch),
     release,
     restrictions: restrictionsOf(parsed),
