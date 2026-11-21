@@ -673,7 +673,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
         );
 
         if (target !== undefined) {
-          yield* FiberMap.run(jobs, id, prepare(id, target.file));
+          yield* FiberMap.run(jobs, id, prepare(id, target.file), {
+            onlyIfMissing: true,
+          });
           yield* leftPreparing(id);
         }
       }

@@ -577,6 +577,58 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "keeps the retry's transform running when the add that brought the file reaches it later",
+    () =>
+      Effect.gen(function* retryBeforeAddReaches() {
+        const backend = receiver();
+        const first = gate<File>();
+        const retried = gate<File>();
+        const calls: { name: string; signal: AbortSignal }[] = [];
+
+        const uploader = gallery().uploader({
+          transform: (file, { signal }) => {
+            calls.push({ name: file.name, signal });
+
+            if (file.name === "a.png") {
+              return first.promise;
+            }
+
+            return calls.length === 2 ? retried.promise : pngFile("again.png");
+          },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* poll(() => calls.length === 1);
+
+        const id = uploader.getSnapshot().files[1]?.id ?? "";
+
+        uploader.cancel(id);
+        uploader.retry(id);
+        yield* poll(() => calls.length === 2);
+        first.open(pngFile("a-ready.png"));
+        yield* quiet;
+        retried.open(pngFile("b-ready.png"));
+        yield* quiet;
+
+        expect([
+          calls.map(({ name, signal }) => [name, signal.aborted]),
+          uploader.getSnapshot().files.map((file) => [file.name, file.status]),
+          backend.log(),
+        ]).toStrictEqual([
+          [
+            ["a.png", false],
+            ["b.png", false],
+          ],
+          [
+            ["a-ready.png", "idle"],
+            ["b-ready.png", "complete"],
+          ],
+          ["POST b-ready.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
     "runs the transform again on retry(id) after it threw, and uploads its output",
     () =>
       Effect.gen(function* retryTransformFailure() {
