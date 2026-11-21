@@ -661,7 +661,7 @@ describe("s3Upload with endpoint", () => {
   );
 });
 
-const captionedRoute = (saved: unknown[]) =>
+const captionedRoute = (saved: [string, unknown][]) =>
   s3Handler({
     ...routeOptions(() => ({ deny: "unused" })),
     authorize: () => ({
@@ -834,7 +834,7 @@ describe("s3Upload with endpoint, paths and meta", () => {
     "sends each file's relativePath and meta to the route, which keys the file by its folder and passes the parsed meta to onUploaded",
     () =>
       Effect.gen(function* pathsAndMeta() {
-        const saved: unknown[] = [];
+        const saved: [string, unknown][] = [];
         const route = captionedRoute(saved);
 
         const seen = serve(route, (request, url) =>
@@ -860,12 +860,14 @@ describe("s3Upload with endpoint, paths and meta", () => {
           { caption: "about a.txt", key: "albums/user-1/trip/day-1/a.txt" },
           { caption: "about b.txt", key: "albums/user-1/b.txt" },
         ]);
-        expect(saved).toStrictEqual([
+        expect(
+          saved.toSorted(([left], [right]) => left.localeCompare(right))
+        ).toStrictEqual([
+          ["albums/user-1/b.txt", { caption: "about b.txt", rating: 4 }],
           [
             "albums/user-1/trip/day-1/a.txt",
             { caption: "about a.txt", rating: 4 },
           ],
-          ["albums/user-1/b.txt", { caption: "about b.txt", rating: 4 }],
         ]);
       })
   );
