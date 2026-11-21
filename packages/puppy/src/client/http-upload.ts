@@ -281,13 +281,14 @@ export const httpUpload = <
 
   const planOf = (prepared: PreparedFile<Meta>, input: Input, url: URL) =>
     Effect.gen(function* planFile() {
-      const { file, meta } = prepared;
+      const { file, meta, relativePath } = prepared;
 
       const context: Context<Meta, Input> = {
         file,
         idempotencyKey: yield* keys.get(prepared, randomKey),
         input,
         meta,
+        relativePath,
       };
 
       const body = raw

@@ -237,7 +237,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
       releases,
       view.id,
       stopping.pipe(
-        Effect.andThen(() => release({ file, id: view.id, meta: view.meta }))
+        Effect.andThen(() =>
+          release({
+            file,
+            id: view.id,
+            meta: view.meta,
+            relativePath: view.relativePath,
+          })
+        )
       ),
       { onlyIfMissing: true }
     );
@@ -564,6 +571,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
                 file,
                 id: view.id,
                 meta: view.meta,
+                relativePath: view.relativePath,
               },
             ]
           : []

@@ -123,6 +123,48 @@ describe("s3Upload(...).upload", () => {
       })
   );
 
+  it.effect(
+    "passes each file's relativePath to key and sign, and null for a file added without a folder",
+    () =>
+      Effect.gen(function* uploadWithPaths() {
+        serve(() => new Response(null, { status: 200 }));
+        const signed: (string | null)[] = [];
+
+        const outcome = yield* run(
+          s3Upload({
+            key: ({ file, relativePath }) =>
+              relativePath ?? `loose/${file.name}`,
+            sign: (request, { relativePath }) => {
+              signed.push(relativePath);
+
+              return presigned(request);
+            },
+          }).upload,
+          [
+            {
+              file: textFile("a.txt", "text/plain"),
+              relativePath: "trip/day-1/a.txt",
+            },
+            textFile("b.txt", "text/plain"),
+          ]
+        );
+
+        expect([
+          outcome.completed.map(({ relativePath, result }) => [
+            relativePath,
+            result.key,
+          ]),
+          signed,
+        ]).toStrictEqual([
+          [
+            ["trip/day-1/a.txt", "trip/day-1/a.txt"],
+            [null, "loose/b.txt"],
+          ],
+          ["trip/day-1/a.txt", null],
+        ]);
+      })
+  );
+
   it.live(
     "keeps one random key per file across retries, and makes three attempts by default",
     () =>

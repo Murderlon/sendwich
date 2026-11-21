@@ -29,7 +29,7 @@ import {
 } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
-import { failure, serverFailure } from "./failure.js";
+import { failure, messageOf, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
@@ -311,11 +311,22 @@ const endpointRefusal = (
     },
   });
 
-const claimOf = ({ file }: PreparedFile<unknown>) => ({
-  name: file.name,
-  size: file.size,
-  type: file.type,
-});
+const claimOf = ({ file, meta, relativePath }: PreparedFile<unknown>) =>
+  Effect.try({
+    catch: (cause) =>
+      serverFailure(
+        `puppy/client could not send the meta of ${relativePath ?? file.name} to the s3Handler route as JSON: ${messageOf(cause)}. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
+      ),
+    try: () => JSON.stringify(meta),
+  }).pipe(
+    Effect.as({
+      meta,
+      name: file.name,
+      relativePath,
+      size: file.size,
+      type: file.type,
+    })
+  );
 
 type SignedOperation = Exclude<
   S3Request,
@@ -570,8 +581,8 @@ export function s3Upload<Meta, Input>(
     input: Input,
     onLoaded: (loaded: number) => void
   ) {
-    const { file, meta } = prepared;
-    const context: Context = { file, input, meta };
+    const { file, meta, relativePath } = prepared;
+    const context: Context = { file, input, meta, relativePath };
     const stage = yield* Ref.get(held.stage);
     const contentType = contentTypeOf(file.type);
 
@@ -737,7 +748,12 @@ export function s3Upload<Meta, Input>(
         held.value,
         grant,
         { key: held.value.key, operation: "abortMultipartUpload", uploadId },
-        { file: prepared.file, input, meta: prepared.meta },
+        {
+          file: prepared.file,
+          input,
+          meta: prepared.meta,
+          relativePath: prepared.relativePath,
+        },
         ""
       ).pipe(Effect.ignore);
     }
@@ -773,6 +789,7 @@ export function s3Upload<Meta, Input>(
       file: prepared.file,
       input,
       meta: prepared.meta,
+      relativePath: prepared.relativePath,
     };
 
     const naming =
@@ -805,10 +822,12 @@ export function s3Upload<Meta, Input>(
     input: Input,
     claimed: Arr.NonEmptyReadonlyArray<PreparedFile<Meta>>
   ) {
+    const claims = yield* Effect.all(pipe(claimed, Arr.map(claimOf)));
+
     const answer = yield* post(
       endpoint,
       {
-        files: pipe(claimed, Arr.map(claimOf)),
+        files: claims,
         ...(input !== undefined && { input }),
         type: "start",
       },

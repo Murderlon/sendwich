@@ -144,6 +144,42 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
+    "passes each file's relativePath to fields and headers, and null for a file added without a folder",
+    () =>
+      Effect.gen(function* uploadWithPaths() {
+        const { seen } = serve(() => json(201, { id: "p" }));
+
+        const photos = httpUpload({
+          fields: ({ file, relativePath }) => ({
+            path: relativePath ?? `loose/${file.name}`,
+          }),
+          headers: ({ relativePath }) => ({
+            "x-folder": relativePath?.split("/")[0] ?? "none",
+          }),
+          url: endpoint,
+        });
+
+        yield* run(photos.upload, [
+          {
+            file: textFile("a.png", "image/png"),
+            relativePath: "trip/day-1/a.png",
+          },
+          textFile("b.png", "image/png"),
+        ]);
+
+        expect(
+          seen.map(({ headers, parts }) => [
+            headers["x-folder"],
+            parts?.find(({ name }) => name === "path")?.value,
+          ])
+        ).toStrictEqual([
+          ["trip", "trip/day-1/a.png"],
+          ["none", "loose/b.png"],
+        ]);
+      })
+  );
+
+  it.effect(
     "sends the file alone as a raw body with its type as Content-Type, with the method it names",
     () =>
       Effect.gen(function* uploadRaw() {

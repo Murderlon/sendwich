@@ -13,6 +13,7 @@ export interface Plan<Done> {
 export interface PreparedFile<Meta> {
   readonly id: string;
   readonly file: File;
+  readonly relativePath: string | null;
   readonly meta: Partial<Meta>;
 }
 

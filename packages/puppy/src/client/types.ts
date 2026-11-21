@@ -203,6 +203,7 @@ type HeaderRecord = Readonly<Record<string, string>>;
 
 export interface HttpUploadContext<Meta, Input> {
   readonly file: File;
+  readonly relativePath: string | null;
   readonly input: Input;
   readonly meta: Partial<Meta>;
   readonly idempotencyKey: string;
@@ -303,6 +304,7 @@ export interface S3SignedRequest {
 
 export interface S3UploadContext<Meta, Input> {
   readonly file: File;
+  readonly relativePath: string | null;
   readonly input: Input;
   readonly meta: Partial<Meta>;
   readonly signal: AbortSignal;
