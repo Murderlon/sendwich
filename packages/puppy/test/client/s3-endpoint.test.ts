@@ -309,6 +309,58 @@ describe("s3Upload with endpoint", () => {
   );
 
   it.effect(
+    "fails the batch without asking the route, naming the file, when a file's meta turns into a value JSON cannot carry only inside the request",
+    () =>
+      Effect.gen(function* unsendableInRequest() {
+        const route = routeFor(() => ({
+          key: (file) => file.name,
+          owner: "user-1",
+        }));
+
+        const seen = serve(route);
+
+        const outcome = yield* run(
+          s3Upload<
+            typeof route,
+            {
+              readonly caption?: string;
+              readonly toJSON?: (
+                key: string
+              ) => bigint | { readonly caption: string };
+            }
+          >({ endpoint: app }).upload,
+          [
+            textFile("a.txt", "text/plain"),
+            {
+              file: textFile("b.txt", "text/plain"),
+              relativePath: "trip/b.txt",
+            },
+          ],
+          {
+            meta: (file) =>
+              file.name === "a.txt"
+                ? { caption: "fine" }
+                : {
+                    toJSON: (key) =>
+                      key === "meta" ? 1n : { caption: "fine alone" },
+                  },
+          }
+        );
+
+        expect([outcome.error, outcome.failed, seen]).toStrictEqual([
+          {
+            code: "server",
+            message:
+              "puppy/client could not send the meta of trip/b.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
+            retryable: false,
+          },
+          [],
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
     "opens a multipart upload through the route, and resumes it under the same grant after S3 fails a part",
     () =>
       Effect.gen(function* resume() {

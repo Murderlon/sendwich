@@ -332,22 +332,30 @@ const endpointRefusal = (
 const labelOf = ({ file, relativePath }: PreparedFile<unknown>) =>
   relativePath ?? file.name;
 
-const claimOf = (prepared: PreparedFile<unknown>) =>
-  Effect.try({
-    catch: (cause) =>
-      serverFailure(
-        `puppy/client could not send the meta of ${labelOf(prepared)} to the s3Handler route as JSON: ${messageOf(cause)}. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
-      ),
-    try: () => JSON.stringify(prepared.meta),
-  }).pipe(
-    Effect.as({
-      meta: prepared.meta,
-      name: prepared.file.name,
-      relativePath: prepared.relativePath,
-      size: prepared.file.size,
-      type: prepared.file.type,
-    })
+const claimOf = (prepared: PreparedFile<unknown>) => ({
+  meta: prepared.meta,
+  name: prepared.file.name,
+  relativePath: prepared.relativePath,
+  size: prepared.file.size,
+  type: prepared.file.type,
+});
+
+const unsendable = (body: EndpointRequest, detail: string) => {
+  const unsent = (body.type === "start" ? body.files : []).filter((claim) =>
+    Result.isFailure(Result.try(() => JSON.stringify(claim)))
   );
+
+  const [what, field] = Arr.isReadonlyArrayNonEmpty(unsent)
+    ? [
+        `the meta of ${unsent.map(({ name, relativePath }) => relativePath ?? name).join(" and ")}`,
+        "meta",
+      ]
+    : ["the input", "input"];
+
+  return serverFailure(
+    `puppy/client could not send ${what} to the s3Handler route as JSON: ${detail}. Set ${field} to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
+  );
+};
 
 type SignedOperation = Exclude<
   S3Request,
@@ -474,6 +482,11 @@ export function s3Upload<Meta, Input>(
     decode: (text: string) => Result.Result<A, E>,
     spent: Effect.Effect<void> = Effect.void
   ) {
+    const sent = yield* Effect.try({
+      catch: (cause) => unsendable(body, messageOf(cause)),
+      try: () => JSON.stringify(body),
+    });
+
     const url = yield* resolveUrl(endpoint, () =>
       serverFailure(
         `puppy/client could not resolve the endpoint option of s3Upload, "${endpoint}", to a URL. Pass an absolute URL, or a path such as "/api/uploads" on a page served over http or https.`
@@ -481,7 +494,7 @@ export function s3Upload<Meta, Input>(
     );
 
     const reply = yield* fetchUpload({
-      body: JSON.stringify(body),
+      body: sent,
       credentials: parsed.credentials ?? "same-origin",
       headers: yield* routeHeaders,
       method: "POST",
@@ -868,12 +881,10 @@ export function s3Upload<Meta, Input>(
     input: Input,
     claimed: Arr.NonEmptyReadonlyArray<PreparedFile<Meta>>
   ) {
-    const claims = yield* Effect.all(pipe(claimed, Arr.map(claimOf)));
-
     const answer = yield* post(
       endpoint,
       {
-        files: claims,
+        files: pipe(claimed, Arr.map(claimOf)),
         ...(input !== undefined && { input }),
         type: "start",
       },
