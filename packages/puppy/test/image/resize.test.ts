@@ -70,6 +70,7 @@ describe("resizeImage", () => {
     Effect.gen(function* namesTheOutput() {
       const uploader = uploaderOf({
         ...limits(1, ["image/webp"]),
+        sourceAccept: ["image/png"],
         transform: resizeImage({ format: "webp", maxWidth: 100 }),
       });
 

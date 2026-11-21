@@ -65,7 +65,7 @@ export const AvatarField = () => {
       {file?.status === "complete" && (
         <input type="hidden" name="avatar" value={file.result.id} />
       )}
-      <button type="submit" disabled={uploader.status === "busy"}>
+      <button type="submit" disabled={uploader.status === "uploading"}>
         Save
       </button>
     </>
@@ -154,7 +154,9 @@ export const TicketAttachments = ({
       {uploader.error && <p role="alert">{uploader.error.message}</p>}
       <button
         type="submit"
-        disabled={uploader.status === "busy" || uploader.files.length === 0}
+        disabled={
+          uploader.status === "uploading" || uploader.files.length === 0
+        }
       >
         Upload and save
       </button>

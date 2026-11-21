@@ -33,4 +33,4 @@
 </ul>
 
 {#each uploader.rejections as r (r.id)}<p role="alert">{r.message}</p>{/each}
-<button disabled={uploader.status === "busy"} onclick={() => uploader.upload()}>Upload</button>
+<button disabled={uploader.status === "uploading"} onclick={() => uploader.upload()}>Upload</button>

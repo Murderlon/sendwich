@@ -67,7 +67,7 @@ const { rootProps, inputProps, open, isDragging } = useDropzone(uploader, {
   </p>
   <button
     type="button"
-    :disabled="uploader.status === 'busy'"
+    :disabled="uploader.status === 'uploading'"
     @click="uploader.upload()"
   >
     Upload

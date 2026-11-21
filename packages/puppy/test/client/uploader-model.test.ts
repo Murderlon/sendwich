@@ -43,6 +43,7 @@ type Command =
 
 interface Sequence {
   readonly transform: boolean;
+  readonly maxFiles: 1 | 4;
   readonly commands: readonly Command[];
 }
 
@@ -54,9 +55,7 @@ const concurrency = 2;
 
 const attempts = 3;
 
-const maxFiles = 4;
-
-const handleOf = () =>
+const handleOf = (maxFiles: number) =>
   httpUpload<unknown, Touch>({
     accept: ["image/png"],
     maxFiles,
@@ -82,6 +81,8 @@ interface ModelFile {
   readonly tries: number;
   readonly code: string | null;
   readonly backoff: boolean;
+  readonly transformed: boolean;
+  readonly retrying: boolean;
 }
 
 interface Model {
@@ -161,12 +162,12 @@ const active: ReadonlySet<Status> = new Set([
 
 const statusOf = (files: readonly ModelFile[]) => {
   if (files.some((file) => active.has(file.status))) {
-    return "busy";
+    return "uploading";
   }
 
   return files.length === 0 || files.some((file) => file.status === "idle")
     ? "idle"
-    : "complete";
+    : "done";
 };
 
 const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
@@ -198,13 +199,29 @@ const namesWith = (model: Model, status: Status) =>
     model.files.flatMap((file) => (file.status === status ? [file.name] : []))
   );
 
+const unpassed = (model: Model, group: readonly string[]) => {
+  const at = group.findIndex((name) =>
+    model.files.some(
+      (file) => file.name === name && file.status === "preparing"
+    )
+  );
+
+  return at === -1 ? [] : group.slice(at);
+};
+
 const finish = (model: Model): Model => {
   const started =
     model.waiting && !model.files.some((file) => file.status === "preparing")
       ? { ...startBatch(model, namesWith(model, "idle")), waiting: false }
       : model;
 
-  return { ...started, files: pump(started.files) };
+  return {
+    ...started,
+    files: pump(started.files),
+    groups: started.groups
+      .map((group) => unpassed(started, group))
+      .filter((group) => group.length > 0),
+  };
 };
 
 const change = (
@@ -226,21 +243,32 @@ const failed =
 const added = (
   model: Model,
   files: readonly Added[],
-  transform: boolean
+  { maxFiles, transform }: Sequence
 ): Model => {
-  const passed = transform ? files : files.filter(({ kind }) => kind === "ok");
-  const accepted = passed.slice(0, Math.max(0, maxFiles - model.files.length));
+  const admitted = ({ kind }: Added) =>
+    kind === "ok" || (transform && kind === "size");
+
+  const passed = files.filter(admitted);
+
+  const accepted = passed.slice(
+    0,
+    maxFiles === 1 ? 1 : Math.max(0, maxFiles - model.files.length)
+  );
+
+  const replace = maxFiles === 1 && accepted.length > 0;
 
   return {
     ...model,
     files: [
-      ...model.files,
+      ...(replace ? [] : model.files),
       ...accepted.map(({ kind, name }) => ({
         backoff: false,
         code: null,
         kind,
         name,
+        retrying: false,
         status: transform ? ("preparing" as const) : ("idle" as const),
+        transformed: !transform,
         tries: 0,
       })),
     ],
@@ -248,11 +276,9 @@ const added = (
       ? [...model.groups, accepted.map(({ name }) => name)]
       : model.groups,
     rejections: [
-      ...(transform
-        ? []
-        : files.flatMap(({ kind, name }) =>
-            kind === "ok" ? [] : [{ name, reason: kind }]
-          )),
+      ...files.flatMap((file) =>
+        admitted(file) ? [] : [{ name: file.name, reason: file.kind }]
+      ),
       ...passed
         .slice(accepted.length)
         .map(({ name }) => ({ name, reason: "count" })),
@@ -270,7 +296,12 @@ const transformed = (model: Model, preparing: Preparing | undefined): Model => {
   }
 
   return target.kind === "ok"
-    ? change(model, target.name, (file) => ({ ...file, status: "idle" }))
+    ? change(model, target.name, (file) => ({
+        ...file,
+        retrying: false,
+        status: file.retrying ? "queued" : "idle",
+        transformed: true,
+      }))
     : {
         ...model,
         files: model.files.filter((file) => file !== target),
@@ -282,6 +313,7 @@ const transformed = (model: Model, preparing: Preparing | undefined): Model => {
 };
 
 const view = (snapshot: Snapshot) => ({
+  failed: snapshot.failed.map(({ name }) => name),
   files: snapshot.files.map((file) => ({
     attempts: file.status === "failed" ? file.attempts : null,
     code: file.status === "failed" ? file.error.code : null,
@@ -296,6 +328,9 @@ const view = (snapshot: Snapshot) => ({
 });
 
 const expected = (model: Model) => ({
+  failed: model.files.flatMap((file) =>
+    file.status === "failed" ? [file.name] : []
+  ),
   files: model.files.map((file) => ({
     attempts: file.status === "failed" ? file.tries : null,
     code: file.status === "failed" ? file.code : null,
@@ -307,17 +342,7 @@ const expected = (model: Model) => ({
 });
 
 const transforming = (model: Model) =>
-  model.groups
-    .flatMap((group) => {
-      const first = group.find((name) =>
-        model.files.some(
-          (file) => file.name === name && file.status === "preparing"
-        )
-      );
-
-      return first === undefined ? [] : [first];
-    })
-    .toSorted();
+  [...new Set(model.groups.flatMap((group) => group.slice(0, 1)))].toSorted();
 
 interface Step {
   readonly command: Command;
@@ -333,24 +358,41 @@ const uploaded = (model: Model): Model =>
     : startBatch(model, namesWith(model, "idle"));
 
 const stopped = (file: ModelFile): ModelFile =>
-  active.has(file.status) ? { ...file, status: "canceled" } : file;
+  active.has(file.status)
+    ? { ...file, retrying: false, status: "canceled" }
+    : file;
 
-const retried = (model: Model, target: ModelFile | undefined): Model =>
-  target?.status === "failed"
-    ? startBatch(model, new Set([target.name]))
+const retried = (model: Model, target: ModelFile | undefined): Model => {
+  if (target === undefined) {
+    return model;
+  }
+
+  if (
+    target.status === "failed" ||
+    (target.status === "canceled" && target.transformed)
+  ) {
+    return startBatch(model, new Set([target.name]));
+  }
+
+  return target.status === "canceled"
+    ? {
+        ...change(model, target.name, (file) => ({
+          ...file,
+          retrying: true,
+          status: "preparing",
+        })),
+        groups: [...model.groups, [target.name]],
+      }
     : model;
+};
 
-const nextModel = (
-  model: Model,
-  step: Step,
-  { transform }: Sequence
-): Model => {
+const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
   const target = model.files[step.target];
   const sending = step.request?.name;
 
   switch (step.command.kind) {
     case "add": {
-      return added(model, step.added, transform);
+      return added(model, step.added, sequence);
     }
 
     case "upload": {
@@ -541,11 +583,11 @@ const picked = <A>(list: readonly A[], pick: number) =>
 
 const runSequence = (sequence: Sequence) =>
   Effect.gen(function* runCommands() {
-    const { commands, transform } = sequence;
+    const { commands, maxFiles, transform } = sequence;
     const backend = receiver(() => "hold");
     const preparing: Preparing[] = [];
 
-    const uploader = handleOf().uploader({
+    const uploader = handleOf(maxFiles).uploader({
       concurrency,
       retry: { attempts },
       transform: transform ? [heldTransform(preparing)] : [],
@@ -671,8 +713,8 @@ const runSequence = (sequence: Sequence) =>
         `${label}: every listener saw the latest snapshot last`
       ).toBe(uploader.getSnapshot());
       expect(
-        statusOf(model.files) === "busy" || model.waiting ? 0 : unsettled,
-        `${label}: upload() settles once nothing is busy`
+        statusOf(model.files) === "uploading" || model.waiting ? 0 : unsettled,
+        `${label}: upload() settles once nothing is uploading`
       ).toBe(0);
     }
 
@@ -764,6 +806,7 @@ const examples: [Sequence][] = [
         { kind: "dismiss", pick: 1, via: "listener" },
         { kind: "dismissAll", via: "listener" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -778,18 +821,21 @@ const examples: [Sequence][] = [
         { kind: "network", pick: 0 },
         { kind: "retry", pick: 0, via: "direct" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "server", pick: 1, status: 415 }],
+      maxFiles: 4,
       transform: false,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "server", pick: 0, status: 503 }],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -800,6 +846,7 @@ const examples: [Sequence][] = [
         { kind: "upload", via: "direct" },
         { kind: "cancel", pick: 0, via: "direct" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -810,12 +857,14 @@ const examples: [Sequence][] = [
         { kind: "cancel", pick: 1, via: "direct" },
         { kind: "transformed", pick: 0 },
       ],
+      maxFiles: 4,
       transform: true,
     },
   ],
   [
     {
       commands: [...uploading, { kind: "cancel", pick: 0, via: "listener" }],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -834,6 +883,7 @@ const examples: [Sequence][] = [
         clear,
         { kind: "elapse" },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ]),
@@ -846,6 +896,7 @@ const examples: [Sequence][] = [
         { kind: "retry", pick: 0, via: "direct" },
         { kind: "succeed", pick: 0 },
       ],
+      maxFiles: 4,
       transform: false,
     },
   ],
@@ -860,6 +911,55 @@ const examples: [Sequence][] = [
         { kind: "transformed", pick: 0 },
         { kind: "succeed", pick: 1 },
       ],
+      maxFiles: 4,
+      transform: true,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok", "ok"], kind: "add" },
+        { kind: "cancel", pick: 1, via: "direct" },
+        { kind: "retry", pick: 1, via: "direct" },
+        { kind: "transformed", pick: 1 },
+        { kind: "transformed", pick: 0 },
+        { kind: "upload", via: "listener" },
+        { kind: "cancel", pick: 0, via: "listener" },
+        { kind: "retry", pick: 0, via: "listener" },
+        { kind: "succeed", pick: 0 },
+        { kind: "succeed", pick: 0 },
+      ],
+      maxFiles: 4,
+      transform: true,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok", "ok"], kind: "add" },
+        { kind: "cancel", pick: 1, via: "direct" },
+        { kind: "retry", pick: 1, via: "direct" },
+        { kind: "transformed", pick: 0 },
+        { kind: "transformed", pick: 0 },
+      ],
+      maxFiles: 4,
+      transform: true,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { kind: "transformed", pick: 0 },
+        { kind: "upload", via: "direct" },
+        { kind: "succeed", pick: 0 },
+        { files: ["type"], kind: "add" },
+        { files: ["type", "ok", "size"], kind: "add" },
+        { kind: "transformed", pick: 0 },
+        { files: ["size"], kind: "add" },
+        { kind: "transformed", pick: 0 },
+      ],
+      maxFiles: 1,
       transform: true,
     },
   ],
@@ -879,6 +979,7 @@ describe("generated uploader model", () => {
               minLength: 1,
               size: "max",
             }),
+            maxFiles: fc.constantFrom<1 | 4>(1, 4, 4),
             transform: fc.boolean(),
           }),
           runSequence,

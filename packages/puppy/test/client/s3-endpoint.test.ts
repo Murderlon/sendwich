@@ -360,7 +360,7 @@ describe("s3Upload with endpoint", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        yield* until(uploader, ({ status }) => status === "complete");
+        yield* until(uploader, ({ status }) => status === "done");
         expect(
           uploader.getSnapshot().files.map(({ status }) => status)
         ).toStrictEqual(["complete"]);
@@ -496,7 +496,10 @@ describe("s3Upload with endpoint", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        const done = yield* until(uploader, ({ status }) => status !== "busy");
+        const done = yield* until(
+          uploader,
+          ({ status }) => status !== "uploading"
+        );
 
         expect(
           done.files.map((file) =>
@@ -547,7 +550,10 @@ describe("s3Upload with endpoint", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        const done = yield* until(uploader, ({ status }) => status !== "busy");
+        const done = yield* until(
+          uploader,
+          ({ status }) => status !== "uploading"
+        );
 
         expect(
           done.files.map((file) =>

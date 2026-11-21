@@ -57,7 +57,7 @@ export const Attachments = defineComponent({
     </ul>
 
     <p v-for="r in uploader.rejections" :key="r.id" role="alert">{{ r.message }}</p>
-    <button :disabled="uploader.status === 'busy'" @click="uploader.upload()">Upload</button>
+    <button :disabled="uploader.status === 'uploading'" @click="uploader.upload()">Upload</button>
   `,
 });
 

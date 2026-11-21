@@ -8,7 +8,7 @@ import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import * as fc from "fast-check";
 import type { S3Request, S3SignedRequest } from "puppy/client";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 
 import { requestOf } from "../../src/protocol/s3.js";
 
@@ -185,6 +185,8 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
     sent,
   };
 };
+
+export const fileId: unknown = expect.stringMatching(/^file-/u);
 
 export const run = <Args extends readonly unknown[], A>(
   call: (...args: Args) => Promise<A>,

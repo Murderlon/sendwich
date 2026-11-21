@@ -13,6 +13,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { restrictionsOf } from "#protocol";
+import type { Restrictions } from "#protocol";
+
 import { messageOf, retrying, UploadFailure } from "./failure.js";
 import type {
   Added,
@@ -21,6 +24,7 @@ import type {
   Snapshot,
   Started,
   State,
+  Status,
   Tracked,
   View,
 } from "./lifecycle.js";
@@ -33,6 +37,7 @@ import {
   dismissRejection,
   fail,
   initial,
+  movable,
   planned,
   prepared,
   previewed,
@@ -40,15 +45,16 @@ import {
   progressed,
   pump,
   queue,
-  queueable,
   refuseBatch,
   remove,
+  reprepare,
   reset,
   sameView,
   setMeta,
   snapshotOf,
   unqueue,
 } from "./lifecycle.js";
+import { randomKey } from "./shared.js";
 import type { Strategy } from "./strategy.js";
 import type {
   CompletedFile,
@@ -61,7 +67,6 @@ import type {
 
 export interface StoreOptions<Done, Meta, Input> {
   readonly strategy: Strategy<Done, Meta, Input>;
-  readonly ids: Ref.Ref<number>;
   readonly messages: Messages;
   readonly input: () => Input;
   readonly autoUpload: boolean;
@@ -175,12 +180,18 @@ const previewOf = (file: File, preview: Exclude<PreviewOption, false>) =>
         Effect.option
       );
 
+const settled = (map: FiberMap.FiberMap<string>, id: string) =>
+  Option.match(FiberMap.getUnsafe(map, id), {
+    onNone: () => Effect.void,
+    onSome: Fiber.await,
+  });
+
 const outcomeOf = <Done, Meta>(
   snapshot: Snapshot<Done, Meta>
 ): UploadResult<Done, Meta> => ({
   completed: snapshot.files.filter((view) => view.status === "complete"),
   error: snapshot.error,
-  failed: snapshot.files.filter((view) => view.status === "failed"),
+  failed: snapshot.failed,
   rejections: snapshot.rejections,
 });
 
@@ -194,10 +205,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const loaded = new Map<string, number>();
   const start = initial<Done, Meta>();
 
-  const declared: Declared = {
-    accept: options.sourceAccept ?? restrictions.accept,
-    maxFiles: restrictions.maxFiles,
-  };
+  const accept = options.sourceAccept ?? restrictions.accept;
+
+  const admission: Restrictions =
+    options.transforms.length === 0
+      ? restrictions
+      : { ...restrictionsOf({ accept }), maxFiles: restrictions.maxFiles };
+
+  const declared: Declared = { accept, maxFiles: restrictions.maxFiles };
 
   const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
@@ -210,14 +225,21 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const { release = () => Effect.void } = options.strategy;
 
+  const releases = yield* FiberMap.make<string>().pipe(
+    Scope.provide(yield* Scope.make())
+  );
+
   const releaseAfter = (
     stopping: Effect.Effect<unknown>,
     { file, view }: Tracked<Done, Meta>
   ) =>
-    Effect.forkDetach(
+    FiberMap.run(
+      releases,
+      view.id,
       stopping.pipe(
         Effect.andThen(() => release({ file, id: view.id, meta: view.meta }))
-      )
+      ),
+      { onlyIfMissing: true }
     );
 
   yield* Effect.addFinalizer(() =>
@@ -332,13 +354,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       revoke(change.dropped);
 
       for (const tracked of change.released) {
-        yield* releaseAfter(
-          Option.match(FiberMap.getUnsafe(jobs, tracked.view.id), {
-            onNone: () => Effect.void,
-            onSome: Fiber.await,
-          }),
-          tracked
-        );
+        yield* releaseAfter(settled(jobs, tracked.view.id), tracked);
       }
 
       for (const id of change.stopped) {
@@ -408,7 +424,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
           view.status === "uploading" &&
           plan === started.plan
       )
-        ? runPlan(started).pipe(
+        ? settled(releases, started.id).pipe(
+            Effect.andThen(runPlan(started)),
             Effect.raceFirst(flushProgress),
             Effect.flatMap((sent) => settle(started.id, sent))
           )
@@ -584,12 +601,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
         )
     );
 
-  const startBatch = (ids: ReadonlySet<string>) =>
-    commit((state) => queue(state, ids)).pipe(
+  const startBatch = (ids: ReadonlySet<string>, from: readonly Status[]) =>
+    commit((state) => queue(state, ids, from)).pipe(
       Effect.flatMap((before) => {
         const moved = new Set(
-          before.files.flatMap(({ view }) =>
-            ids.has(view.id) && queueable(view) ? [view.id] : []
+          before.files.flatMap((tracked) =>
+            movable(ids, from)(tracked) ? [tracked.view.id] : []
           )
         );
 
@@ -614,31 +631,54 @@ export const openStore = Effect.fnUntraced(function* openStore<
         })
       );
 
-      const first = yield* Ref.getAndUpdate(
-        options.ids,
-        (id) => id + picked.length
-      );
-
-      const incoming = picked.map(
-        ({ file, meta, relativePath }, index): Incoming<Meta> => ({
-          file,
-          id: `file-${first + index}`,
-          meta,
-          relativePath,
-        })
+      const incoming = yield* Effect.all(
+        picked.map(({ file, meta, relativePath }) =>
+          randomKey.pipe(
+            Effect.map((key): Incoming<Meta> => ({
+              file,
+              id: `file-${key}`,
+              meta,
+              relativePath,
+            }))
+          )
+        )
       );
 
       yield* commit((state) =>
         admit(
           state,
-          restrictions,
+          admission,
           options.messages,
           incoming,
-          options.transforms.length === 0
+          options.transforms.length === 0 ? "idle" : "preparing"
         )
       );
 
       return new Set(incoming.map(({ id }) => id));
+    });
+
+  const leftPreparing = (id: string) =>
+    waitFor(
+      ({ state }) =>
+        !state.files.some(
+          ({ view }) => view.id === id && view.status === "preparing"
+        )
+    );
+
+  const prepareAll = (ids: ReadonlySet<string>) =>
+    Effect.gen(function* prepareEach() {
+      for (const id of ids) {
+        const target = current().state.files.find(
+          ({ view }) => view.id === id && view.status === "preparing"
+        );
+
+        if (target !== undefined) {
+          yield* FiberMap.run(jobs, id, prepare(id, target.file), {
+            onlyIfMissing: true,
+          });
+          yield* leftPreparing(id);
+        }
+      }
     });
 
   const follow = (added: ReadonlySet<string>) =>
@@ -654,20 +694,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
         );
       }
 
-      for (const id of added) {
-        const target = current().state.files.find(
-          ({ view }) => view.id === id && view.status === "preparing"
-        );
-
-        if (target !== undefined) {
-          yield* FiberMap.run(jobs, id, prepare(id, target.file)).pipe(
-            Effect.flatMap(Fiber.await)
-          );
-        }
-      }
+      yield* prepareAll(added);
 
       if (options.autoUpload) {
-        yield* startBatch(added);
+        yield* startBatch(added, ["idle"]);
       }
     });
 
@@ -684,27 +714,40 @@ export const openStore = Effect.fnUntraced(function* openStore<
     );
 
     if (idle.size > 0) {
-      yield* Fiber.join(yield* startBatch(idle));
+      yield* Fiber.join(yield* startBatch(idle, ["idle"]));
     }
 
     const { snapshot } = yield* waitFor(
-      (now) => now.snapshot.status !== "busy"
+      (now) => now.snapshot.status !== "uploading"
     );
 
     return outcomeOf(snapshot);
   });
 
-  const retry = (id: string | undefined) =>
+  const retryFailed = () =>
     startBatch(
       new Set(
         current().snapshot.files.flatMap((view) =>
-          view.status === "failed" &&
-          (id === undefined ? view.error.retryable : view.id === id)
-            ? [view.id]
-            : []
+          view.status === "failed" && view.error.retryable ? [view.id] : []
         )
+      ),
+      ["failed"]
+    );
+
+  const retryFile = (id: string) => {
+    const ids = new Set([id]);
+
+    return commit((state) => reprepare(state, id)).pipe(
+      Effect.flatMap((before) =>
+        reprepare(before, id) === before
+          ? startBatch(ids, ["failed", "canceled"])
+          : prepareAll(ids).pipe(Effect.andThen(startBatch(ids, ["idle"])))
       )
     );
+  };
+
+  const retry = (id: string | undefined) =>
+    id === undefined ? retryFailed() : retryFile(id);
 
   return {
     add: (files: readonly Added[]) =>

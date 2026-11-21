@@ -27,14 +27,14 @@ The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, erro
 
 Every transition checks the file's current status and does nothing when it does not match. A response that lands after a cancel finds the file `canceled` and changes nothing (**Make Operations Idempotent**).
 
-`status` is `busy` while any file is `preparing`, `queued` or `uploading`. It is `idle` when there is no file or a file waits in `idle`. Otherwise every file is settled and it is `complete`.
+`status` is `uploading` while any file is `preparing`, `queued` or `uploading`. It is `idle` when there is no file or a file waits in `idle`. Otherwise every file is settled and it is `done`, failed files included. `failed` lists the files whose status is `failed`, and keeps its reference while those files do not change.
 
 ## Commands
 
 `add`, `upload`, `cancel(id?)`, `retry(id?)`, `remove`, `setMeta`, `dismissRejection`, `clearRejections`, `reset`, `destroy`, plus `subscribe` and `getSnapshot`.
 
 - `add` runs `onBeforeAdd`, then checks the count. A file beyond `maxFiles` becomes a `count` rejection. With `maxFiles: 1`, the first accepted file replaces the current one. Without a transform, type and size are checked first, so a refused file takes no slot. Each `add` replaces the previous rejections.
-- `upload()` waits for transforms to finish, then queues every `idle` file as one batch: `onBeforeUpload`, `prepare`, then one request per file. It resolves `{ completed, failed, rejections, error }` once nothing is busy, with every complete and failed file in the list.
+- `upload()` waits for transforms to finish, then queues every `idle` file as one batch: `onBeforeUpload`, `prepare`, then one request per file. It resolves `{ completed, failed, rejections, error }` once nothing is uploading, with every complete and failed file in the list.
 - `retry(id)` queues one failed file as a new batch, so it gets a fresh plan. A plan keeps its idempotency key across automatic retries, and `httpUpload` keeps it across a manual retry of the same file too. `retry()` does this for every failure whose error is retryable.
 
 ## Effect mapping

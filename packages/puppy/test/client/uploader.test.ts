@@ -11,6 +11,7 @@ import {
   echo,
   endpoint,
   fakeTime,
+  fileId,
   gate,
   jpeg,
   png,
@@ -52,6 +53,11 @@ const gallery = () =>
   });
 
 const avatar = () => httpUpload({ ...limits, maxFiles: 1 });
+
+type Avatar = ReturnType<typeof avatar>;
+
+const heicToPng = (file: File) =>
+  file.type === "image/heic" ? new Blob([png], { type: "image/png" }) : file;
 
 const refusing =
   (name: string) =>
@@ -114,7 +120,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "walks three files through idle, queued, uploading and complete while status reads busy then done",
+    "walks three files through idle, queued, uploading and complete while status reads uploading then done",
     () =>
       Effect.gen(function* uploadThree() {
         const backend = receiver();
@@ -150,7 +156,7 @@ describe("httpUpload(...).uploader", () => {
           "b.png": lifecycle,
           "c.png": lifecycle,
         });
-        expect(statuses).toStrictEqual(["idle", "busy", "complete"]);
+        expect(statuses).toStrictEqual(["idle", "uploading", "done"]);
         expect(result.completed.map((file) => file.result)).toStrictEqual([
           { name: "a.png" },
           { name: "b.png" },
@@ -190,7 +196,7 @@ describe("httpUpload(...).uploader", () => {
         expect(first.rejections).toStrictEqual([
           {
             file: big,
-            id: "file-0",
+            id: fileId,
             maxSize: 1000,
             message: "big.png is too big. Pick a photo under 1 KB.",
             reason: "size",
@@ -199,7 +205,7 @@ describe("httpUpload(...).uploader", () => {
           {
             accept: ["image/png"],
             file: pdf,
-            id: "file-1",
+            id: fileId,
             message:
               "notes.pdf is not an accepted type. Accepted types: image/png.",
             reason: "type",
@@ -223,7 +229,7 @@ describe("httpUpload(...).uploader", () => {
         expect(second.rejections).toStrictEqual([
           {
             file: four[3],
-            id: "file-5",
+            id: fileId,
             maxFiles: 3,
             message: "4.png was left out. This upload takes at most 3 files.",
             reason: "count",
@@ -247,12 +253,16 @@ describe("httpUpload(...).uploader", () => {
           new File([png], "notes.pdf", { type: "application/pdf" }),
           new File([png], "slides.pdf", { type: "application/pdf" }),
         ]);
-        yield* until(uploader, ({ rejections }) => rejections.length === 3);
 
-        uploader.dismissRejection("file-1");
+        const added = yield* until(
+          uploader,
+          ({ rejections }) => rejections.length === 3
+        );
+
+        uploader.dismissRejection(added.rejections[1]?.id ?? "");
         const afterOne = names();
 
-        uploader.dismissRejection("file-9");
+        uploader.dismissRejection("no-such-file");
         const afterUnknown = names();
 
         uploader.dismissRejection();
@@ -274,20 +284,92 @@ describe("httpUpload(...).uploader", () => {
 
         uploader.add([pngFile("first.png")]);
 
-        yield* until(uploader, ({ status }) => status === "complete");
+        yield* until(uploader, ({ status }) => status === "done");
 
         uploader.add([pngFile("second.png")]);
 
         const replaced = yield* until(
           uploader,
           ({ files, status }) =>
-            files[0]?.name === "second.png" && status === "complete"
+            files[0]?.name === "second.png" && status === "done"
         );
 
         expect(named(replaced.files)).toStrictEqual([
           { name: "second.png", status: "complete" },
         ]);
         expect(replaced.rejections).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
+    "keeps the current file when maxFiles is 1 and a transform is set but the new file is not a sourceAccept type, else not an accept type",
+    () =>
+      Effect.gen(function* keepAvatar() {
+        receiver();
+        const pdf = new File([png], "notes.pdf", { type: "application/pdf" });
+        const heic = new File([jpeg], "photo.heic", { type: "image/heic" });
+
+        const refusedOn = (uploader: ReturnType<Avatar["uploader"]>) =>
+          Effect.gen(function* addRefused() {
+            uploader.add([pngFile("first.png")]);
+            yield* until(uploader, ({ status }) => status === "done");
+            uploader.add([pdf, heic]);
+            yield* quiet;
+
+            const { files, rejections } = uploader.getSnapshot();
+
+            return { files: named(files), rejections };
+          });
+
+        const outcomes = [
+          yield* refusedOn(
+            avatar().uploader({
+              autoUpload: true,
+              sourceAccept: ["image/png", "image/heic"],
+              transform: heicToPng,
+            })
+          ),
+          yield* refusedOn(
+            avatar().uploader({ autoUpload: true, transform: heicToPng })
+          ),
+        ];
+
+        expect(outcomes).toStrictEqual([
+          {
+            files: [{ name: "photo.png", status: "complete" }],
+            rejections: [
+              {
+                accept: ["image/png", "image/heic"],
+                file: pdf,
+                id: fileId,
+                message:
+                  "notes.pdf is not an accepted type. Accepted types: image/png, image/heic.",
+                reason: "type",
+              },
+            ],
+          },
+          {
+            files: [{ name: "first.png", status: "complete" }],
+            rejections: [
+              {
+                accept: ["image/png"],
+                file: pdf,
+                id: fileId,
+                message:
+                  "notes.pdf is not an accepted type. Accepted types: image/png.",
+                reason: "type",
+              },
+              {
+                accept: ["image/png"],
+                file: heic,
+                id: fileId,
+                message:
+                  "photo.heic is not an accepted type. Accepted types: image/png.",
+                reason: "type",
+              },
+            ],
+          },
+        ]);
       })
   );
 
@@ -396,7 +478,215 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "reports complete once every file finished, canceled and failed ones included, and idle again on the next add",
+    "uploads a file canceled mid-upload again on retry(id), and leaves it canceled on retry()",
+    () =>
+      Effect.gen(function* retryCanceled() {
+        let held = true;
+
+        const backend = receiver((sent) => (held ? "hold" : echo(sent)));
+        const uploader = gallery().uploader();
+
+        uploader.add([pngFile("a.png")]);
+
+        const added = yield* until(uploader, ({ files }) => files.length === 1);
+
+        const id = added.files[0]?.id ?? "";
+        const first = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => backend.sent.length === 1);
+        uploader.cancel(id);
+        yield* Fiber.join(first);
+        uploader.retry();
+        yield* quiet;
+
+        const afterRetryAll = named(uploader.getSnapshot().files);
+
+        held = false;
+        uploader.retry(id);
+        yield* quiet;
+
+        const done = uploader.getSnapshot();
+
+        expect([afterRetryAll, named(done.files), backend.log()]).toStrictEqual(
+          [
+            [{ name: "a.png", status: "canceled" }],
+            [{ name: "a.png", status: "complete" }],
+            ["POST a.png aborted", "POST a.png 200"],
+          ]
+        );
+      })
+  );
+
+  it.effect(
+    "runs the transform again on retry(id) for a file canceled while it was preparing, and uploads its output",
+    () =>
+      Effect.gen(function* retryPreparing() {
+        const backend = receiver();
+        const started: string[] = [];
+        const statuses: string[] = [];
+
+        const uploader = gallery().uploader({
+          transform: (file) => {
+            started.push(file.name);
+
+            return started.length === 1
+              ? gate<File>().promise
+              : pngFile("resized.png");
+          },
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file !== undefined && statuses.at(-1) !== file.status) {
+            statuses.push(file.status);
+          }
+        });
+
+        uploader.add([pngFile("photo.png")]);
+        yield* poll(() => started.length === 1);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        uploader.cancel(id);
+        uploader.retry(id);
+        yield* quiet;
+
+        const done = uploader.getSnapshot();
+
+        expect([
+          started,
+          statuses,
+          done.files.map((file) =>
+            file.status === "complete" ? [file.name, file.result] : file.status
+          ),
+          backend.log(),
+        ]).toStrictEqual([
+          ["photo.png", "photo.png"],
+          [
+            "preparing",
+            "canceled",
+            "preparing",
+            "idle",
+            "queued",
+            "uploading",
+            "complete",
+          ],
+          [["resized.png", { name: "resized.png" }]],
+          ["POST resized.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "keeps the retry's transform running when the add that brought the file reaches it later",
+    () =>
+      Effect.gen(function* retryBeforeAddReaches() {
+        const backend = receiver();
+        const first = gate<File>();
+        const retried = gate<File>();
+        const calls: { name: string; signal: AbortSignal }[] = [];
+
+        const uploader = gallery().uploader({
+          transform: (file, { signal }) => {
+            calls.push({ name: file.name, signal });
+
+            if (file.name === "a.png") {
+              return first.promise;
+            }
+
+            return calls.length === 2 ? retried.promise : pngFile("again.png");
+          },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* poll(() => calls.length === 1);
+
+        const id = uploader.getSnapshot().files[1]?.id ?? "";
+
+        uploader.cancel(id);
+        uploader.retry(id);
+        yield* poll(() => calls.length === 2);
+        first.open(pngFile("a-ready.png"));
+        yield* quiet;
+        retried.open(pngFile("b-ready.png"));
+        yield* quiet;
+
+        expect([
+          calls.map(({ name, signal }) => [name, signal.aborted]),
+          uploader.getSnapshot().files.map((file) => [file.name, file.status]),
+          backend.log(),
+        ]).toStrictEqual([
+          [
+            ["a.png", false],
+            ["b.png", false],
+          ],
+          [
+            ["a-ready.png", "idle"],
+            ["b-ready.png", "complete"],
+          ],
+          ["POST b-ready.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "runs the transform again on retry(id) after it threw, and uploads its output",
+    () =>
+      Effect.gen(function* retryTransformFailure() {
+        const backend = receiver();
+        let calls = 0;
+
+        const uploader = gallery().uploader({
+          transform: () => {
+            calls += 1;
+
+            if (calls === 1) {
+              throw new Error("the decoder crashed");
+            }
+
+            return pngFile("resized.png");
+          },
+        });
+
+        uploader.add([pngFile("photo.png")]);
+
+        const { files } = yield* until(
+          uploader,
+          (snapshot) => snapshot.files[0]?.status === "failed"
+        );
+
+        uploader.retry(files[0]?.id ?? "");
+        yield* quiet;
+
+        expect([
+          files.map((file) =>
+            file.status === "failed"
+              ? [file.name, file.error.code, file.error.message]
+              : file.status
+          ),
+          uploader
+            .getSnapshot()
+            .files.map((file) =>
+              file.status === "complete"
+                ? [file.name, file.result]
+                : file.status
+            ),
+          backend.log(),
+        ]).toStrictEqual([
+          [
+            [
+              "photo.png",
+              "transform",
+              "photo.png could not be prepared for upload: the decoder crashed",
+            ],
+          ],
+          [["resized.png", { name: "resized.png" }]],
+          ["POST resized.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "reports done once every file finished, canceled and failed ones included, lists only the failed file in failed, and idle again on the next add",
     () =>
       Effect.gen(function* settleMixed() {
         const backend = receiver((sent) =>
@@ -415,7 +705,7 @@ describe("httpUpload(...).uploader", () => {
         const done = yield* Effect.forkChild(run(uploader.upload));
 
         yield* poll(() => backend.sent.length === 1);
-        const busy = uploader.getSnapshot().status;
+        const uploading = uploader.getSnapshot().status;
 
         uploader.cancel(uploader.getSnapshot().files[0]?.id);
         yield* Fiber.join(done);
@@ -437,22 +727,63 @@ describe("httpUpload(...).uploader", () => {
         );
 
         expect([
-          busy,
+          uploading,
           settled.status,
           named(settled.files),
+          named(settled.failed),
           canceled.map(({ name }) => name),
           again.status,
         ]).toStrictEqual([
-          "busy",
-          "complete",
+          "uploading",
+          "done",
           [
             { name: "held.png", status: "canceled" },
             { name: "fake.png", status: "failed" },
             { name: "next.png", status: "complete" },
           ],
+          [{ name: "fake.png", status: "failed" }],
           ["held.png"],
           "idle",
         ]);
+      })
+  );
+
+  it.effect(
+    "reports done with every file in failed when every upload fails, the same list upload() resolves with",
+    () =>
+      Effect.gen(function* everyFileFails() {
+        receiver(() => ({ body: null, status: 415 }));
+        const uploader = gallery().uploader();
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* until(uploader, ({ files }) => files.length === 2);
+
+        const result = yield* run(uploader.upload);
+        const settled = uploader.getSnapshot();
+
+        uploader.add([pngFile("big.png", new Uint8Array(1001).fill(1))]);
+
+        const rejected = uploader.getSnapshot();
+
+        expect([
+          settled.status,
+          named(settled.failed),
+          settled.failed.map(({ error }) => error.code),
+          result.failed,
+          rejected.rejections.length,
+          rejected.failed,
+        ]).toStrictEqual([
+          "done",
+          [
+            { name: "a.png", status: "failed" },
+            { name: "b.png", status: "failed" },
+          ],
+          ["invalid_type", "invalid_type"],
+          settled.failed,
+          1,
+          settled.failed,
+        ]);
+        expect(rejected.failed).toBe(settled.failed);
       })
   );
 
@@ -570,6 +901,7 @@ describe("httpUpload(...).uploader", () => {
         const statuses: string[] = [];
 
         const converted = avatar().uploader({
+          sourceAccept: ["image/jpeg"],
           transform: () => new Blob([png], { type: "image/png" }),
         });
 
@@ -588,6 +920,7 @@ describe("httpUpload(...).uploader", () => {
         const result = yield* run(converted.upload);
 
         const broken = avatar().uploader({
+          sourceAccept: ["image/jpeg"],
           transform: () => {
             throw new Error("canvas is not available");
           },
@@ -802,6 +1135,7 @@ describe("httpUpload(...).uploader", () => {
           {
             accept: ["image/png"],
             error: null,
+            failed: [],
             files: [],
             maxFiles: 3,
             progress: {
@@ -817,6 +1151,34 @@ describe("httpUpload(...).uploader", () => {
           first,
           [],
           [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "gives files from different handles on one page different ids",
+    () =>
+      Effect.gen(function* idsAcrossHandles() {
+        receiver();
+        const photos = gallery().uploader();
+        const portrait = avatar().uploader();
+
+        photos.add([pngFile("a.png")]);
+        portrait.add([pngFile("b.png")]);
+
+        const sent = yield* run(httpUpload({ url: endpoint }).upload, [
+          pngFile("c.png"),
+        ]);
+
+        const ids = [
+          photos.getSnapshot().files[0]?.id,
+          portrait.getSnapshot().files[0]?.id,
+          sent.completed[0]?.id,
+        ];
+
+        expect([ids, new Set(ids).size]).toStrictEqual([
+          [fileId, fileId, fileId],
+          3,
         ]);
       })
   );
@@ -1051,10 +1413,7 @@ describe("httpUpload(...).uploader", () => {
         uploader.cancel(uploader.getSnapshot().files[1]?.id);
         first.open(pngFile("a.png"));
 
-        const done = yield* until(
-          uploader,
-          ({ status }) => status === "complete"
-        );
+        const done = yield* until(uploader, ({ status }) => status === "done");
 
         expect(named(done.files)).toStrictEqual([
           { name: "a.png", status: "complete" },
@@ -1077,7 +1436,7 @@ describe("httpUpload(...).uploader", () => {
         let after = "none";
 
         uploader.subscribe(({ status }) => {
-          if (status === "complete") {
+          if (status === "done") {
             throw broke;
           }
         });
@@ -1097,7 +1456,7 @@ describe("httpUpload(...).uploader", () => {
           result.completed.map((file) => file.name),
           after,
           thrown,
-        ]).toStrictEqual([["a.png"], "complete", [broke]]);
+        ]).toStrictEqual([["a.png"], "done", [broke]]);
       })
   );
 

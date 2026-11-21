@@ -22,11 +22,12 @@ export type View<Done, Meta> = UploadFile<Done, Meta>;
 
 export type Snapshot<Done, Meta> = UploaderSnapshot<Done, Meta>;
 
-type Status = UploadFile<unknown, unknown>["status"];
+export type Status = UploadFile<unknown, unknown>["status"];
 
 export interface Tracked<Done, Meta> {
   readonly view: View<Done, Meta>;
   readonly file: File;
+  readonly transformed: boolean;
   readonly plan: Plan<Done> | null;
   readonly started: number;
 }
@@ -166,17 +167,15 @@ export const admit = <Done, Meta>(
   restrictions: Restrictions,
   messages: Messages,
   incoming: readonly Incoming<Meta>[],
-  checkNow: boolean
+  status: "idle" | "preparing"
 ): State<Done, Meta> => {
   const maxFiles = restrictions.maxFiles ?? Number.POSITIVE_INFINITY;
 
-  const [passed, refused] = checkNow
-    ? Array.partition(incoming, (entry) =>
-        Result.mapError(restrictions.check(entry.file), (rejection) =>
-          rejectionOf(restrictions, messages, entry, rejection)
-        ).pipe(Result.map(() => entry))
-      )
-    : [incoming, []];
+  const [passed, refused] = Array.partition(incoming, (entry) =>
+    Result.mapError(restrictions.check(entry.file), (rejection) =>
+      rejectionOf(restrictions, messages, entry, rejection)
+    ).pipe(Result.map(() => entry))
+  );
 
   const slots = maxFiles === 1 ? 1 : Math.max(0, maxFiles - state.files.length);
 
@@ -204,6 +203,7 @@ export const admit = <Done, Meta>(
           file,
           plan: null,
           started: 0,
+          transformed: status === "idle",
           view: {
             id,
             meta,
@@ -211,7 +211,7 @@ export const admit = <Done, Meta>(
             preview: null,
             relativePath,
             size: file.size,
-            status: checkNow ? "idle" : "preparing",
+            status,
             type: file.type,
           },
         })
@@ -249,6 +249,7 @@ export const prepared = <Done, Meta>(
               (tracked) => ({
                 ...tracked,
                 file,
+                transformed: true,
                 view: {
                   ...baseOf(tracked.view),
                   name: file.name,
@@ -262,19 +263,17 @@ export const prepared = <Done, Meta>(
     }
   );
 
-export const queueable = <Done, Meta>(view: View<Done, Meta>) =>
-  view.status === "idle" ||
-  (view.status === "failed" && view.error.code !== "transform");
+export const movable =
+  (ids: ReadonlySet<string>, from: readonly Status[]) =>
+  <Done, Meta>(tracked: Tracked<Done, Meta>) =>
+    tracked.transformed && among(ids, from)(tracked);
 
 export const queue = <Done, Meta>(
   state: State<Done, Meta>,
-  ids: ReadonlySet<string>
+  ids: ReadonlySet<string>,
+  from: readonly Status[]
 ): State<Done, Meta> => {
-  const next = edit(
-    state,
-    ({ view }) => ids.has(view.id) && queueable(view),
-    moveTo("queued")
-  );
+  const next = edit(state, movable(ids, from), moveTo("queued"));
 
   return next === state ? state : { ...next, error: null };
 };
@@ -407,6 +406,18 @@ export const fail = <Done, Meta>(
     plan: null,
     view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
   }));
+
+export const reprepare = <Done, Meta>(
+  state: State<Done, Meta>,
+  id: string
+): State<Done, Meta> =>
+  edit(
+    state,
+    (tracked) =>
+      among(new Set([id]), ["canceled", "failed"])(tracked) &&
+      !tracked.transformed,
+    moveTo("preparing")
+  );
 
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
@@ -544,12 +555,27 @@ const statusOf = <Done, Meta>(
   views: readonly View<Done, Meta>[]
 ): Snapshot<Done, Meta>["status"] => {
   if (views.some(isActive)) {
-    return "busy";
+    return "uploading";
   }
 
   return views.length === 0 || views.some((view) => view.status === "idle")
     ? "idle"
-    : "complete";
+    : "done";
+};
+
+const failedOf = <Done, Meta>(
+  views: readonly View<Done, Meta>[],
+  previous: Snapshot<Done, Meta> | null
+): Snapshot<Done, Meta>["failed"] => {
+  const failed = views.flatMap((view) =>
+    view.status === "failed" ? [view] : []
+  );
+
+  return previous !== null &&
+    previous.failed.length === failed.length &&
+    previous.failed.every((view, index) => view === failed[index])
+    ? previous.failed
+    : failed;
 };
 
 export const sameView = <Done, Meta>(
@@ -576,6 +602,7 @@ export const snapshotOf = <Done, Meta>(
   return {
     accept,
     error: state.error,
+    failed: failedOf(files, previous),
     files,
     maxFiles,
     progress:

@@ -64,7 +64,9 @@ export const TicketAttachments = ({
       {uploader.error && <p role="alert">{uploader.error.message}</p>}
       <button
         type="submit"
-        disabled={uploader.status === "busy" || uploader.files.length === 0}
+        disabled={
+          uploader.status === "uploading" || uploader.files.length === 0
+        }
       >
         Upload
       </button>

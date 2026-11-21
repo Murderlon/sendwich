@@ -26,7 +26,7 @@ node upload.mts --url "$URL/api/plain" --abort-ms 50 "$F/big.pdf"               
 
 ## Uploader
 
-`uploader.mts` drives `httpUpload(...).uploader(...)`. It prints one timestamped line per file status change and per store `status` change, then the result and its emission count. Each file goes `idle`, `queued`, `uploading`, then `complete`, and the store goes `idle`, `busy`, then `complete`.
+`uploader.mts` drives `httpUpload(...).uploader(...)`. It prints one timestamped line per file status change and per store `status` change, then the result and its emission count. Each file goes `idle`, `queued`, `uploading`, then `complete`, and the store goes `idle`, `uploading`, then `done`.
 
 ```sh
 node uploader.mts --url "$URL/api/plain" --concurrency 1 --max-size 1000 --size-message "Too big" "$F/a.png" "$F/b.png" "$F/big.png"

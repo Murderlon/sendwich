@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+
+import { acceptList } from "#protocol";
 
 import { addedOf } from "./lifecycle.js";
 import { atLeastOne } from "./shared.js";
@@ -69,6 +70,7 @@ const limits = Schema.decodeUnknownSync(
       Schema.Boolean,
       Schema.Struct({ size: atLeastOne }),
     ]),
+    sourceAccept: Schema.optional(acceptList),
   })
 );
 
@@ -112,68 +114,63 @@ export const looseHandle = <Done, Meta, Input>({
   attempts: defaultAttempts,
   messages,
   strategy,
-}: HandleSpec<Done, Meta, Input>): UploadHandle<Done, Meta, Input> => {
-  const ids = Ref.makeUnsafe(0);
+}: HandleSpec<Done, Meta, Input>): UploadHandle<Done, Meta, Input> => ({
+  upload: (
+    files: Iterable<File | DroppedFile>,
+    batch: BatchSettings<Meta, Input> = {}
+  ) =>
+    Effect.runPromise(
+      withSignal(
+        Effect.scoped(
+          Effect.gen(function* uploadOnce() {
+            const store = yield* openStore({
+              attempts: defaultAttempts,
+              autoUpload: false,
+              concurrency: 3,
+              input: readerOf(batch.input),
+              messages,
+              metaOf: batch.meta ?? noMeta,
+              strategy,
+              transforms: [],
+            });
 
-  return {
-    upload: (
-      files: Iterable<File | DroppedFile>,
-      batch: BatchSettings<Meta, Input> = {}
-    ) =>
-      Effect.runPromise(
-        withSignal(
-          Effect.scoped(
-            Effect.gen(function* uploadOnce() {
-              const store = yield* openStore({
-                attempts: defaultAttempts,
-                autoUpload: false,
-                concurrency: 3,
-                ids,
-                input: readerOf(batch.input),
-                messages,
-                metaOf: batch.meta ?? noMeta,
-                strategy,
-                transforms: [],
-              });
+            if (batch.onProgress !== undefined) {
+              store.listeners.add(progressReporter(batch.onProgress));
+            }
 
-              if (batch.onProgress !== undefined) {
-                store.listeners.add(progressReporter(batch.onProgress));
-              }
+            yield* store.add(Array.from(files, addedOf));
 
-              yield* store.add(Array.from(files, addedOf));
+            return yield* store.upload;
+          })
+        ).pipe(Effect.orDie),
+        batch.signal
+      )
+    ),
+  uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
+    const { attempts, concurrency, preview, sourceAccept } = limits({
+      attempts: uploader.retry?.attempts ?? defaultAttempts,
+      concurrency: uploader.concurrency ?? 3,
+      preview: uploader.preview ?? false,
+      sourceAccept: uploader.sourceAccept,
+    });
 
-              return yield* store.upload;
-            })
-          ).pipe(Effect.orDie),
-          batch.signal
-        )
-      ),
-    uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
-      const { attempts, concurrency, preview } = limits({
-        attempts: uploader.retry?.attempts ?? defaultAttempts,
-        concurrency: uploader.concurrency ?? 3,
-        preview: uploader.preview ?? false,
-      });
+    const store: StoreOptions<Done, Meta, Input> = {
+      attempts,
+      autoUpload: uploader.autoUpload ?? false,
+      concurrency,
+      input: readerOf(uploader.input),
+      messages,
+      metaOf: noMeta,
+      onBeforeAdd: uploader.onBeforeAdd,
+      onBeforeUpload: uploader.onBeforeUpload,
+      onFileComplete: uploader.onFileComplete,
+      preview,
+      sourceAccept,
+      strategy,
+      transforms:
+        uploader.transform === undefined ? [] : [uploader.transform].flat(),
+    };
 
-      const store: StoreOptions<Done, Meta, Input> = {
-        attempts,
-        autoUpload: uploader.autoUpload ?? false,
-        concurrency,
-        ids,
-        input: readerOf(uploader.input),
-        messages,
-        metaOf: noMeta,
-        onBeforeAdd: uploader.onBeforeAdd,
-        onBeforeUpload: uploader.onBeforeUpload,
-        onFileComplete: uploader.onFileComplete,
-        preview,
-        sourceAccept: uploader.sourceAccept,
-        strategy,
-        transforms:
-          uploader.transform === undefined ? [] : [uploader.transform].flat(),
-      };
-
-      return Effect.runSync(openUploader(store));
-    },
-  };
-};
+    return Effect.runSync(openUploader(store));
+  },
+});
