@@ -467,7 +467,7 @@ export const s3Handler = <
 
     if (Result.isFailure(named)) {
       return yield* misuse(
-        `url got the key ${JSON.stringify(key)}. Pass a non-empty object key without . or .. segments, such as the key verify answered.`
+        `url got the key ${JSON.stringify(key)}. Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.`
       );
     }
 
@@ -575,7 +575,7 @@ export const s3Handler = <
 
     if (Result.isFailure(key)) {
       return yield* misuse(
-        `the key function returned ${JSON.stringify(named)} for ${labelOf(file)}. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
+        `the key function returned ${JSON.stringify(named)} for ${labelOf(file)}. Return a non-empty object key of well-formed Unicode without . or .. segments, such as "avatars/<user id>/<random id>".`
       );
     }
 

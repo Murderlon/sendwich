@@ -849,7 +849,7 @@ export function s3Upload<Meta, Input>(
               ),
             [
               objectKey,
-              "it did not return a non-empty key without . or .. segments, which a URL cannot carry",
+              "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry",
             ]
           );
 

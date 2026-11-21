@@ -432,6 +432,28 @@ describe("s3Handler start", () => {
       detail: 'Missing key\n  at ["files"][0]',
       name: "a start with no files",
     },
+    {
+      body: {
+        raw: JSON.stringify({
+          files: [{ ...photo, name: "\uD83D.png" }],
+          type: "start",
+        }),
+      },
+      detail:
+        'name "\\ud83d.png" holds a lone UTF-16 surrogate, which no URL can carry. Send the name as well-formed Unicode text.\n  at ["files"][0]["name"]',
+      name: "a file name with a lone UTF-16 surrogate",
+    },
+    {
+      body: {
+        raw: JSON.stringify({
+          files: [{ ...photo, relativePath: "trip/\uDCF7.png" }],
+          type: "start",
+        }),
+      },
+      detail:
+        'relativePath "trip/\\udcf7.png" holds a lone UTF-16 surrogate, which no URL can carry. Send the relativePath as well-formed Unicode text.\n  at ["files"][0]["relativePath"]',
+      name: "a relativePath with a lone UTF-16 surrogate",
+    },
   ])("refuses $name with 400 bad_input", ({ body, detail }) =>
     Effect.gen(function* refuseBody() {
       expect(yield* post(avatars(), body)).toStrictEqual({
@@ -447,6 +469,7 @@ describe("s3Handler start", () => {
   it.effect.each([
     { key: "", name: "an empty key" },
     { key: "avatars/../secrets", name: "a key with a .. segment" },
+    { key: "avatars/\uD83D.png", name: "a key with a lone UTF-16 surrogate" },
   ])("throws a TypeError when the key function returns $name", ({ key }) =>
     Effect.gen(function* badKey() {
       const failure = yield* thrown(
@@ -456,7 +479,7 @@ describe("s3Handler start", () => {
 
       expect(failure).toStrictEqual(
         new TypeError(
-          `puppy s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
+          `puppy s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key of well-formed Unicode without . or .. segments, such as "avatars/<user id>/<random id>".`
         )
       );
     })
@@ -1966,7 +1989,7 @@ describe("s3Handler url", () => {
     Effect.gen(function* badKey() {
       expect(yield* unreadable("avatars/../secrets")).toStrictEqual(
         new TypeError(
-          'puppy s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key without . or .. segments, such as the key verify answered.'
+          'puppy s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
         )
       );
     })

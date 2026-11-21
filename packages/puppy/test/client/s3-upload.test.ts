@@ -442,13 +442,19 @@ describe("s3Upload's callbacks", () => {
     {
       key: () => "",
       message: keyProblem(
-        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
       ),
     },
     {
       key: () => "notes/../secrets/a.txt",
       message: keyProblem(
-        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
+    },
+    {
+      key: () => "notes/\uD83D.txt",
+      message: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
       ),
     },
     {

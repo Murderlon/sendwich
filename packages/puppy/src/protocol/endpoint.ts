@@ -1,8 +1,19 @@
 import * as Schema from "effect/Schema";
 
+const isWellFormed = (text: string) => !/\p{Surrogate}/u.test(text);
+
+const wellFormed = (field: string) =>
+  Schema.makeFilter(
+    (text: string) =>
+      isWellFormed(text) ||
+      `${field} ${JSON.stringify(text.slice(0, 80))} holds a lone UTF-16 surrogate, which no URL can carry. Send the ${field} as well-formed Unicode text.`
+  );
+
 export const objectKey = Schema.NonEmptyString.check(
-  Schema.makeFilter((key) =>
-    key.split("/").every((segment) => segment !== "." && segment !== "..")
+  Schema.makeFilter(
+    (key) =>
+      isWellFormed(key) &&
+      key.split("/").every((segment) => segment !== "." && segment !== "..")
   )
 );
 
@@ -11,6 +22,7 @@ const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const maxPathLength = 1024;
 
 const relativePath = Schema.String.check(
+  wellFormed("relativePath"),
   Schema.makeFilter(
     (path: string) =>
       (path.length <= maxPathLength &&
@@ -25,7 +37,7 @@ const relativePath = Schema.String.check(
 
 const fileClaim = Schema.Struct({
   meta: Schema.optionalKey(Schema.Json),
-  name: Schema.String,
+  name: Schema.String.check(wellFormed("name")),
   relativePath: Schema.NullOr(relativePath),
   size: byteCount,
   type: Schema.String,
