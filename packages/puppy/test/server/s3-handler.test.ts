@@ -2,10 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type {
   ClaimedFile,
   S3HandlerOptions,
+  StandardSchemaV1,
   UploadBatch,
   Uploaded,
 } from "puppy/server";
@@ -1907,6 +1909,65 @@ describe("s3Handler file paths and meta", () => {
         expect(
           onUploaded.mock.calls.map(([{ meta, object }]) => [object.key, meta])
         ).toStrictEqual([["rated/4/me.png", { rating: 4 }]]);
+      })
+  );
+
+  it.effect(
+    "completes a file whose meta schema coerces the meta it validates in place, as ajv with coerceTypes does",
+    () =>
+      Effect.gen(function* coercedInPlace() {
+        const coercing: StandardSchemaV1<
+          { rating: string },
+          { readonly rating: number }
+        > = {
+          "~standard": {
+            validate: (value) => {
+              if (
+                Predicate.hasProperty(value, "rating") &&
+                Predicate.isString(value.rating)
+              ) {
+                const rating = Number(value.rating);
+
+                Object.assign(value, { rating });
+
+                return { value: { rating } };
+              }
+
+              return { issues: [{ message: "Expected a string rating" }] };
+            },
+            vendor: "coercing",
+            version: 1,
+          },
+        };
+
+        const onUploaded = vi.fn(
+          (_uploaded: Uploaded<{ readonly rating: number }>) => ({
+            saved: true,
+          })
+        );
+
+        const handler = s3Handler({
+          authorize: () => ({ key: () => "rated/me.png", owner: "user-1" }),
+          bucket,
+          meta: coercing,
+          name: "rated",
+          onUploaded,
+          secret,
+        });
+
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* post(handler, { grant, type: "complete" })).toStrictEqual(
+          { json: { data: { saved: true } }, status: 200 }
+        );
+        expect(onUploaded.mock.calls.map(([{ meta }]) => meta)).toStrictEqual([
+          { rating: 4 },
+        ]);
       })
   );
 

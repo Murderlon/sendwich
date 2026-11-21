@@ -530,7 +530,7 @@ export const s3Handler = <
     }
 
     return Effect.promise(() =>
-      Promise.resolve(schema["~standard"].validate(sent))
+      Promise.resolve(schema["~standard"].validate(structuredClone(sent)))
     ).pipe(
       Effect.flatMap((result) =>
         result.issues === undefined
