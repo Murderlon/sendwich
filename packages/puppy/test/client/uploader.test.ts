@@ -11,6 +11,7 @@ import {
   echo,
   endpoint,
   fakeTime,
+  fileId,
   gate,
   jpeg,
   png,
@@ -190,7 +191,7 @@ describe("httpUpload(...).uploader", () => {
         expect(first.rejections).toStrictEqual([
           {
             file: big,
-            id: "file-0",
+            id: fileId,
             maxSize: 1000,
             message: "big.png is too big. Pick a photo under 1 KB.",
             reason: "size",
@@ -199,7 +200,7 @@ describe("httpUpload(...).uploader", () => {
           {
             accept: ["image/png"],
             file: pdf,
-            id: "file-1",
+            id: fileId,
             message:
               "notes.pdf is not an accepted type. Accepted types: image/png.",
             reason: "type",
@@ -223,7 +224,7 @@ describe("httpUpload(...).uploader", () => {
         expect(second.rejections).toStrictEqual([
           {
             file: four[3],
-            id: "file-5",
+            id: fileId,
             maxFiles: 3,
             message: "4.png was left out. This upload takes at most 3 files.",
             reason: "count",
@@ -247,12 +248,16 @@ describe("httpUpload(...).uploader", () => {
           new File([png], "notes.pdf", { type: "application/pdf" }),
           new File([png], "slides.pdf", { type: "application/pdf" }),
         ]);
-        yield* until(uploader, ({ rejections }) => rejections.length === 3);
 
-        uploader.dismissRejection("file-1");
+        const added = yield* until(
+          uploader,
+          ({ rejections }) => rejections.length === 3
+        );
+
+        uploader.dismissRejection(added.rejections[1]?.id ?? "");
         const afterOne = names();
 
-        uploader.dismissRejection("file-9");
+        uploader.dismissRejection("no-such-file");
         const afterUnknown = names();
 
         uploader.dismissRejection();
@@ -817,6 +822,34 @@ describe("httpUpload(...).uploader", () => {
           first,
           [],
           [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "gives files from different handles on one page different ids",
+    () =>
+      Effect.gen(function* idsAcrossHandles() {
+        receiver();
+        const photos = gallery().uploader();
+        const portrait = avatar().uploader();
+
+        photos.add([pngFile("a.png")]);
+        portrait.add([pngFile("b.png")]);
+
+        const sent = yield* run(httpUpload({ url: endpoint }).upload, [
+          pngFile("c.png"),
+        ]);
+
+        const ids = [
+          photos.getSnapshot().files[0]?.id,
+          portrait.getSnapshot().files[0]?.id,
+          sent.completed[0]?.id,
+        ];
+
+        expect([ids, new Set(ids).size]).toStrictEqual([
+          [fileId, fileId, fileId],
+          3,
         ]);
       })
   );

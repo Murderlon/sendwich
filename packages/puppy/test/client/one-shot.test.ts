@@ -6,7 +6,7 @@ import { httpUpload } from "puppy/client";
 import type { Progress } from "puppy/client";
 import { vi } from "vitest";
 
-import { endpoint, pngFile, receiver, run } from "./fixtures.js";
+import { endpoint, fileId, pngFile, receiver, run } from "./fixtures.js";
 
 const photos = () =>
   httpUpload({ accept: ["image/png"], maxSize: "1KB", url: endpoint });
@@ -34,7 +34,7 @@ describe("httpUpload(...).upload", () => {
 
         expect(result).toStrictEqual({
           completed: ["a.png", "b.png"].map((name, index) => ({
-            id: `file-${index}`,
+            id: fileId,
             meta: {},
             name,
             preview: null,
@@ -75,7 +75,7 @@ describe("httpUpload(...).upload", () => {
           rejections: [
             {
               file: big,
-              id: "file-0",
+              id: fileId,
               maxSize: 1000,
               message: "big.png is 1001 bytes, over the limit of 1000 bytes.",
               reason: "size",

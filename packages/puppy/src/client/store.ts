@@ -49,6 +49,7 @@ import {
   snapshotOf,
   unqueue,
 } from "./lifecycle.js";
+import { randomKey } from "./shared.js";
 import type { Strategy } from "./strategy.js";
 import type {
   CompletedFile,
@@ -61,7 +62,6 @@ import type {
 
 export interface StoreOptions<Done, Meta, Input> {
   readonly strategy: Strategy<Done, Meta, Input>;
-  readonly ids: Ref.Ref<number>;
   readonly messages: Messages;
   readonly input: () => Input;
   readonly autoUpload: boolean;
@@ -614,18 +614,17 @@ export const openStore = Effect.fnUntraced(function* openStore<
         })
       );
 
-      const first = yield* Ref.getAndUpdate(
-        options.ids,
-        (id) => id + picked.length
-      );
-
-      const incoming = picked.map(
-        ({ file, meta, relativePath }, index): Incoming<Meta> => ({
-          file,
-          id: `file-${first + index}`,
-          meta,
-          relativePath,
-        })
+      const incoming = yield* Effect.all(
+        picked.map(({ file, meta, relativePath }) =>
+          randomKey.pipe(
+            Effect.map((key): Incoming<Meta> => ({
+              file,
+              id: `file-${key}`,
+              meta,
+              relativePath,
+            }))
+          )
+        )
       );
 
       yield* commit((state) =>
