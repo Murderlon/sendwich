@@ -4,6 +4,7 @@ export {
   objectKey,
   openRequest,
   openResponse,
+  pathInFolder,
   refusalBody,
   requestType,
   signRequest,

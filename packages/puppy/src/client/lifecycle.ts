@@ -3,8 +3,10 @@ import { absurd } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import type { FileRejection, Restrictions } from "#protocol";
+import { pathInFolder } from "#protocol";
 
 import type { Plan } from "./strategy.js";
 import type {
@@ -77,17 +79,21 @@ const active: ReadonlySet<Status> = new Set([
 const isActive = <Done, Meta>(view: View<Done, Meta>) =>
   active.has(view.status);
 
-const relativePathOf = (file: File): string | null =>
-  Predicate.hasProperty(file, "webkitRelativePath") &&
-  Predicate.isString(file.webkitRelativePath) &&
-  file.webkitRelativePath !== ""
-    ? file.webkitRelativePath
-    : null;
+const decodePath = Schema.decodeOption(pathInFolder);
+
+const pathOf = (path: string) => Option.getOrNull(decodePath(path));
 
 export const addedOf = (entry: File | DroppedFile): Added =>
   "relativePath" in entry
-    ? entry
-    : { file: entry, relativePath: relativePathOf(entry) };
+    ? { file: entry.file, relativePath: pathOf(entry.relativePath) }
+    : {
+        file: entry,
+        relativePath:
+          Predicate.hasProperty(entry, "webkitRelativePath") &&
+          Predicate.isString(entry.webkitRelativePath)
+            ? pathOf(entry.webkitRelativePath)
+            : null,
+      };
 
 const baseOf = <Done, Meta>({
   id,

@@ -903,6 +903,50 @@ describe("s3Upload with endpoint, paths and meta", () => {
   );
 
   it.effect(
+    "uploads a file added with an empty relativePath or one that is not a path inside a folder as a file with no folder, beside a sibling that keeps its folder",
+    () =>
+      Effect.gen(function* loosePaths() {
+        const route = routeFor(() => ({
+          key: (file) =>
+            `avatars/user-1/${file.relativePath ?? `loose/${file.name}`}`,
+          owner: "user-1",
+        }));
+
+        serve(route);
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [
+            { file: textFile("a.txt", "text/plain"), relativePath: "" },
+            {
+              file: textFile("b.txt", "text/plain"),
+              relativePath: "/home/b.txt",
+            },
+            {
+              file: textFile("c.txt", "text/plain"),
+              relativePath: "trip/c.txt",
+            },
+          ]
+        );
+
+        expect([
+          outcome.error,
+          outcome.completed.map(({ relativePath, result }) => [
+            relativePath,
+            result.key,
+          ]),
+        ]).toStrictEqual([
+          null,
+          [
+            [null, "avatars/user-1/loose/a.txt"],
+            [null, "avatars/user-1/loose/b.txt"],
+            ["trip/c.txt", "avatars/user-1/trip/c.txt"],
+          ],
+        ]);
+      })
+  );
+
+  it.effect(
     "fails the batch as bad_input when the route's key function names two files one key, and sends nothing to S3",
     () =>
       Effect.gen(function* duplicateKeys() {

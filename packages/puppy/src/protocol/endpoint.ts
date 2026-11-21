@@ -22,7 +22,7 @@ const byteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const maxPathLength = 1024;
 
-const relativePath = Schema.String.check(
+export const pathInFolder = Schema.String.check(
   wellFormed("relativePath"),
   Schema.makeFilter(
     (path: string) =>
@@ -39,7 +39,7 @@ const relativePath = Schema.String.check(
 const fileClaim = Schema.Struct({
   meta: Schema.optionalKey(Schema.Json),
   name: Schema.String.check(wellFormed("name")),
-  relativePath: Schema.NullOr(relativePath),
+  relativePath: Schema.NullOr(pathInFolder),
   size: byteCount,
   type: Schema.String,
 });
