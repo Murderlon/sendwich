@@ -69,6 +69,18 @@ const rated = s3Handler({
   ),
 });
 
+const anyMeta = s3Handler({
+  ...routeOptions,
+  meta: Schema.toStandardSchemaV1(Schema.Unknown),
+});
+
+const untypedMeta = s3Handler({
+  ...routeOptions,
+  meta: Schema.toStandardSchemaV1(Schema.Any),
+});
+
+declare const photo: File;
+
 declare const midnight: Date;
 
 const dated = s3Handler({
@@ -159,6 +171,24 @@ describe("s3Upload", () => {
     ).toEqualTypeOf<
       UploadHandle<S3EndpointObject, { readonly rating: string }, undefined>
     >();
+  });
+
+  it("takes any meta through a route whose meta schema accepts unknown or any", () => {
+    expectTypeOf(
+      s3Upload<typeof anyMeta>({ endpoint: "/api/uploads/any" })
+    ).toEqualTypeOf<UploadHandle<S3EndpointObject, unknown, undefined>>();
+    expectTypeOf(() =>
+      s3Upload<typeof anyMeta>({ endpoint: "/api/uploads/any" }).upload(
+        [photo],
+        { meta: () => ({ caption: "hi" }) }
+      )
+    ).toBeFunction();
+    expectTypeOf(() =>
+      s3Upload<typeof untypedMeta>({ endpoint: "/api/uploads/any" }).upload(
+        [photo],
+        { meta: () => ({ caption: "hi" }) }
+      )
+    ).toBeFunction();
   });
 
   it("takes headers as a record or a function of the signal, and credentials, with endpoint only", () => {

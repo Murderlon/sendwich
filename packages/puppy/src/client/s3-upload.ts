@@ -392,7 +392,7 @@ const objectOf = ({ grant, key }: Granted): S3Object =>
   });
 
 export function s3Upload<
-  Route extends S3Route = S3Route<undefined>,
+  Route extends S3Route = S3Route<undefined, unknown, never>,
   Meta = S3RouteMeta<Route>,
 >(
   options: S3EndpointOptions

@@ -302,11 +302,9 @@ export type NoMeta = Readonly<Record<string, never>>;
 
 export type S3RouteMeta<Route extends S3Route> =
   Route extends RouteTypes<unknown, unknown, infer Meta>
-    ? unknown extends Meta
+    ? [Meta] extends [never]
       ? NoMeta
-      : [Meta] extends [undefined]
-        ? NoMeta
-        : Meta
+      : Meta
     : NoMeta;
 
 export interface S3SignedRequest {

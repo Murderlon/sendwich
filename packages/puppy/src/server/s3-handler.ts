@@ -99,7 +99,7 @@ export interface S3HandlerOptions<
   Data = never,
   Sent = Input,
   Meta = undefined,
-  SentMeta = Meta,
+  SentMeta = never,
 > {
   readonly name: string;
   readonly accept?: readonly string[];
@@ -127,7 +127,7 @@ export interface S3Handler<
   Context,
   Input = undefined,
   Data = never,
-  Meta = undefined,
+  Meta = never,
 > extends RouteTypes<Input, Data, Meta> {
   (request: Request, ...context: ContextArgument<Context>): Promise<Response>;
   readonly verify: (
@@ -414,7 +414,7 @@ export const s3Handler = <
   Data = never,
   Sent = Input,
   Meta = undefined,
-  SentMeta = Meta,
+  SentMeta = never,
 >(
   options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
 ): S3Handler<Context, Sent, Data, SentMeta> => {
