@@ -23,6 +23,11 @@ export const restrictionFields = {
   timeout: Schema.optionalKey(atLeastOne),
 };
 
+export const stringRecord = [
+  Schema.Record(Schema.String, Schema.String),
+  "it did not return an object of string values",
+] as const;
+
 type Problem = (detail: string) => UploadFailure;
 
 export function called<A>(

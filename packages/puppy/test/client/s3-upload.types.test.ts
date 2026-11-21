@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type {
   S3EndpointObject,
+  S3EndpointOptions,
   S3Object,
   S3Request,
   S3SignOptions,
@@ -59,6 +60,13 @@ const numbered = s3Handler({
 const silent = s3Handler({
   ...routeOptions,
   onUploaded: (): Promise<void> => Promise.resolve(),
+});
+
+const rated = s3Handler({
+  ...routeOptions,
+  meta: Schema.toStandardSchemaV1(
+    Schema.Struct({ rating: Schema.FiniteFromString })
+  ),
 });
 
 declare const midnight: Date;
@@ -143,6 +151,47 @@ describe("s3Upload", () => {
     ).toEqualTypeOf<
       UploadHandle<{ url: string }, Caption, { readonly albumId: string }>
     >();
+  });
+
+  it("takes the meta the route's meta schema accepts, not what it parses to", () => {
+    expectTypeOf(
+      s3Upload<typeof rated>({ endpoint: "/api/uploads/rated" })
+    ).toEqualTypeOf<
+      UploadHandle<S3EndpointObject, { readonly rating: string }, undefined>
+    >();
+  });
+
+  it("takes headers as a record or a function of the signal, and credentials, with endpoint only", () => {
+    type Headers = Readonly<Record<string, string>>;
+
+    expectTypeOf<S3EndpointOptions["headers"]>().toEqualTypeOf<
+      | Headers
+      | ((context: {
+          readonly signal: AbortSignal;
+        }) => Headers | Promise<Headers>)
+      | undefined
+    >();
+    expectTypeOf<S3EndpointOptions["credentials"]>().toEqualTypeOf<
+      "include" | "omit" | "same-origin" | undefined
+    >();
+    expectTypeOf(() =>
+      s3Upload<typeof unconfirmed>({
+        credentials: "include",
+        endpoint: "/api/uploads/avatar",
+        headers: ({ signal }) =>
+          Promise.resolve({ "x-aborted": String(signal.aborted) }),
+      })
+    ).returns.toEqualTypeOf<
+      UploadHandle<S3EndpointObject, NoMeta, undefined>
+    >();
+    expectTypeOf(
+      // @ts-expect-error -- headers go only to an s3Handler route, and sign returns the headers of each S3 request.
+      () => s3Upload({ headers: { authorization: "a" }, sign: () => ({ url }) })
+    ).toBeFunction();
+    expectTypeOf(
+      // @ts-expect-error -- credentials go only to an s3Handler route.
+      () => s3Upload({ credentials: "include", sign: () => ({ url }) })
+    ).toBeFunction();
   });
 
   it("resolves each file uploaded through a route without onUploaded to its key and token", () => {

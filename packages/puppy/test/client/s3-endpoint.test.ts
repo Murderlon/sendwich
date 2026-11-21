@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type { Authorization, VerifiedUpload } from "puppy/server";
 import { s3Handler } from "puppy/server";
@@ -12,6 +13,8 @@ const app = "https://app.example.com/api/uploads";
 const bucket = "https://photos.s3.us-east-1.amazonaws.com";
 
 interface Seen {
+  readonly credentials: string;
+  readonly headers: Readonly<Record<string, string>>;
   readonly method: string;
   readonly place: string;
   readonly query: Readonly<Record<string, string>>;
@@ -85,6 +88,8 @@ const serve = (
 
         seen.push({
           body,
+          credentials: request.credentials,
+          headers: Object.fromEntries(request.headers),
           method: request.method,
           place: `${url.origin}${url.pathname}`,
           query: Object.fromEntries(
@@ -653,5 +658,280 @@ describe("s3Upload with endpoint", () => {
         ]);
         expect(s3Log(seen)).toStrictEqual(["PUT", "HEAD", "PUT", "HEAD"]);
       }).pipe(Effect.scoped)
+  );
+});
+
+const captionedRoute = (saved: unknown[]) =>
+  s3Handler({
+    ...routeOptions(() => ({ deny: "unused" })),
+    authorize: () => ({
+      key: (file) => `albums/user-1/${file.relativePath ?? file.name}`,
+      owner: "user-1",
+    }),
+    meta: Schema.toStandardSchemaV1(
+      Schema.Struct({ caption: Schema.String, rating: Schema.NumberFromString })
+    ),
+    onUploaded: ({ meta, object }) => {
+      saved.push([object.key, meta]);
+
+      return { caption: meta.caption, key: object.key };
+    },
+  });
+
+const routeRequests = (seen: readonly Seen[]) =>
+  seen.flatMap((request) =>
+    request.place === app
+      ? [
+          {
+            credentials: request.credentials,
+            headers: request.headers,
+            type: typeOf(request),
+          },
+        ]
+      : []
+  );
+
+const s3Requests = (seen: readonly Seen[]) =>
+  seen.flatMap(({ credentials, headers, method, place }) =>
+    place === app
+      ? []
+      : [{ credentials, headers: Object.keys(headers), method }]
+  );
+
+describe("s3Upload with endpoint, authenticated", () => {
+  it.effect(
+    "sends the headers record and credentials to the route on start, open, sign and complete, and never to S3",
+    () =>
+      Effect.gen(function* authenticated() {
+        const route = confirmingRoute([]);
+
+        const seen = serve(route, (request, url) =>
+          storing(seen)(request, url)
+        );
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({
+            credentials: "include",
+            endpoint: app,
+            headers: { authorization: "Bearer t0ken" },
+            multipart: true,
+          }).upload,
+          [textFile("notes.txt", "text/plain", 5 * 1024 * 1024 + 1)]
+        );
+
+        const routed = {
+          authorization: "Bearer t0ken",
+          "content-type": "application/json",
+        };
+
+        expect(outcome.failed).toStrictEqual([]);
+        expect(routeRequests(seen)).toStrictEqual(
+          ["start", "open", "sign", "sign", "sign", "complete"].map((type) => ({
+            credentials: "include",
+            headers: routed,
+            type,
+          }))
+        );
+        expect(s3Requests(seen)).toStrictEqual([
+          {
+            credentials: "same-origin",
+            headers: ["content-type"],
+            method: "POST",
+          },
+          { credentials: "omit", headers: [], method: "PUT" },
+          { credentials: "omit", headers: [], method: "PUT" },
+          { credentials: "omit", headers: ["content-type"], method: "POST" },
+          { credentials: "same-origin", headers: [], method: "HEAD" },
+        ]);
+      })
+  );
+
+  it.effect(
+    "runs a headers function before each route request with a live signal, and sends what it answered that time",
+    () =>
+      Effect.gen(function* freshHeaders() {
+        const route = confirmingRoute([]);
+        const aborted: boolean[] = [];
+
+        const seen = serve(route, (request, url) =>
+          storing(seen)(request, url)
+        );
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({
+            endpoint: app,
+            headers: ({ signal }) => {
+              aborted.push(signal.aborted);
+
+              return Promise.resolve({ "x-csrf": `token-${aborted.length}` });
+            },
+          }).upload,
+          [textFile("a.txt", "text/plain")]
+        );
+
+        expect(outcome.failed).toStrictEqual([]);
+        expect(routeRequests(seen)).toStrictEqual(
+          ["start", "sign", "complete"].map((type, index) => ({
+            credentials: "same-origin",
+            headers: {
+              "content-type": "application/json",
+              "x-csrf": `token-${index + 1}`,
+            },
+            type,
+          }))
+        );
+        expect([aborted, s3Requests(seen)]).toStrictEqual([
+          [false, false, false],
+          [
+            { credentials: "omit", headers: ["content-type"], method: "PUT" },
+            { credentials: "same-origin", headers: [], method: "HEAD" },
+          ],
+        ]);
+      })
+  );
+
+  it.effect.each([
+    {
+      headers: () => Promise.resolve({ authorization: 42 }),
+      message:
+        "puppy/client could not build the route's request headers from the headers option of s3Upload: it did not return an object of string values. Return an object of header names to string values.",
+      name: "a value that is not a record of strings",
+    },
+    {
+      headers: () => Promise.reject(new Error("the session expired")),
+      message:
+        "puppy/client could not build the route's request headers from the headers option of s3Upload: the session expired. Return an object of header names to string values.",
+      name: "a rejection",
+    },
+    {
+      headers: { "bad header": "x" },
+      message:
+        "puppy/client could not build the route's request headers from the headers option of s3Upload: a header name or value is not valid in an HTTP request. Return an object of header names to string values.",
+      name: "a header name HTTP refuses",
+    },
+  ])(
+    "fails the batch without a request when headers gives $name",
+    ({ headers, message }) =>
+      Effect.gen(function* badHeaders() {
+        const seen = serve(confirmingRoute([]));
+
+        const outcome = yield* run(
+          // @ts-expect-error -- the test passes headers a JavaScript caller could, which the types reject.
+          s3Upload({ endpoint: app, headers }).upload,
+          [textFile("a.txt", "text/plain")]
+        );
+
+        expect([outcome.error, seen]).toStrictEqual([
+          { code: "server", message, retryable: false },
+          [],
+        ]);
+      })
+  );
+});
+
+describe("s3Upload with endpoint, paths and meta", () => {
+  it.effect(
+    "sends each file's relativePath and meta to the route, which keys the file by its folder and passes the parsed meta to onUploaded",
+    () =>
+      Effect.gen(function* pathsAndMeta() {
+        const saved: unknown[] = [];
+        const route = captionedRoute(saved);
+
+        const seen = serve(route, (request, url) =>
+          storing(seen)(request, url)
+        );
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [
+            {
+              file: textFile("a.txt", "text/plain"),
+              relativePath: "trip/day-1/a.txt",
+            },
+            textFile("b.txt", "text/plain"),
+          ],
+          {
+            meta: (file) => ({ caption: `about ${file.name}`, rating: "4" }),
+          }
+        );
+
+        expect(outcome.failed).toStrictEqual([]);
+        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
+          { caption: "about a.txt", key: "albums/user-1/trip/day-1/a.txt" },
+          { caption: "about b.txt", key: "albums/user-1/b.txt" },
+        ]);
+        expect(saved).toStrictEqual([
+          [
+            "albums/user-1/trip/day-1/a.txt",
+            { caption: "about a.txt", rating: 4 },
+          ],
+          ["albums/user-1/b.txt", { caption: "about b.txt", rating: 4 }],
+        ]);
+      })
+  );
+
+  it.effect(
+    "fails the batch as bad_input with the route's message when a file's meta does not match the meta schema",
+    () =>
+      Effect.gen(function* invalidMeta() {
+        const route = captionedRoute([]);
+        const seen = serve(route);
+
+        const outcome = yield* run(
+          s3Upload<typeof route, { readonly caption: string }>({
+            endpoint: app,
+          }).upload,
+          [textFile("a.txt", "text/plain")],
+          { meta: () => ({ caption: "hi" }) }
+        );
+
+        const message =
+          "The meta of a.txt is not valid: rating: Missing key. Set meta that matches the meta schema of this route.";
+
+        expect([outcome.error, s3Log(seen)]).toStrictEqual([
+          {
+            code: "bad_input",
+            data: { code: "bad_input", message },
+            message,
+            retryable: false,
+          },
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "fails the batch as bad_input when the route's key function names two files one key, and sends nothing to S3",
+    () =>
+      Effect.gen(function* duplicateKeys() {
+        const route = routeFor(() => ({
+          key: (file) => `avatars/user-1/${file.name}`,
+          owner: "user-1",
+        }));
+
+        const seen = serve(route);
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [
+            { file: textFile("a.txt", "text/plain"), relativePath: "x/a.txt" },
+            { file: textFile("a.txt", "text/plain"), relativePath: "y/a.txt" },
+          ]
+        );
+
+        const message =
+          'x/a.txt and y/a.txt would both upload to the key "avatars/user-1/a.txt", so one would overwrite the other. Return a key from authorize that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
+
+        expect([outcome.error, outcome.completed, s3Log(seen)]).toStrictEqual([
+          {
+            code: "bad_input",
+            data: { code: "bad_input", message },
+            message,
+            retryable: false,
+          },
+          [],
+          [],
+        ]);
+      })
   );
 });

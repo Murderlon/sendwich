@@ -38,6 +38,7 @@ import {
   perFile,
   randomKey,
   restrictionFields,
+  stringRecord,
 } from "./shared.js";
 import type { Batch, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -45,9 +46,11 @@ import { fetchUpload, placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
   S3EndpointObject,
   S3EndpointOptions,
+  NoMeta,
   S3Object,
   S3Route,
   S3RouteInput,
+  S3RouteMeta,
   S3RouteResult,
   S3SignOptions,
   S3UploadContext,
@@ -58,7 +61,13 @@ import type {
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     ...restrictionFields,
+    credentials: Schema.optionalKey(
+      Schema.Literals(["include", "omit", "same-origin"])
+    ),
     endpoint: Schema.optionalKey(Schema.NonEmptyString),
+    headers: Schema.optionalKey(
+      Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
+    ),
     key: Schema.optionalKey(hook),
     multipart: Schema.optionalKey(
       Schema.declare(Predicate.or(Predicate.isBoolean, Predicate.isFunction), {
@@ -67,11 +76,15 @@ const decodeOptions = Schema.decodeUnknownResult(
     ),
     sign: Schema.optionalKey(hook),
   }).check(
-    Schema.makeFilter(({ endpoint, key, sign }) => {
+    Schema.makeFilter(({ credentials, endpoint, headers, key, sign }) => {
       if (endpoint === undefined) {
+        if (sign === undefined) {
+          return "pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself";
+        }
+
         return (
-          sign !== undefined ||
-          "pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself"
+          (headers === undefined && credentials === undefined) ||
+          "leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request"
         );
       }
 
@@ -86,6 +99,11 @@ const decodeOptions = Schema.decodeUnknownResult(
     })
   )
 );
+
+const headersProblem = (detail: string) =>
+  serverFailure(
+    `puppy/client could not build the route's request headers from the headers option of s3Upload: ${detail}. Return an object of header names to string values.`
+  );
 
 const signedRequest = Schema.Struct({
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
@@ -364,14 +382,13 @@ const objectOf = ({ grant, key }: Granted): S3Object =>
 
 export function s3Upload<
   Route extends S3Route = S3Route<undefined>,
-  Meta = Readonly<Record<string, never>>,
+  Meta = S3RouteMeta<Route>,
 >(
   options: S3EndpointOptions
 ): UploadHandle<S3RouteResult<Route>, Meta, S3RouteInput<Route>>;
-export function s3Upload<
-  Meta = Readonly<Record<string, never>>,
-  Input = undefined,
->(options: S3SignOptions<Meta, Input>): UploadHandle<S3Object, Meta, Input>;
+export function s3Upload<Meta = NoMeta, Input = undefined>(
+  options: S3SignOptions<Meta, Input>
+): UploadHandle<S3Object, Meta, Input>;
 export function s3Upload<Meta, Input>(
   options: S3SignOptions<Meta, Input> | S3EndpointOptions
 ): UploadHandle<unknown, Meta, Input> {
@@ -422,6 +439,32 @@ export function s3Upload<Meta, Input>(
     );
   };
 
+  const routeHeaders = Effect.suspend(() => {
+    const { headers } = options;
+
+    return (
+      Predicate.isFunction(headers)
+        ? called((signal) => headers({ signal }), headersProblem, stringRecord)
+        : Effect.succeed(headers ?? {})
+    ).pipe(
+      Effect.flatMap((custom) =>
+        Effect.try({
+          catch: () =>
+            headersProblem(
+              "a header name or value is not valid in an HTTP request"
+            ),
+          try: () => {
+            const sent = new Headers(custom);
+
+            sent.set("content-type", "application/json");
+
+            return Object.fromEntries(sent);
+          },
+        })
+      )
+    );
+  });
+
   const post = Effect.fnUntraced(function* post<A, E>(
     endpoint: string,
     body: EndpointRequest,
@@ -436,8 +479,8 @@ export function s3Upload<Meta, Input>(
 
     const reply = yield* fetchUpload({
       body: JSON.stringify(body),
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
+      credentials: parsed.credentials ?? "same-origin",
+      headers: yield* routeHeaders,
       method: "POST",
       onLoaded: constVoid,
       stall: Option.none(),

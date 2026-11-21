@@ -16,6 +16,7 @@ import {
   perFile,
   randomKey,
   restrictionFields,
+  stringRecord,
 } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -63,11 +64,7 @@ const recordFrom = <Meta, Input>(
   run: (context: HttpUploadContext<Meta, Input>) => Fields | Promise<Fields>,
   context: Context<Meta, Input>,
   problem: (detail: string) => UploadFailure
-) =>
-  called((signal) => run({ ...context, signal }), problem, [
-    Schema.Record(Schema.String, Schema.String),
-    "it did not return an object of string values",
-  ]);
+) => called((signal) => run({ ...context, signal }), problem, stringRecord);
 
 const fieldsProblem = (detail: string) =>
   serverFailure(

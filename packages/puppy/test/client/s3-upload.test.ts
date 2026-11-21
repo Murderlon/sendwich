@@ -475,6 +475,22 @@ describe("s3Upload options", () => {
       "puppy s3Upload options are not valid: leave key out with endpoint, because the authorize function of the s3Handler route names each object",
     ],
     [
+      { headers: { authorization: "Bearer t" }, sign: presigned },
+      "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
+    ],
+    [
+      { credentials: "include", sign: presigned },
+      "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
+    ],
+    [
+      { credentials: "always", endpoint: "/api/uploads" },
+      'puppy s3Upload options are not valid: Expected "include" | "omit" | "same-origin"\n  at ["credentials"]',
+    ],
+    [
+      { endpoint: "/api/uploads", headers: { authorization: 1 } },
+      'puppy s3Upload options are not valid: Expected string\n  at ["headers"]["authorization"]\nExpected a function\n  at ["headers"]',
+    ],
+    [
       { endpoint: "" },
       'puppy s3Upload options are not valid: Expected a value with a length of at least 1\n  at ["endpoint"]',
     ],

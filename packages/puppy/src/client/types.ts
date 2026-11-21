@@ -253,10 +253,11 @@ export interface S3EndpointObject extends S3Object {
   readonly token: string;
 }
 
-export interface S3Route<Input = unknown, Data = unknown> extends RouteTypes<
-  Input,
-  Data
-> {
+export interface S3Route<
+  Input = unknown,
+  Data = unknown,
+  Meta = unknown,
+> extends RouteTypes<Input, Data, Meta> {
   readonly url: (key: string) => Promise<string>;
   readonly verify: (
     token: string,
@@ -288,14 +289,25 @@ type JsonOf<Value> = Value extends { readonly toJSON: () => infer Sent }
         : Value;
 
 export type S3RouteResult<Route extends S3Route> =
-  Route extends RouteTypes<unknown, infer Data>
+  Route extends RouteTypes<unknown, infer Data, unknown>
     ? [Data] extends [never]
       ? S3EndpointObject
       : JsonOf<Data>
     : S3EndpointObject;
 
 export type S3RouteInput<Route extends S3Route> =
-  Route extends RouteTypes<infer Input, unknown> ? Input : undefined;
+  Route extends RouteTypes<infer Input, unknown, unknown> ? Input : undefined;
+
+export type NoMeta = Readonly<Record<string, never>>;
+
+export type S3RouteMeta<Route extends S3Route> =
+  Route extends RouteTypes<unknown, unknown, infer Meta>
+    ? unknown extends Meta
+      ? NoMeta
+      : [Meta] extends [undefined]
+        ? NoMeta
+        : Meta
+    : NoMeta;
 
 export interface S3SignedRequest {
   readonly url: string;
@@ -323,10 +335,18 @@ export interface S3SignOptions<Meta, Input> extends S3UploadCommon {
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;
   readonly endpoint?: never;
+  readonly headers?: never;
+  readonly credentials?: never;
 }
 
 export interface S3EndpointOptions extends S3UploadCommon {
   readonly endpoint: string;
+  readonly headers?:
+    | HeaderRecord
+    | ((context: {
+        readonly signal: AbortSignal;
+      }) => MaybePromise<HeaderRecord>);
+  readonly credentials?: "include" | "omit" | "same-origin";
   readonly sign?: never;
   readonly key?: never;
 }
