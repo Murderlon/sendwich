@@ -39,6 +39,8 @@ A complete file's `result` is what the backend answered: the parsed JSON body, t
 
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Each entry of the three lists carries `file`, the `File` you passed, or the `file` of a `{ file, relativePath }`, so a script can match each result to its input. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
+A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. The check runs before `onBeforeAdd` and any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
+
 `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
 puppy has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.

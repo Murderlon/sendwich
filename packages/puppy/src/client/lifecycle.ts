@@ -38,6 +38,7 @@ export interface Tracked<Done, Meta> {
   readonly source: Source;
   readonly transformed: boolean;
   readonly bound: boolean;
+  readonly picked: string | null;
   readonly plan: Plan<Done> | null;
   readonly started: number;
   readonly attempts: number;
@@ -63,6 +64,11 @@ export type Added<Done, Meta> =
 export interface Incoming<Meta> extends Omit<Picked, "kind"> {
   readonly id: string;
   readonly meta: Partial<Meta>;
+  readonly picked: string;
+}
+
+export interface Screened extends Picked {
+  readonly picked: string;
 }
 
 export interface Started<Done> {
@@ -79,6 +85,7 @@ export const initial = <Done, Meta>(): State<Done, Meta> => ({
 export const defaultMessages: Messages = {
   count: ({ file, maxFiles }) =>
     `${file.name} was left out. This upload takes at most ${maxFiles} ${maxFiles === 1 ? "file" : "files"}.`,
+  duplicate: ({ file }) => `${file.name} is already in the list.`,
   size: ({ file, maxSize, size }) => {
     const [sizeText, limitText] = sizeTexts(size, maxSize);
 
@@ -132,6 +139,32 @@ export const addedOf = <Done, Meta>(
       type,
     },
   };
+};
+
+const fingerprintOf = ({ file, relativePath }: Picked) =>
+  JSON.stringify([file.name, file.size, file.lastModified, relativePath]);
+
+export const screen = <Done, Meta>(
+  state: State<Done, Meta>,
+  picks: readonly Picked[]
+) => {
+  const present = new Set(
+    state.files.flatMap(({ picked, view }) =>
+      picked === null || view.status === "canceled" ? [] : [picked]
+    )
+  );
+
+  return Array.partition(picks, (pick): Result.Result<Screened, File> => {
+    const picked = fingerprintOf(pick);
+
+    if (present.has(picked)) {
+      return Result.fail(pick.file);
+    }
+
+    present.add(picked);
+
+    return Result.succeed({ ...pick, picked });
+  });
 };
 
 export const localViews = <Done, Meta>(state: State<Done, Meta>) =>
@@ -259,11 +292,17 @@ export const admit = <Done, Meta>(
   state: State<Done, Meta>,
   { bound, checks, messages, status, ...admission }: Admission,
   incoming: readonly Incoming<Meta>[],
-  saved: readonly CompletedFile<Done, Meta>[]
+  saved: readonly CompletedFile<Done, Meta>[],
+  duplicates: readonly Pick<Incoming<Meta>, "file" | "id">[]
 ): State<Done, Meta> => {
   const fresh = unseen(state, saved);
 
-  if (incoming.length === 0 && saved.length > 0 && fresh.length === 0) {
+  if (
+    incoming.length === 0 &&
+    duplicates.length === 0 &&
+    saved.length > 0 &&
+    fresh.length === 0
+  ) {
     return state;
   }
 
@@ -303,6 +342,7 @@ export const admit = <Done, Meta>(
         attempts: 0,
         bound: false,
         due: 0,
+        picked: null,
         plan: null,
         source: { kind: "saved" },
         started: 0,
@@ -310,10 +350,11 @@ export const admit = <Done, Meta>(
         view,
       })),
       ...accepted.map(
-        ({ file, id, meta, relativePath }): Tracked<Done, Meta> => ({
+        ({ file, id, meta, picked, relativePath }): Tracked<Done, Meta> => ({
           attempts: 0,
           bound,
           due: 0,
+          picked,
           plan: null,
           source: { file, kind: "local" },
           started: 0,
@@ -331,7 +372,15 @@ export const admit = <Done, Meta>(
         })
       ),
     ],
-    rejections: [...refused, ...overflow],
+    rejections: [
+      ...duplicates.map(({ file, id }): Rejection => {
+        const duplicate = { file, id, reason: "duplicate" as const };
+
+        return { ...duplicate, message: messages.duplicate(duplicate) };
+      }),
+      ...refused,
+      ...overflow,
+    ],
   };
 };
 

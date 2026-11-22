@@ -53,6 +53,7 @@ import {
   reprepare,
   reset,
   sameView,
+  screen,
   setMeta,
   snapshotOf,
   stopAwaiting,
@@ -676,13 +677,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
         added.kind === "saved" ? [added.view] : []
       );
 
-      const picked = yield* Effect.sync(() =>
-        files.flatMap((added) => {
-          if (added.kind === "saved") {
-            return [];
-          }
+      const [fresh, repeated] = screen(
+        current().state,
+        files.flatMap((added) => (added.kind === "local" ? [added] : []))
+      );
 
-          const kept = options.onBeforeAdd?.(added.file) ?? added.file;
+      const picked = yield* Effect.sync(() =>
+        fresh.flatMap(({ file, picked: print, relativePath }) => {
+          const kept = options.onBeforeAdd?.(file) ?? file;
 
           return kept === false
             ? []
@@ -690,26 +692,33 @@ export const openStore = Effect.fnUntraced(function* openStore<
                 {
                   file: kept,
                   meta: options.metaOf(kept),
-                  relativePath: added.relativePath,
+                  picked: print,
+                  relativePath,
                 },
               ];
         })
       );
 
       const incoming = yield* Effect.all(
-        picked.map(({ file, meta, relativePath }) =>
+        picked.map((entry) =>
           randomKey.pipe(
             Effect.map((key): Incoming<Meta> => ({
-              file,
+              ...entry,
               id: `file-${key}`,
-              meta,
-              relativePath,
             }))
           )
         )
       );
 
-      yield* commit((state) => admit(state, admission, incoming, saved));
+      const duplicates = yield* Effect.all(
+        repeated.map((file) =>
+          randomKey.pipe(Effect.map((key) => ({ file, id: `file-${key}` })))
+        )
+      );
+
+      yield* commit((state) =>
+        admit(state, admission, incoming, saved, duplicates)
+      );
 
       return new Set(incoming.map(({ id }) => id));
     });

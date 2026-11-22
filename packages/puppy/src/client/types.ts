@@ -102,6 +102,12 @@ export type Rejection =
       readonly reason: "count";
       readonly maxFiles: number;
       readonly message: string;
+    }
+  | {
+      readonly id: string;
+      readonly file: File;
+      readonly reason: "duplicate";
+      readonly message: string;
     };
 
 export type UploadFile<Result, Meta> =

@@ -64,6 +64,9 @@ const named = (
   files: readonly { readonly name: string; readonly status: string }[]
 ) => files.map(({ name, status }) => ({ name, status }));
 
+const photo = (name: string) =>
+  new File([png], name, { lastModified: 1, type: "image/png" });
+
 describe("httpUpload(...).uploader", () => {
   it.effect(
     "lists a file added from a listener before the upload() or reset() called after it",
@@ -840,6 +843,94 @@ describe("httpUpload(...).uploader", () => {
             ["a.png", {}],
             ["b.png", {}],
             ["a.png", { caption: "Fixed" }],
+          ],
+        });
+      })
+  );
+
+  it.effect(
+    "rejects a file that matches a listed one or an earlier one of the same add on name, size, lastModified and path, before onBeforeAdd, and takes it again once canceled",
+    () =>
+      Effect.gen(function* rejectDuplicates() {
+        receiver(() => "hold");
+        const hooked: string[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: (file) => {
+            hooked.push(file.name);
+
+            return file;
+          },
+        });
+
+        uploader.add([photo("a.png")]);
+
+        const a = photo("a.png");
+        const b = photo("b.png");
+        const again = photo("b.png");
+
+        uploader.add([
+          a,
+          b,
+          again,
+          { file: photo("a.png"), relativePath: "trip/a.png" },
+          new File([png], "a.png", { lastModified: 2, type: "image/png" }),
+        ]);
+
+        const { files, rejections } = yield* until(
+          uploader,
+          (snapshot) => snapshot.files.length === 4
+        );
+
+        const sending = uploader.upload();
+
+        yield* until(
+          uploader,
+          (snapshot) => snapshot.files[0]?.status === "uploading"
+        );
+        uploader.cancel(files[0]?.id);
+        uploader.add([photo("a.png")]);
+
+        const readded = yield* until(
+          uploader,
+          (snapshot) => snapshot.files.length === 5
+        );
+
+        uploader.cancel();
+        yield* run(() => sending);
+
+        expect({
+          files: readded.files.map(({ name, relativePath, status }) => [
+            name,
+            relativePath,
+            status === "canceled" || status === "idle" ? status : "sending",
+          ]),
+          hooked,
+          readded: readded.rejections,
+          rejections,
+        }).toStrictEqual({
+          files: [
+            ["a.png", null, "canceled"],
+            ["b.png", null, "sending"],
+            ["a.png", "trip/a.png", "sending"],
+            ["a.png", null, "sending"],
+            ["a.png", null, "idle"],
+          ],
+          hooked: ["a.png", "b.png", "a.png", "a.png", "a.png"],
+          readded: [],
+          rejections: [
+            {
+              file: a,
+              id: fileId,
+              message: "a.png is already in the list.",
+              reason: "duplicate",
+            },
+            {
+              file: again,
+              id: fileId,
+              message: "b.png is already in the list.",
+              reason: "duplicate",
+            },
           ],
         });
       })
