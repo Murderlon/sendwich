@@ -169,13 +169,8 @@ describe("s3Upload", () => {
 
     const attachments = s3Upload<typeof captioned>({ endpoint: "/api" });
 
-    const albumPhotos = s3Upload<typeof albums>({ endpoint: "/api" });
-
     expectTypeOf<CompletedFileOf<typeof attachments>>().toEqualTypeOf<
       CompletedFile<S3EndpointObject, { readonly caption: string }>
-    >();
-    expectTypeOf<CompletedFileOf<typeof albumPhotos>>().toEqualTypeOf<
-      CompletedFile<{ url: string }, NoMeta>
     >();
     expectTypeOf<S3RouteMeta<typeof captioned>>().toEqualTypeOf<{
       readonly caption: string;

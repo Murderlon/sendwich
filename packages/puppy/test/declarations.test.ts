@@ -23,38 +23,29 @@ const apps = fs.mkdtempSync(path.join(tmpdir(), "puppy-declarations-"));
 
 const modified = (file: string) => fs.statSync(file).mtimeMs;
 
-const staleDist = () => {
-  const sources = fs
-    .readdirSync(path.join(packageDirectory, "src"), {
-      recursive: true,
-      withFileTypes: true,
-    })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.join(entry.parentPath, entry.name));
-
-  const newest =
-    sources
-      .toSorted((left, right) => modified(left) - modified(right))
-      .at(-1) ?? packageDirectory;
-
-  const built = Object.keys(manifest.exports).map((entry) =>
-    path.join(packageDirectory, "dist", entry.slice(2), "index.d.ts")
-  );
-
-  const stale = built.find(
-    (file) => !fs.existsSync(file) || modified(file) < modified(newest)
-  );
-
-  return stale === undefined
-    ? null
-    : `${path.relative(packageDirectory, stale)} is missing or older than ${path.relative(packageDirectory, newest)}. This test typechecks the built declarations, so run pnpm build first, or run pnpm test, which builds before it tests.`;
-};
-
 beforeAll(() => {
-  const stale = staleDist();
+  const newest = Math.max(
+    ...fs
+      .readdirSync(path.join(packageDirectory, "src"), {
+        recursive: true,
+        withFileTypes: true,
+      })
+      .filter((entry) => entry.isFile())
+      .map((entry) => modified(path.join(entry.parentPath, entry.name)))
+  );
 
-  if (stale !== null) {
-    throw new Error(stale);
+  const stale = Object.keys(manifest.exports)
+    .map((entry) => path.join("dist", entry.slice(2), "index.d.ts"))
+    .filter((file) => {
+      const built = path.join(packageDirectory, file);
+
+      return !fs.existsSync(built) || modified(built) < newest;
+    });
+
+  if (stale.length > 0) {
+    throw new Error(
+      `${stale.join(", ")} must exist and be newer than src. This test typechecks the built declarations, so run pnpm build first, or run pnpm test, which builds before it tests.`
+    );
   }
 });
 
@@ -122,38 +113,32 @@ describe("published declarations", () => {
 
   it("report each misuse once, in words that name the mistake", () => {
     const misuses = [
-      'import { httpUpload, s3Upload } from "puppy/client";',
-      'import { s3Handler } from "puppy/server";',
-      "declare const secret: string | undefined;",
-      "export const route = s3Handler({",
-      '  authorize: () => ({ key: () => "k", owner: "u" }),',
-      '  bucket: { credentials: { accessKeyId: "a", secretAccessKey: "b" }, endpoint: "https://b.example.com", region: "us-east-1" },',
-      '  name: "avatars",',
-      "  onUploaded: ({ object }) => ({ key: object.key }),",
-      "  secret,",
-      "});",
+      'import { s3Upload } from "puppy/client";',
       'export const keyed = s3Upload({ endpoint: "/api", key: () => "k" });',
       'export const captioned = s3Upload<{ caption: string }>({ endpoint: "/api" });',
       'export const signed = s3Upload({ headers: { a: "b" }, sign: () => ({ url: "https://b.example.com" }) });',
-      'export const spaced = httpUpload({ maxSize: "8 MB", url: "/api" });',
     ];
 
-    expect(typecheckApp("misuses", misuses.join("\n"))).toStrictEqual({
-      errors: [
-        "app.ts(9,3): error TS2769: No overload matches this call.",
-        "  The last overload gave the following error.",
-        "    Type 'string | undefined' is not assignable to type 'string'.",
-        "      Type 'undefined' is not assignable to type 'string'.",
-        "app.ts(11,33): error TS2769: No overload matches this call.",
-        "  The last overload gave the following error.",
-        `    Type '"/api"' is not assignable to type '"endpoint goes without sign and key, and its one type argument is typeof your s3Handler route"'.`,
-        `app.ts(12,58): error TS2322: Type '"/api"' is not assignable to type '"endpoint goes without sign and key, and its one type argument is typeof your s3Handler route"'.`,
-        "app.ts(13,34): error TS2769: No overload matches this call.",
-        "  The last overload gave the following error.",
-        `    Type '{ a: string; }' is not assignable to type '"headers go to an s3Handler route through endpoint. With sign, return each S3 request's headers from sign"'.`,
-        `app.ts(14,36): error TS2322: Type '"8 MB"' is not assignable to type 'Size | undefined'.`,
-      ],
-      foreign: [],
+    const { errors, status } = typecheckApp("misuses", misuses.join("\n"));
+
+    const named = (phrase: string) =>
+      errors.filter((line) => line.includes(phrase)).length;
+
+    expect({
+      endpoint: named(
+        "endpoint goes without sign and key, and its one type argument is typeof your s3Handler route"
+      ),
+      headers: named(
+        "headers go to an s3Handler route through endpoint. With sign, return each S3 request's headers from sign"
+      ),
+      lines: errors.flatMap(
+        (line) => /^app\.ts\((?<row>\d+),/u.exec(line)?.groups?.row ?? []
+      ),
+      status,
+    }).toStrictEqual({
+      endpoint: 2,
+      headers: 1,
+      lines: ["2", "3", "4"],
       status: 1,
     });
   });

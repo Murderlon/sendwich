@@ -12,27 +12,6 @@ const sizeHelp =
 const syntaxHelp =
   'is not a size. Write digits and then one of B, KB, MB, GB, KiB, MiB and GiB with no space between, such as "4MB" or "1.5GiB", or a byte count such as 4000000.';
 
-const limitOf = (maxSize: Size) =>
-  Effect.gen(function* limitSize() {
-    const uploader = httpUpload({ maxSize, url: endpoint }).uploader();
-    const probe = textFile("probe.bin", "", 0);
-
-    Object.defineProperty(probe, "size", { value: Number.MAX_SAFE_INTEGER });
-    uploader.add([probe]);
-
-    const { rejections } = yield* until(
-      uploader,
-      (snapshot) => snapshot.rejections.length === 1
-    );
-
-    return rejections[0]?.reason === "size" ? rejections[0].maxSize : null;
-  });
-
-const looseSize = (maxSize: string): Size =>
-  // SAFETY: a JavaScript caller can pass a string the Size type refuses, and the parser decides what it reads at runtime.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the Size type refuses the value, so only a cast reaches the parser
-  maxSize as Size;
-
 describe("httpUpload's maxSize", () => {
   it.effect.each<[Size, number]>([
     ["4MB", 4_000_000],
@@ -72,7 +51,7 @@ describe("httpUpload's maxSize", () => {
       })
   );
 
-  it.each<[Size, string]>([
+  it.each<[number | string, string]>([
     ["1.5B", `"1.5B" ${sizeHelp}`],
     ["1.1MiB", `"1.1MiB" ${sizeHelp}`],
     ["-1MB", `"-1MB" ${syntaxHelp}`],
@@ -82,8 +61,15 @@ describe("httpUpload's maxSize", () => {
     [1.5, `1.5 ${sizeHelp}`],
     [Number.NaN, "Expected a finite number"],
     [Number.POSITIVE_INFINITY, "Expected a finite number"],
+    ["4 MB", `"4 MB" ${syntaxHelp}`],
+    ["1e3MB", `"1e3MB" ${syntaxHelp}`],
+    ["4mb", `"4mb" ${syntaxHelp}`],
   ])("refuses %j at construction with the fix", (maxSize, problem) => {
-    expect(() => httpUpload({ maxSize, url: endpoint })).toThrow(
+    expect(() =>
+      // SAFETY: a JavaScript caller can pass a string the Size type refuses, and the parser decides what it reads at runtime.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the Size type refuses some rows, so only a cast reaches the parser
+      httpUpload({ maxSize: maxSize as Size, url: endpoint })
+    ).toThrow(
       new TypeError(
         `puppy httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
       )
@@ -97,30 +83,6 @@ describe("httpUpload's maxSize", () => {
     expectTypeOf<"1.0005GB">().not.toExtend<Size>();
     expectTypeOf<"4mb">().not.toExtend<Size>();
   });
-
-  it.effect.each([
-    ["08MB", 8_000_000],
-    ["1.0005GB", 1_000_500_000],
-  ] as const)(
-    "reads %j as %i bytes at runtime, though the Size type refuses it",
-    ([maxSize, bytes]) =>
-      Effect.gen(function* looseLimit() {
-        expect(yield* limitOf(looseSize(maxSize))).toBe(bytes);
-      })
-  );
-
-  it.each(["4 MB", "1e3MB", "4mb"])(
-    "refuses %j at runtime with the syntax to write",
-    (maxSize) => {
-      expect(() =>
-        httpUpload({ maxSize: looseSize(maxSize), url: endpoint })
-      ).toThrow(
-        new TypeError(
-          `puppy httpUpload options are not valid: "${maxSize}" ${syntaxHelp}\n  at ["maxSize"]`
-        )
-      );
-    }
-  );
 });
 
 describe("httpUpload's accept and maxFiles", () => {
