@@ -102,7 +102,7 @@ interface ModelFile {
   readonly status: Status;
   readonly tries: number;
   readonly code: string | null;
-  readonly backoff: boolean;
+  readonly due: number;
   readonly transformed: boolean;
   readonly retrying: boolean;
 }
@@ -115,6 +115,7 @@ interface Model {
   }[];
   readonly groups: readonly (readonly string[])[];
   readonly waiting: boolean;
+  readonly now: number;
 }
 
 const fileOf = (kind: Kind, name: string): File => {
@@ -209,26 +210,49 @@ const statusOf = ({ files, waiting }: Model) => {
   return statuses.includes("failed") ? "error" : "success";
 };
 
-const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
+const pump = (
+  files: readonly ModelFile[],
+  now: number
+): readonly ModelFile[] => {
   let free =
     concurrency - files.filter((file) => file.status === "uploading").length;
 
   return files.map((file) => {
-    if (file.status !== "queued" || free === 0) {
+    if (file.status !== "queued" || file.due > now || free === 0) {
       return file;
     }
 
     free -= 1;
 
-    return { ...file, backoff: false, status: "uploading", tries: 1 };
+    return { ...file, status: "uploading", tries: file.tries + 1 };
   });
+};
+
+const elapsed = (model: Model, millis: number): Model => {
+  const end = model.now + millis;
+
+  const dues = [
+    ...new Set(
+      model.files.flatMap(({ due, status }) =>
+        status === "queued" && due > model.now && due <= end ? [due] : []
+      )
+    ),
+  ].toSorted((left, right) => left - right);
+
+  let { files } = model;
+
+  for (const due of dues) {
+    files = pump(files, due);
+  }
+
+  return { ...model, files, now: end };
 };
 
 const startBatch = (model: Model, names: ReadonlySet<string>): Model => ({
   ...model,
   files: model.files.map((file) =>
     names.has(file.name)
-      ? { ...file, code: null, status: "queued", tries: 0 }
+      ? { ...file, code: null, due: 0, status: "queued", tries: 0 }
       : file
   ),
 });
@@ -258,7 +282,7 @@ const finish = (model: Model): Model => {
 
   return {
     ...started,
-    files: pump(started.files),
+    files: pump(started.files, started.now),
     groups: started.groups
       .map((group) => unpassed(started, group))
       .filter((group) => group.length > 0),
@@ -277,10 +301,10 @@ const change = (
 const retryable = (code: string | null) => code !== "invalid_type";
 
 const failed =
-  (code: string) =>
+  (code: string, now: number) =>
   (file: ModelFile): ModelFile =>
     file.tries < attempts && retryable(code)
-      ? { ...file, backoff: true, tries: file.tries + 1 }
+      ? { ...file, due: now + 1000 * 2 ** (file.tries - 1), status: "queued" }
       : { ...file, code, status: "failed" };
 
 const added = (
@@ -305,8 +329,8 @@ const added = (
     files: [
       ...(replace ? [] : model.files),
       ...accepted.map(({ kind, name }) => ({
-        backoff: false,
         code: null,
+        due: 0,
         kind,
         name,
         retrying: false,
@@ -353,8 +377,8 @@ const restored = (
     files: [
       ...(maxFiles === 1 ? [] : model.files),
       ...(maxFiles === 1 ? fresh.slice(-1) : fresh).map((name): ModelFile => ({
-        backoff: false,
         code: null,
+        due: 0,
         kind: "saved",
         name,
         retrying: false,
@@ -520,10 +544,7 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
     }
 
     case "elapse": {
-      return {
-        ...model,
-        files: model.files.map((file) => ({ ...file, backoff: false })),
-      };
+      return elapsed(model, 5000);
     }
 
     case "remove": {
@@ -560,14 +581,17 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
     }
 
     case "network": {
-      return change(model, sending, failed("network"));
+      return change(model, sending, failed("network", model.now));
     }
 
     case "server": {
       return change(
         model,
         sending,
-        failed(step.command.status === 503 ? "server" : "invalid_type")
+        failed(
+          step.command.status === 503 ? "server" : "invalid_type",
+          model.now
+        )
       );
     }
 
@@ -785,6 +809,7 @@ const runSequence = (sequence: Sequence) =>
     let model: Model = {
       files: [],
       groups: [],
+      now: 0,
       rejections: [],
       waiting: false,
     };
@@ -838,10 +863,10 @@ const runSequence = (sequence: Sequence) =>
           .open()
           .map(({ name }) => name)
           .toSorted(),
-        `${label}: one request in flight per uploading file outside its backoff`
+        `${label}: one request in flight per uploading file`
       ).toStrictEqual(
         model.files
-          .filter((file) => file.status === "uploading" && !file.backoff)
+          .filter((file) => file.status === "uploading")
           .map((file) => file.name)
           .toSorted()
       );
@@ -952,6 +977,22 @@ const uploading: readonly Command[] = [
 ];
 
 const examples: [Sequence][] = [
+  [
+    {
+      commands: [
+        ...uploading,
+        { kind: "network", pick: 0 },
+        { kind: "network", pick: 0 },
+        { kind: "elapse" },
+        { kind: "succeed", pick: 0 },
+        { kind: "network", pick: 1 },
+        { kind: "cancel", pick: 1, via: "direct" },
+        { kind: "elapse" },
+      ],
+      maxFiles: 4,
+      transform: false,
+    },
+  ],
   [
     {
       commands: [
@@ -1140,7 +1181,7 @@ const examples: [Sequence][] = [
 
 describe("generated uploader model", () => {
   it.live(
-    "matches the pure model when commands land at quiet points, while a transform runs, while a request waits out its backoff, and from inside a listener",
+    "matches the pure model when commands land at quiet points, while a transform runs, while a file waits out its backoff without its slot, and from inside a listener",
     () =>
       Effect.gen(function* generated() {
         yield* fakeTime;

@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type { FileRejection, Restrictions } from "#protocol";
 import { pathInFolder, sizeTexts } from "#protocol";
 
+import { backoffMillis } from "./failure.js";
 import type { Plan } from "./strategy.js";
 import type {
   CompletedFile,
@@ -39,6 +40,8 @@ export interface Tracked<Done, Meta> {
   readonly bound: boolean;
   readonly plan: Plan<Done> | null;
   readonly started: number;
+  readonly attempts: number;
+  readonly due: number;
 }
 
 export interface State<Done, Meta> {
@@ -246,6 +249,8 @@ const moveTo =
   (status: "idle" | "preparing" | "queued" | "canceled") =>
   <Done, Meta>(tracked: Tracked<Done, Meta>): Tracked<Done, Meta> => ({
     ...tracked,
+    attempts: 0,
+    due: 0,
     plan: null,
     view: { ...baseOf(tracked.view), status },
   });
@@ -295,7 +300,9 @@ export const admit = <Done, Meta>(
     files: [
       ...(replace ? [] : state.files),
       ...restored.map((view): Tracked<Done, Meta> => ({
+        attempts: 0,
         bound: false,
+        due: 0,
         plan: null,
         source: { kind: "saved" },
         started: 0,
@@ -304,7 +311,9 @@ export const admit = <Done, Meta>(
       })),
       ...accepted.map(
         ({ file, id, meta, relativePath }): Tracked<Done, Meta> => ({
+          attempts: 0,
           bound,
+          due: 0,
           plan: null,
           source: { file, kind: "local" },
           started: 0,
@@ -443,7 +452,10 @@ export const pump = <Done, Meta>(
 
   const starting = new Set(
     state.files
-      .filter(({ plan, view }) => view.status === "queued" && plan !== null)
+      .filter(
+        ({ due, plan, view }) =>
+          view.status === "queued" && plan !== null && due <= now
+      )
       .slice(0, Math.max(0, concurrency - uploading))
   );
 
@@ -453,6 +465,7 @@ export const pump = <Done, Meta>(
       (tracked) => starting.has(tracked),
       (tracked) => ({
         ...tracked,
+        attempts: tracked.attempts + 1,
         started: now,
         view: {
           ...baseOf(tracked.view),
@@ -506,13 +519,28 @@ export const fail = <Done, Meta>(
   state: State<Done, Meta>,
   id: string,
   error: UploadError,
-  attempts: number
+  { attempts, now }: { readonly attempts: number; readonly now: number }
 ): State<Done, Meta> =>
-  edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
-    ...tracked,
-    plan: null,
-    view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
-  }));
+  edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) =>
+    tracked.view.status === "uploading" &&
+    error.retryable &&
+    tracked.attempts < attempts
+      ? {
+          ...tracked,
+          due: now + backoffMillis(tracked.attempts),
+          view: { ...baseOf(tracked.view), status: "queued" },
+        }
+      : {
+          ...tracked,
+          plan: null,
+          view: {
+            ...baseOf(tracked.view),
+            attempts: tracked.attempts,
+            error,
+            status: "failed",
+          },
+        }
+  );
 
 export const reprepare = <Done, Meta>(
   state: State<Done, Meta>,

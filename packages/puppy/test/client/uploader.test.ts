@@ -546,7 +546,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.live(
-    "emits progress at most once per 100 ms tick, and never backwards while an automatic retry resends the file",
+    "emits progress at most once per 100 ms tick, and starts it over when an automatic retry resends the file after its backoff",
     () =>
       Effect.gen(function* throttleProgress() {
         yield* fakeTime;
@@ -587,6 +587,10 @@ describe("httpUpload(...).uploader", () => {
         const halfway = uploader.getSnapshot().progress;
 
         backend.sent[0]?.drop();
+        yield* quiet;
+
+        const backingOff = uploader.getSnapshot().files[0]?.status;
+
         yield* advance(1000);
         yield* poll(() => backend.sent.length === 2);
         yield* quiet;
@@ -595,10 +599,11 @@ describe("httpUpload(...).uploader", () => {
         backend.sent[1]?.progress(2000);
         yield* advance(100);
 
-        expect([unticked, ticked, loaded]).toStrictEqual([
+        expect([unticked, ticked, backingOff, loaded]).toStrictEqual([
           [0],
           [0, 1000],
-          [0, 1000, 2000],
+          "queued",
+          [0, 1000, 0, 900, 2000],
         ]);
         expect(halfway).toStrictEqual({
           bytesPerSecond: 10_000,
@@ -606,6 +611,65 @@ describe("httpUpload(...).uploader", () => {
           loaded: 1000,
           percent: 50,
           total: 2000,
+        });
+      })
+  );
+
+  it.live(
+    "starts a third file while two files wait out their retry backoff without their slots, then resends both when it ends",
+    () =>
+      Effect.gen(function* backoffFreesSlots() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          concurrency: 2,
+          retry: { attempts: 2 },
+        });
+
+        const statuses = () =>
+          uploader.getSnapshot().files.map(({ status }) => status);
+
+        uploader.add([pngFile("a.png"), pngFile("b.png"), pngFile("c.png")]);
+
+        const sending = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => backend.sent.length === 2);
+        backend.sent[0]?.drop();
+        backend.sent[1]?.respond(503, { message: "busy" });
+        yield* poll(() => backend.sent.length === 3);
+
+        const backingOff = statuses();
+
+        backend.sent[2]?.respond(200, { name: "c.png" });
+        yield* advance(999);
+
+        const beforeDue = backend.log();
+
+        yield* advance(1);
+        yield* poll(() => backend.sent.length === 5);
+        backend.sent[3]?.respond(200, { name: "a.png" });
+        backend.sent[4]?.respond(200, { name: "b.png" });
+
+        const result = yield* Fiber.join(sending);
+
+        expect({
+          backingOff,
+          beforeDue,
+          completed: result.completed.map(({ name }) => name),
+          log: backend.log(),
+        }).toStrictEqual({
+          backingOff: ["queued", "queued", "uploading"],
+          beforeDue: ["POST a.png dropped", "POST b.png 503", "POST c.png 200"],
+          completed: ["a.png", "b.png", "c.png"],
+          log: [
+            "POST a.png dropped",
+            "POST b.png 503",
+            "POST c.png 200",
+            "POST a.png 200",
+            "POST b.png 200",
+          ],
         });
       })
   );

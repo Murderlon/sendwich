@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -123,11 +124,6 @@ interface Change<Done, Meta> {
 interface Previewing {
   readonly id: string;
   readonly file: File;
-}
-
-interface Sent<Done> {
-  readonly outcome: Result.Result<Done, UploadFailure>;
-  readonly tries: number;
 }
 
 const transformFailure = (file: File, cause: unknown) =>
@@ -345,9 +341,13 @@ export const openStore = Effect.fnUntraced(function* openStore<
       const change = yield* SubscriptionRef.modify(
         held,
         (before): readonly [Change<Done, Meta>, Held<Done, Meta>] => {
-          const changed = transition(before.state, now);
+          const [next, started] = pump(
+            transition(before.state, now),
+            options.concurrency,
+            now
+          );
 
-          if (changed === before.state) {
+          if (next === before.state) {
             return [
               {
                 before: before.state,
@@ -359,8 +359,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
               before,
             ];
           }
-
-          const [next, started] = pump(changed, options.concurrency, now);
 
           return [
             {
@@ -404,33 +402,44 @@ export const openStore = Effect.fnUntraced(function* openStore<
   );
 
   const runPlan = ({ id, plan }: Started<Done>) =>
-    Effect.gen(function* runFilePlan() {
-      const attempts = yield* Ref.make(0);
-
-      const outcome = yield* Ref.update(attempts, (count) => count + 1).pipe(
-        Effect.andThen(
-          plan.run((bytes) => {
-            loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
+    plan
+      .run((bytes) => {
+        loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
+      })
+      .pipe(
+        Effect.result,
+        Effect.tap(() =>
+          Effect.sync(() => {
+            loaded.delete(id);
           })
-        ),
-        Effect.retry(retries),
-        Effect.result
+        )
       );
 
-      loaded.delete(id);
+  const wakeWhenDue = (id: string) =>
+    Effect.gen(function* scheduleWake() {
+      const now = yield* Clock.currentTimeMillis;
 
-      const sent: Sent<Done> = {
-        outcome,
-        tries: yield* Ref.get(attempts),
-      };
+      const due =
+        current().state.files.find(
+          ({ view }) => view.id === id && view.status === "queued"
+        )?.due ?? now;
 
-      return sent;
+      if (due > now) {
+        yield* FiberSet.run(
+          tasks,
+          Effect.sleep(due - now).pipe(Effect.andThen(commit(identity)))
+        );
+      }
     });
 
-  const settle = (id: string, { outcome, tries }: Sent<Done>) =>
+  const settle = (id: string, outcome: Result.Result<Done, UploadFailure>) =>
     Result.match(outcome, {
       onFailure: ({ error }) =>
-        commit((state) => fail(state, id, error, tries), id),
+        commit(
+          (state, now) =>
+            fail(state, id, error, { attempts: options.attempts, now }),
+          id
+        ).pipe(Effect.andThen(wakeWhenDue(id))),
       onSuccess: (done) =>
         commit((state) => complete(state, id, done), id).pipe(
           Effect.flatMap((before) =>
@@ -498,7 +507,11 @@ export const openStore = Effect.fnUntraced(function* openStore<
     transformed(source).pipe(
       Effect.matchEffect({
         onFailure: ({ error }) =>
-          commit((state) => fail(state, id, error, 0), id),
+          commit(
+            (state, now) =>
+              fail(state, id, error, { attempts: options.attempts, now }),
+            id
+          ),
         onSuccess: (file) =>
           commit(
             (state) =>
