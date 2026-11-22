@@ -927,7 +927,7 @@ describe("s3Handler open", () => {
       expect(failure).toMatchObject({
         detail:
           "puppy s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
-        message: "The file storage turned the request down. Try again later.",
+        message: "The file storage is not available. Try again later.",
       });
     })
   );
@@ -1321,7 +1321,7 @@ describe("s3Handler verify", () => {
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
             "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
-          message: "The file storage turned the request down. Try again later.",
+          message: "The file storage is not available. Try again later.",
         });
       })
   );

@@ -6,21 +6,18 @@ import { tagOf } from "#protocol";
 
 import type { Grant } from "./grant.js";
 
-type S3FailureReason = "unreachable" | "refused";
-
-const s3FailureMessages: Readonly<Record<S3FailureReason, string>> = {
-  refused: "The file storage turned the request down. Try again later.",
-  unreachable: "The file storage could not be reached. Try again later.",
-};
-
 class S3Failure extends Data.TaggedError("S3Failure")<{
   readonly cause: unknown;
   readonly message: string;
   readonly detail: string;
 }> {}
 
-const s3Failure = (reason: S3FailureReason, cause: unknown, detail: string) =>
-  new S3Failure({ cause, detail, message: s3FailureMessages[reason] });
+const s3Failure = (cause: unknown, detail: string) =>
+  new S3Failure({
+    cause,
+    detail,
+    message: "The file storage is not available. Try again later.",
+  });
 
 export const createUpload = Effect.fnUntraced(function* createUpload(
   url: URL,
@@ -29,7 +26,6 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
   const reply = yield* Effect.tryPromise({
     catch: (cause) =>
       s3Failure(
-        "unreachable",
         cause,
         `puppy s3Handler could not reach S3 at ${url.origin} to create the multipart upload of ${grant.key}. Check bucket.endpoint.`
       ),
@@ -50,7 +46,6 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
 
     return yield* Effect.die(
       s3Failure(
-        "refused",
         reply.text,
         `puppy s3Handler could not create the multipart upload of ${grant.key}: S3 answered ${said.join(" ")}. Check bucket.credentials, and that they may write to the bucket.`
       )
@@ -67,7 +62,6 @@ export const headObject = Effect.fnUntraced(function* headObject(
   const reply = yield* Effect.tryPromise({
     catch: (cause) =>
       s3Failure(
-        "unreachable",
         cause,
         `puppy s3Handler could not reach S3 at ${url.origin} to check the object at ${key}. Check bucket.endpoint.`
       ),
@@ -83,7 +77,6 @@ export const headObject = Effect.fnUntraced(function* headObject(
   if (reply.status !== 200) {
     return yield* Effect.die(
       s3Failure(
-        "refused",
         reply.status,
         `puppy s3Handler could not check the object at ${key}: S3 answered ${reply.status}. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.`
       )

@@ -20,7 +20,7 @@ interface Zone {
   readonly name: ZoneName;
   readonly directory: string;
   readonly specifier: string;
-  readonly subpaths: readonly string[];
+  readonly subpaths?: readonly string[];
   readonly imports: readonly ZoneName[];
   readonly typeImports: readonly ZoneName[];
   readonly browserGlobals: GlobalsPolicy;
@@ -47,7 +47,6 @@ const zones: readonly Zone[] = [
     imports: ["protocol"],
     name: "server",
     specifier: "puppy/server",
-    subpaths: [],
     typeImports: [],
   },
   {
@@ -57,7 +56,6 @@ const zones: readonly Zone[] = [
     imports: ["protocol"],
     name: "client",
     specifier: "puppy/client",
-    subpaths: [],
     typeImports: [],
   },
   {
@@ -67,7 +65,6 @@ const zones: readonly Zone[] = [
     imports: ["client"],
     name: "dom",
     specifier: "puppy/dom",
-    subpaths: [],
     typeImports: [],
   },
   {
@@ -77,7 +74,6 @@ const zones: readonly Zone[] = [
     imports: [],
     name: "image",
     specifier: "puppy/image",
-    subpaths: [],
     typeImports: ["client"],
   },
   {
@@ -87,7 +83,6 @@ const zones: readonly Zone[] = [
     imports: ["client", "dom"],
     name: "react",
     specifier: "@puppy/react",
-    subpaths: [],
     typeImports: [],
   },
   {
@@ -97,7 +92,6 @@ const zones: readonly Zone[] = [
     imports: ["client", "dom"],
     name: "vue",
     specifier: "@puppy/vue",
-    subpaths: [],
     typeImports: [],
   },
   {
@@ -107,7 +101,6 @@ const zones: readonly Zone[] = [
     imports: ["client", "dom"],
     name: "svelte",
     specifier: "@puppy/svelte",
-    subpaths: [],
     typeImports: [],
   },
 ];
@@ -254,7 +247,7 @@ const zoneImports = defineRule({
       const target = zones.find(
         (candidate) =>
           candidate.specifier === specifier ||
-          candidate.subpaths.includes(specifier)
+          candidate.subpaths?.includes(specifier) === true
       );
 
       if (target === undefined) {
