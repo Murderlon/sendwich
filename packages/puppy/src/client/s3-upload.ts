@@ -8,7 +8,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type {
-  EndpointRequest,
+  CompleteRequest,
+  OpenRequest,
   RefusalBody,
   S3Request,
   SignRequest,
@@ -340,8 +341,11 @@ const claimOf = (prepared: PreparedFile<unknown>) => ({
   type: prepared.file.type,
 });
 
-const unsendable = (body: EndpointRequest, detail: string) => {
-  const unsent = (body.type === "start" ? body.files : []).filter((claim) =>
+const unsendable = (
+  claims: readonly ReturnType<typeof claimOf>[],
+  detail: string
+) => {
+  const unsent = claims.filter((claim) =>
     Result.isFailure(Result.try(() => JSON.stringify(claim)))
   );
 
@@ -478,15 +482,10 @@ export function s3Upload<Meta, Input>(
 
   const post = Effect.fnUntraced(function* post<A, E>(
     endpoint: string,
-    body: EndpointRequest,
+    sent: string,
     decode: (text: string) => Result.Result<A, E>,
     spent: Effect.Effect<void> = Effect.void
   ) {
-    const sent = yield* Effect.try({
-      catch: (cause) => unsendable(body, messageOf(cause)),
-      try: () => JSON.stringify(body),
-    });
-
     const url = yield* resolveUrl(endpoint, () =>
       serverFailure(
         `puppy/client could not resolve the endpoint option of s3Upload, "${endpoint}", to a URL. Pass an absolute URL, or a path such as "/api/uploads" on a page served over http or https.`
@@ -537,9 +536,11 @@ export function s3Upload<Meta, Input>(
 
       return post(
         options.endpoint,
-        signMessage(
-          Option.getOrElse(grant, () => ""),
-          request
+        JSON.stringify(
+          signMessage(
+            Option.getOrElse(grant, () => ""),
+            request
+          )
         ),
         decodeSigned,
         held.forget
@@ -665,7 +666,10 @@ export function s3Upload<Meta, Input>(
     const opened = (endpoint: string) =>
       post(
         endpoint,
-        { grant: Option.getOrElse(held.grant, () => ""), type: "open" },
+        JSON.stringify({
+          grant: Option.getOrElse(held.grant, () => ""),
+          type: "open",
+        } satisfies OpenRequest),
         decodeOpen
       ).pipe(
         Effect.tapError(({ error }) =>
@@ -765,7 +769,10 @@ export function s3Upload<Meta, Input>(
 
     return post(
       options.endpoint,
-      { grant: held.grant.value, type: "complete" },
+      JSON.stringify({
+        grant: held.grant.value,
+        type: "complete",
+      } satisfies CompleteRequest),
       decodeComplete,
       held.forget
     ).pipe(Effect.map(({ data }) => data));
@@ -881,15 +888,19 @@ export function s3Upload<Meta, Input>(
     input: Input,
     claimed: Arr.NonEmptyReadonlyArray<PreparedFile<Meta>>
   ) {
-    const answer = yield* post(
-      endpoint,
-      {
-        files: pipe(claimed, Arr.map(claimOf)),
-        ...(input !== undefined && { input }),
-        type: "start",
-      },
-      decodeStart
-    );
+    const claims = claimed.map(claimOf);
+
+    const sent = yield* Effect.try({
+      catch: (cause) => unsendable(claims, messageOf(cause)),
+      try: () =>
+        JSON.stringify({
+          files: claims,
+          ...(input !== undefined && { input }),
+          type: "start",
+        }),
+    });
+
+    const answer = yield* post(endpoint, sent, decodeStart);
 
     if (answer.files.length !== claimed.length) {
       return yield* serverFailure(
