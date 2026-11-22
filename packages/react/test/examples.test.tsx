@@ -563,16 +563,27 @@ const countedAvatar = () => {
   };
 };
 
-const pasteFile = (file: File) => {
+const pasteFile = (target: Element, file: File) => {
   const event = new ClipboardEvent("paste", {
     bubbles: true,
     cancelable: true,
     clipboardData: transferOf([file]),
   });
 
-  document.dispatchEvent(event);
+  target.dispatchEvent(event);
 
   return event.defaultPrevented;
+};
+
+const PastingZone = ({ id }: { readonly id: string }) => {
+  const uploader = useUploader(avatar);
+  const dz = useDropzone(uploader, { paste: true });
+
+  return (
+    <div {...dz.rootProps} id={id}>
+      <p>{uploader.files.map((file) => file.name).join(",")}</p>
+    </div>
+  );
 };
 
 describe("lifecycle", () => {
@@ -839,7 +850,8 @@ describe("lifecycle", () => {
       };
 
       const { container, rerender } = yield* mount(<Zone disabled />);
-      const pastedWhileDisabled = pasteFile(png("off.png"));
+      const inside = find(container, "p", HTMLParagraphElement);
+      const pastedWhileDisabled = pasteFile(inside, png("off.png"));
 
       opens.at(-1)?.();
       const pickersWhileDisabled = pickers();
@@ -853,7 +865,7 @@ describe("lifecycle", () => {
       ];
 
       rerender(<Zone disabled={false} />);
-      const pastedWhileEnabled = pasteFile(png("on.png"));
+      const pastedWhileEnabled = pasteFile(inside, png("on.png"));
 
       opens.at(-1)?.();
       const pickersWhileEnabled = pickers();
@@ -869,6 +881,86 @@ describe("lifecycle", () => {
       ]).toStrictEqual([
         [false, 0, ""],
         [true, 1, "on.png"],
+      ]);
+    })
+  );
+
+  it.live(
+    "adds a file pasted inside the second dropzone to that zone's uploader only",
+    () =>
+      Effect.gen(function* twoZones() {
+        const { container } = yield* mount(
+          <>
+            <PastingZone id="first" />
+            <PastingZone id="second" />
+          </>
+        );
+
+        const textOf = (id: string) =>
+          find(container, `#${id} p`, HTMLParagraphElement).textContent;
+
+        const pasted = pasteFile(
+          find(container, "#second p", HTMLParagraphElement),
+          png("second.png")
+        );
+
+        yield* Effect.sleep("100 millis");
+
+        expect([pasted, textOf("first"), textOf("second")]).toStrictEqual([
+          true,
+          "",
+          "second.png",
+        ]);
+      })
+  );
+
+  it.live("applies paste and noClick changes after mount", () =>
+    Effect.gen(function* liveOptions() {
+      interface Flags {
+        readonly noClick: boolean;
+        readonly paste: boolean;
+      }
+
+      const Zone = (flags: Flags) => {
+        const uploader = useUploader(avatar);
+        const dz = useDropzone(uploader, flags);
+
+        return (
+          <div {...dz.rootProps}>
+            <input {...dz.inputProps} />
+            <p>{uploader.files.map((file) => file.name).join(",")}</p>
+          </div>
+        );
+      };
+
+      const { container, rerender } = yield* mount(
+        <Zone noClick paste={false} />
+      );
+
+      const seen = function* seen(name: string) {
+        const pasted = pasteFile(
+          find(container, "p", HTMLParagraphElement),
+          png(name)
+        );
+
+        find(container, "div", HTMLDivElement).click();
+        yield* Effect.sleep("100 millis");
+
+        return [pasted, pickers(), container.textContent];
+      };
+
+      const whileOff = yield* seen("off.png");
+
+      rerender(<Zone noClick={false} paste />);
+      const whileOn = yield* seen("on.png");
+
+      rerender(<Zone noClick paste={false} />);
+      const whileOffAgain = yield* seen("again.png");
+
+      expect([whileOff, whileOn, whileOffAgain]).toStrictEqual([
+        [false, 0, ""],
+        [true, 1, "on.png"],
+        [false, 1, "on.png"],
       ]);
     })
   );

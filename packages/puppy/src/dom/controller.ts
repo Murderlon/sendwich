@@ -73,6 +73,7 @@ export interface ChangeEventLike {
 
 export interface PasteEventLike {
   readonly clipboardData: DataTransfer | null;
+  readonly defaultPrevented: boolean;
   readonly preventDefault: () => void;
 }
 
@@ -157,7 +158,7 @@ export const pasteInto =
   (uploader: Pick<DropzoneUploader, "add">) => (event: PasteEventLike) => {
     const files = [...(event.clipboardData?.files ?? [])];
 
-    if (files.length > 0) {
+    if (!event.defaultPrevented && files.length > 0) {
       event.preventDefault();
       uploader.add(files);
     }
@@ -337,7 +338,7 @@ export const createDropzone = (
     },
     open,
     paste: (event) => {
-      if (!disabled()) {
+      if (!disabled() && options.paste === true) {
         pasted(event);
       }
     },

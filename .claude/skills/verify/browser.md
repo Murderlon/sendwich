@@ -20,7 +20,7 @@ D="node drive.mts --url $PG"
 $D --out "$OUT/drop" drop "$F/a.png" "$F/b.png" "$F/c.png"   # real CDP drag; prints data-state while dragging
 $D --out "$OUT/pick" pick "$F/a.png"                         # Tab to the dropzone, Enter, file chooser
 $D --out "$OUT/dir" drop "$F/trip/"                          # real CDP directory drag; items show relativePath
-$D --out "$OUT/paste" paste "$F/c.png"                       # clipboard write, then Control+V
+$D --out "$OUT/paste" paste "$F/c.png"                       # focus --target (click a noClick root), clipboard write, then Control+V
 $D --out "$OUT/submit" submit                                # Save: required input validity, focus, saved count
 $D --out "$OUT/a11y" a11y
 $D --out "$OUT/avatar" --target "#avatar-drop" --list "#avatar-files" --timeout-ms 2000 drop "$F/doc.pdf"  # PNG only: alert

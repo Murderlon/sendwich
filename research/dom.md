@@ -4,12 +4,12 @@
 
 ## Shape
 
-`createDropzone(uploader, options)` returns a controller with two halves: data that changes, and behavior that does not. The controller reads `options` each time the snapshot or a handler needs it, so a binding passes one object whose fields always hold the current props, and the controller and its open pickers live as long as the binding stays mounted.
+`createDropzone(uploader, options)` returns a controller with two halves: data that changes, and behavior that does not. The controller reads `options` each time the snapshot or a handler needs it, so a binding passes one object whose fields always hold the current props, and the controller and its open pickers live as long as the binding stays mounted. Every binding attaches every handler and lets the controller decide whether one acts, so an option that changes after mount needs no new listener. React reads its latest props, Vue calls `toValue` on each option, and Svelte calls the options getter.
 
 ```ts
 type DropState = "idle" | "dragging" | "disabled"
 
-interface DropzoneOptions { noClick?: boolean; disabled?: boolean; required?: boolean }
+interface DropzoneOptions { noClick?: boolean; disabled?: boolean; required?: boolean; paste?: boolean }
 
 interface DropzoneSnapshot {
   state: DropState
@@ -20,7 +20,7 @@ interface DropzoneSnapshot {
 interface DragEventLike { dataTransfer: DataTransfer | null; preventDefault(): void }
 interface KeyEventLike { key: string; target: EventTarget | null; currentTarget: EventTarget | null; preventDefault(): void }
 interface ChangeEventLike { target: EventTarget | null }
-interface PasteEventLike { clipboardData: DataTransfer | null; preventDefault(): void }
+interface PasteEventLike { clipboardData: DataTransfer | null; defaultPrevented: boolean; preventDefault(): void }
 
 interface Dropzone {
   getSnapshot(): DropzoneSnapshot                   // same object until something in it changes
@@ -28,16 +28,16 @@ interface Dropzone {
   root: { dragenter; dragover; dragleave; drop }    // stable drop handlers, on every root
   pick: { click; keydown; keyup }                   // stable picker handlers, inert with noClick
   input: { change }                                 // stable handler
-  paste(event: PasteEventLike): void                // adds clipboard files, inert while disabled
+  paste(event: PasteEventLike): void                // adds clipboard files, inert without paste or while disabled
   open(): void                                      // the picker, unless disabled
 }
 ```
 
-The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots. The `pick` handlers do nothing while `noClick` or `disabled` is set, and the bindings and `dropzone()` attach them only to a click root. With `noClick` the root is a drop target with `data-state`, nothing more. `input.disabled` is the `disabled` option. The snapshot is the same object until one of its values changes, including an option.
+The snapshot uses DOM property names (`tabIndex`, `multiple`, a camelCase `style` object), which React props, Vue `v-bind` and `element[name] = value` all accept. `role` and `tabIndex` exist only on click roots. The `pick` handlers do nothing while `noClick` or `disabled` is set. The bindings attach them to every root, and `dropzone()`, whose options are fixed, attaches them only to a click root. With `noClick` the root is a drop target with `data-state`, nothing more. `input.disabled` is the `disabled` option. The snapshot is the same object until one of its values changes, including an option.
 
 The input attributes come from the uploader's snapshot: `accept` is the uploader's `sourceAccept` option, else the `accept` patterns declared on `httpUpload`, joined with commas; `multiple` is `maxFiles !== 1`; `required` is the `required` option while the uploader lists no file.
 
-The handlers take structural event types that a native event and a React synthetic event both satisfy. A binding passes its framework's event directly (`onDragEnter: root.dragenter` and `onClick: pick.click` in React, `toHandlers` in Vue). Svelte and vanilla call `addEventListener`. Do not pass React's `e.nativeEvent`: React listens at its mount node, so the native `currentTarget` is that node, not the root, and the keyboard check below never matches.
+The handlers take structural event types that a native event and a React synthetic event both satisfy. A binding passes its framework's event directly: `onDragEnter: root.dragenter` and `onClick: pick.click` in React, `onDragenter` in Vue, and lowercase `ondragenter` in Svelte, whose spread wires only lowercase `on` props. Svelte's spread turns a `style` object into `[object Object]`, so its `inputProps` carry `style` as a CSS string. Svelte delegates `click`, `keydown` and `keyup` to the document and sets `currentTarget` to the root while it calls the handler, so the keyboard check below holds. Vanilla calls `addEventListener`. Do not pass React's `e.nativeEvent`: React listens at its mount node, so the native `currentTarget` is that node, not the root, and the keyboard check below never matches.
 
 Enter opens the picker on `keydown`. Space opens it on `keyup`, like a native button, and its `keydown` only calls `preventDefault` so the page does not scroll. The `keyup` opens only after a Space `keydown` on the root itself, like a native button. Both act only when the key event's `target` is its `currentTarget`, so a key on a focusable child stays the child's.
 
@@ -67,11 +67,15 @@ The drop handler reads `webkitGetAsEntry()` and `getAsFile()` from every item wh
 
 ## Paste
 
-The controller's `paste` handler adds `clipboardData.files` and calls `preventDefault` only when the clipboard holds files, so pasting text still works. While the dropzone is disabled it does nothing. A dropzone with `paste: true` attaches this handler to the document in every binding and in `dropzone()`, so a paste anywhere on the page lands in it, and two such dropzones on one page both take the paste. `paste(target, uploader)` is the standalone form: it listens on a document or element with the same rule and no `disabled`.
+The controller's `paste` handler adds `clipboardData.files` and calls `preventDefault` only when the clipboard holds files, so pasting text still works. It does nothing without `paste: true`, while the dropzone is disabled, or when the event is already `defaultPrevented`. Every binding and `dropzone()` attach it to the root, so a zone takes only a paste whose target is inside it, and two zones on one page never both take one. The `defaultPrevented` check keeps an outer zone, or a page-wide `paste(document, uploader)`, from adding a file that an inner zone or an editor already took.
+
+The browser picks the paste target. Chromium targets the focused element. Firefox targets the selection, so a paste after a click in the zone or in a text field inside it reaches the zone, but a paste after a keyboard user tabs to the zone root or a button inside it targets the old selection or `body` (measured with Playwright Ctrl+V, Chromium and Firefox; WebKit unmeasured). uppy's Dashboard and uploadthing cover that case with a document listener that checks `document.activeElement` against the root. puppy does not yet, because React and Vue would need a `ref` in `rootProps` to know the root element. Adding one later is additive.
+
+`paste(target, uploader)` is the standalone form: it listens on a document or element with the same rule and no `disabled`. `paste(document, uploader)` takes a paste anywhere on the page.
 
 ## Vanilla attachments
 
-`dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element (and `paste` to the document when `options.paste` is set), write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader, and restores each attribute it wrote to its value before the attach (`role`, `tabindex` and `data-state` on the root; `type`, `accept`, `multiple`, `required`, `disabled`, `tabindex` and `style` on the input). The `dropzone` cleanup unsubscribes the controller's last listener, which ends a picker its root opened, so a file chosen afterwards is not added. `paste` returns the same kind of cleanup.
+`dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element, write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader, and restores each attribute it wrote to its value before the attach (`role`, `tabindex` and `data-state` on the root; `type`, `accept`, `multiple`, `required`, `disabled`, `tabindex` and `style` on the input). The `dropzone` cleanup unsubscribes the controller's last listener, which ends a picker its root opened, so a file chosen afterwards is not added. `paste` returns the same kind of cleanup.
 
 ## Public pieces worth knowing
 

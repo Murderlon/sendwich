@@ -537,6 +537,7 @@ describe("dropzone", () => {
     controller.open();
     controller.paste({
       clipboardData: transferOf([png("pasted.png")]),
+      defaultPrevented: false,
       preventDefault: () => {},
     });
     const opensWhileDisabled = pickers();
@@ -648,6 +649,12 @@ describe("dropzone", () => {
   );
 });
 
+const pngImage = () =>
+  new Blob(
+    [Uint8Array.from(atob(pngBase64), (char) => char.codePointAt(0) ?? 0)],
+    { type: "image/png" }
+  );
+
 describe("paste", () => {
   it.live(
     "adds an image pasted from the clipboard and leaves text pastes alone",
@@ -657,22 +664,12 @@ describe("paste", () => {
         const uploader = uploaderOf();
         const note = element("#note", HTMLTextAreaElement);
 
-        const image = new Blob(
-          [
-            Uint8Array.from(
-              atob(pngBase64),
-              (char) => char.codePointAt(0) ?? 0
-            ),
-          ],
-          { type: "image/png" }
-        );
-
         const stop = paste(document, uploader);
 
         yield* browser.click(note);
         yield* browser.copyText("hello");
         yield* browser.keyboard("{Control>}v{/Control}");
-        yield* browser.copy(new ClipboardItem({ "image/png": image }));
+        yield* browser.copy(new ClipboardItem({ "image/png": pngImage() }));
         yield* browser.keyboard("{Control>}v{/Control}");
         yield* listing(uploader, 1);
         stop();
@@ -693,10 +690,44 @@ const pasteOf = (transfer: DataTransfer) =>
   });
 
 describe("dropzone paste", () => {
-  it("adds files pasted anywhere in the document only while the dropzone is enabled", () => {
-    mount(`<div id="on">Drop files</div><div id="off">Drop files</div>`);
+  it.live(
+    "adds an image pasted inside the second zone and leaves the first zone on the page alone",
+    () =>
+      Effect.gen(function* pasteIntoOneZone() {
+        mount(
+          `<div id="a"><textarea></textarea></div><div id="b"><textarea id="note-b"></textarea></div>`
+        );
+        const a = uploaderOf();
+        const b = uploaderOf();
+
+        const stops = [
+          dropzone(html("#a"), a, { noClick: true, paste: true }),
+          dropzone(html("#b"), b, { noClick: true, paste: true }),
+        ];
+
+        yield* browser.click(element("#note-b", HTMLTextAreaElement));
+        yield* browser.copy(new ClipboardItem({ "image/png": pngImage() }));
+        yield* browser.keyboard("{Control>}v{/Control}");
+        yield* listing(b, 1);
+
+        for (const stop of stops) {
+          stop();
+        }
+
+        expect([listed(a), listed(b)]).toStrictEqual([
+          [],
+          [["image.png", null]],
+        ]);
+      })
+  );
+
+  it("adds files pasted inside an enabled zone that no other handler took", () => {
+    mount(
+      `<div id="on"><span id="inside">Drop files</span></div><div id="off">Drop files</div>`
+    );
     const on = uploaderOf();
     const off = uploaderOf();
+    const inside = html("#inside");
     const text = new DataTransfer();
 
     text.setData("text/plain", "hello");
@@ -706,25 +737,43 @@ describe("dropzone paste", () => {
       dropzone(html("#off"), off, { disabled: true, paste: true }),
     ];
 
-    const withFile = fire(document.body, pasteOf(transferOf([png("p.png")])));
-    const withText = fire(document.body, pasteOf(text));
+    const withFile = fire(inside, pasteOf(transferOf([png("p.png")])));
+    const withText = fire(inside, pasteOf(text));
+
+    const outside = fire(
+      document.body,
+      pasteOf(transferOf([png("outside.png")]))
+    );
+
+    const whileDisabled = fire(
+      html("#off"),
+      pasteOf(transferOf([png("off.png")]))
+    );
+
+    inside.addEventListener(
+      "paste",
+      (event) => {
+        event.preventDefault();
+      },
+      { once: true }
+    );
+    fire(inside, pasteOf(transferOf([png("taken.png")])));
 
     for (const stop of stops) {
       stop();
     }
 
-    const afterStop = fire(
-      document.body,
-      pasteOf(transferOf([png("late.png")]))
-    );
+    const afterStop = fire(inside, pasteOf(transferOf([png("late.png")])));
 
     expect([
       withFile,
       withText,
+      outside,
+      whileDisabled,
       afterStop,
       listed(on),
       listed(off),
-    ]).toStrictEqual([true, false, false, [["p.png", null]], []]);
+    ]).toStrictEqual([true, false, false, false, false, [["p.png", null]], []]);
   });
 });
 
@@ -849,7 +898,7 @@ describe("cleanup", () => {
         fire(zone, dragEvent("dragover", [png("a.png")])),
         fire(zone, dragEvent("drop", [png("a.png")])),
         fire(zone, enter),
-        fire(document.body, pasted),
+        fire(zone, pasted),
         zone.getAttribute("role"),
         zone.getAttribute("tabindex"),
         zone.getAttribute("style"),

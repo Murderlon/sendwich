@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { createUploader, dropzone, fileInput } from "@puppy/svelte"
+  import { useDropzone, useUploader } from "@puppy/svelte"
   import { resizeImage } from "puppy/image"
   import { avatar } from "#lib/upload.js"
   import type { SavedAvatar } from "#lib/upload.js"
 
   let { saved = null }: { saved?: SavedAvatar | null } = $props()
 
-  const uploader = createUploader(avatar, {
+  const uploader = useUploader(avatar, {
     autoUpload: true,
     files: saved === null ? [] : [saved],
     preview: true,
@@ -14,10 +14,12 @@
   })
 
   const file = $derived(uploader.files[0])
+
+  const dz = useDropzone(uploader, () => ({ paste: true }))
 </script>
 
-<div {@attach dropzone(uploader, { paste: true })} class="drop" id="avatar-drop">
-  <input {@attach fileInput(uploader)} />
+<div {...dz.rootProps} class="drop" id="avatar-drop">
+  <input {...dz.inputProps} />
   {#if file?.preview}<img src={file.preview} alt="" />{:else}Drop a photo or press Enter{/if}
 </div>
 {#if file?.status === "uploading"}<progress value={file.progress.percent} max="100"></progress>{/if}

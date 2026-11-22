@@ -1,10 +1,6 @@
 import type { BoundUploader, Uploader } from "puppy/client";
 
-export const createUploader = <
-  Options extends readonly unknown[],
-  Result,
-  Meta,
->(
+export const useUploader = <Options extends readonly unknown[], Result, Meta>(
   handle: {
     readonly uploader: (...options: Options) => Uploader<Result, Meta>;
   },

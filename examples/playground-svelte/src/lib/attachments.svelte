@@ -1,20 +1,22 @@
 <script lang="ts">
-  import { createUploader, dropzone, fileInput } from "@puppy/svelte"
+  import { useDropzone, useUploader } from "@puppy/svelte"
   import { resizeImage } from "puppy/image"
   import { attachments } from "#lib/upload.js"
 
   let { ticketId }: { ticketId: string } = $props()
 
-  const uploader = createUploader(attachments, {
+  const uploader = useUploader(attachments, {
     input: () => ({ ticketId }),
     preview: true,
     transform: resizeImage({ maxWidth: 2048 }),
   })
+
+  const dz = useDropzone(uploader, () => ({ paste: true }))
 </script>
 
-<div {@attach dropzone(uploader, { paste: true })} class="drop">
-  <input {@attach fileInput(uploader)} />
-  Drop files or press Enter to browse
+<div {...dz.rootProps} class="drop">
+  <input {...dz.inputProps} />
+  {dz.isDragging ? "Release to add" : "Drop files, paste an image, or press Enter to browse"}
 </div>
 
 <ul>

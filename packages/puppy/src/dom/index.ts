@@ -63,7 +63,7 @@ const rendered = (
 export const dropzone = (
   element: HTMLElement,
   uploader: DropzoneUploader,
-  { paste: pastes = false, ...options }: Omit<DropzoneOptions, "required"> = {}
+  options: Omit<DropzoneOptions, "required"> = {}
 ) => {
   const restore = restorer(element, ["role", "tabindex", "data-state"]);
   const listening = new AbortController();
@@ -74,6 +74,7 @@ export const dropzone = (
   element.addEventListener("dragover", zone.root.dragover, on);
   element.addEventListener("dragleave", zone.root.dragleave, on);
   element.addEventListener("drop", zone.root.drop, on);
+  element.addEventListener("paste", zone.paste, on);
 
   if (options.noClick !== true) {
     element.addEventListener("click", zone.pick.click, on);
@@ -81,10 +82,6 @@ export const dropzone = (
     element.addEventListener("keyup", zone.pick.keyup, on);
     element.setAttribute("role", "button");
     element.tabIndex = 0;
-  }
-
-  if (pastes) {
-    document.addEventListener("paste", zone.paste, on);
   }
 
   const render = rendered(zone, ({ root }) => {

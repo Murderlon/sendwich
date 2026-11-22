@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createUploader, dropzone, fileInput } from "@puppy/svelte"
+  import { useDropzone, useUploader } from "@puppy/svelte"
   import { attachments } from "./upload.js"
   import type { AttachmentsUploader, FixtureProps } from "./upload.js"
 
@@ -7,18 +7,22 @@
     expose?: (uploader: AttachmentsUploader) => void
   } = $props()
 
-  const uploader = createUploader(attachments, {
+  const uploader = useUploader(attachments, {
     files: saved,
     input: () => ({ ticketId }),
   })
 
+  const dz = useDropzone(uploader, () => ({ disabled, paste: true }))
+
   expose?.(uploader)
 </script>
 
-<div {@attach dropzone(uploader, { disabled, paste: true })} class="drop">
-  <input {@attach fileInput(uploader)} />
-  Drop files or press Enter to browse
+<div {...dz.rootProps} class="drop">
+  <input {...dz.inputProps} />
+  {dz.isDragging ? "Release to add" : "Drop files or press Enter to browse"}
+  <textarea aria-label="Note"></textarea>
 </div>
+<button class="browse" onclick={dz.open}>Browse</button>
 
 <ul>
   {#each uploader.files as f (f.id)}

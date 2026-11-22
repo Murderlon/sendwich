@@ -1,8 +1,8 @@
 import type { BoundUploader, UploadHandle } from "puppy/client";
 import { describe, expectTypeOf, it } from "vitest";
 
-import type { dropzone } from "../src/index.js";
-import { createUploader } from "../src/index.js";
+import type { useDropzone } from "../src/index.js";
+import { useUploader } from "../src/index.js";
 
 interface Photo {
   readonly id: string;
@@ -14,15 +14,15 @@ interface Caption {
 
 declare const photos: UploadHandle<Photo, Caption, undefined>;
 
-const usePhotos = () => createUploader(photos, { autoUpload: true });
+const usePhotos = () => useUploader(photos, { autoUpload: true });
 
-describe("createUploader", () => {
+describe("useUploader", () => {
   it("returns the handle's result and meta types, which the dropzone takes", () => {
     expectTypeOf(usePhotos).returns.toEqualTypeOf<
       BoundUploader<Photo, Caption>
     >();
     expectTypeOf<BoundUploader<Photo, Caption>>().toExtend<
-      Parameters<typeof dropzone>[0]
+      Parameters<typeof useDropzone>[0]
     >();
   });
 });
