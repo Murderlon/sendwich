@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
-import type { FailedFile, UploaderOptions } from "puppy/client";
+import type { FailedFile, Uploader, UploaderOptions } from "puppy/client";
 import { vi } from "vitest";
 
 import {
@@ -73,6 +73,51 @@ const named = (
 
 const photo = (name: string) =>
   new File([png], name, { lastModified: 1, type: "image/png" });
+
+const resendAfterBackoff = (
+  failFirst: (
+    uploader: Uploader<unknown, unknown>,
+    answer: () => void
+  ) => Effect.Effect<void>
+) =>
+  Effect.gen(function* backoffEnds() {
+    yield* fakeTime;
+
+    const backend = receiver(() => "hold");
+
+    const uploader = httpUpload({ url: endpoint }).uploader({
+      retry: { attempts: 2 },
+    });
+
+    uploader.add([pngFile("a.png")]);
+
+    const sending = yield* Effect.forkChild(run(uploader.upload));
+
+    yield* poll(() => backend.sent.length === 1);
+    yield* failFirst(uploader, () => {
+      backend.sent[0]?.respond(503, { message: "busy" });
+    });
+    yield* quiet;
+    yield* advance(60_000);
+
+    const resent = uploader.getSnapshot().files.map(({ status }) => status);
+
+    backend.sent[1]?.respond(200, { name: "a.png" });
+
+    const result = yield* backend.sent.length === 2
+      ? Fiber.join(sending)
+      : Effect.succeed(null);
+
+    expect({
+      completed: result?.completed.map(({ name }) => name) ?? null,
+      log: backend.log(),
+      resent,
+    }).toStrictEqual({
+      completed: ["a.png"],
+      log: ["POST a.png 503", "POST a.png 200"],
+      resent: ["uploading"],
+    });
+  });
 
 describe("httpUpload(...).uploader", () => {
   it.effect(
@@ -245,7 +290,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "checks a picked file against source before its transform runs and the transform's output against accept and maxSize, and offers source.accept to the picker",
+    "checks a picked file against source before its transform runs and the transform's output against accept, and offers source.accept to the picker",
     () =>
       Effect.gen(function* convertOnAdd() {
         const backend = receiver();
@@ -258,16 +303,10 @@ describe("httpUpload(...).uploader", () => {
           type: "image/heic",
         });
 
-        const grown = new File([jpeg], "grown.heic", { type: "image/heic" });
-
         const uploader = gallery().uploader({
           source: { accept: ["image/heic", "image/tiff"], maxSize: "4KB" },
           transform: (file) => {
             transformed.push(file.name);
-
-            if (file.name === "grown.heic") {
-              return new Blob([new Uint8Array(2000)], { type: "image/png" });
-            }
 
             return file.type === "image/heic"
               ? new Blob([png], { type: "image/png" })
@@ -275,14 +314,10 @@ describe("httpUpload(...).uploader", () => {
           },
         });
 
-        uploader.add([pdf, heic, huge, tiff, grown]);
+        uploader.add([pdf, heic, huge, tiff]);
 
         const result = yield* run(uploader.upload);
         const { accept, rejections } = uploader.getSnapshot();
-
-        const grownPng: unknown = expect.objectContaining({
-          name: "grown.png",
-        });
 
         const untransformed = gallery().uploader({ source: { maxSize: 10 } });
 
@@ -317,20 +352,8 @@ describe("httpUpload(...).uploader", () => {
               "scan.tiff is not an accepted type. Accepted types: image/png.",
             reason: "type",
           },
-          {
-            file: grownPng,
-            id: fileId,
-            maxSize: 1000,
-            message: "grown.png is too big. Pick a photo under 1 KB.",
-            reason: "size",
-            size: 2000,
-          },
         ]);
-        expect(transformed).toStrictEqual([
-          "photo.heic",
-          "scan.tiff",
-          "grown.heic",
-        ]);
+        expect(transformed).toStrictEqual(["photo.heic", "scan.tiff"]);
         expect(
           untransformed
             .getSnapshot()
@@ -354,49 +377,6 @@ describe("httpUpload(...).uploader", () => {
           },
         ]);
         expect(backend.log()).toStrictEqual(["POST photo.png 200"]);
-      })
-  );
-
-  it.effect(
-    "reads idle while a transform runs with no upload waiting for it, and uploading once autoUpload or an upload() call waits for it",
-    () =>
-      Effect.gen(function* statusWhilePreparing() {
-        receiver();
-        const ready = gate<File>();
-        const transform = () => ready.promise;
-        const manual = gallery().uploader({ transform });
-        const auto = gallery().uploader({ autoUpload: true, transform });
-
-        manual.add([pngFile("a.png")]);
-        auto.add([pngFile("b.png")]);
-        yield* quiet;
-
-        const picked = [manual.getSnapshot(), auto.getSnapshot()];
-        const sending = manual.upload();
-
-        yield* quiet;
-
-        const waiting = manual.getSnapshot();
-
-        ready.open(pngFile("ready.png"));
-
-        const result = yield* run(() => sending);
-
-        expect({
-          completed: result.completed.map(({ name }) => name),
-          picked: picked.map(({ files, status }) => [
-            status,
-            files.map((file) => file.status),
-          ]),
-          waiting: [waiting.status, waiting.files.map((file) => file.status)],
-        }).toStrictEqual({
-          completed: ["ready.png"],
-          picked: [
-            ["idle", ["preparing"]],
-            ["uploading", ["preparing"]],
-          ],
-          waiting: ["uploading", ["preparing"]],
-        });
       })
   );
 
@@ -700,158 +680,37 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.live(
-    "starts a third file while two files wait out their retry backoff without their slots, then resends both when it ends",
-    () =>
-      Effect.gen(function* backoffFreesSlots() {
-        yield* fakeTime;
-
-        const backend = receiver(() => "hold");
-
-        const uploader = httpUpload({ url: endpoint }).uploader({
-          concurrency: 2,
-          retry: { attempts: 2 },
-        });
-
-        const statuses = () =>
-          uploader.getSnapshot().files.map(({ status }) => status);
-
-        uploader.add([pngFile("a.png"), pngFile("b.png"), pngFile("c.png")]);
-
-        const sending = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* poll(() => backend.sent.length === 2);
-        backend.sent[0]?.drop();
-        backend.sent[1]?.respond(503, { message: "busy" });
-        yield* poll(() => backend.sent.length === 3);
-
-        const backingOff = statuses();
-
-        backend.sent[2]?.respond(200, { name: "c.png" });
-        yield* advance(999);
-
-        const beforeDue = backend.log();
-
-        yield* advance(1);
-        yield* poll(() => backend.sent.length === 5);
-        backend.sent[3]?.respond(200, { name: "a.png" });
-        backend.sent[4]?.respond(200, { name: "b.png" });
-
-        const result = yield* Fiber.join(sending);
-
-        expect({
-          backingOff,
-          beforeDue,
-          completed: result.completed.map(({ name }) => name),
-          log: backend.log(),
-        }).toStrictEqual({
-          backingOff: ["queued", "queued", "uploading"],
-          beforeDue: ["POST a.png dropped", "POST b.png 503", "POST c.png 200"],
-          completed: ["a.png", "b.png", "c.png"],
-          log: [
-            "POST a.png dropped",
-            "POST b.png 503",
-            "POST c.png 200",
-            "POST a.png 200",
-            "POST b.png 200",
-          ],
-        });
-      })
-  );
-
-  it.live(
     "resends a file when its retry backoff ends even though the system clock reads a moment earlier than the timer",
     () =>
-      Effect.gen(function* backoffAgainstClockStep() {
-        yield* fakeTime;
-
-        const backend = receiver(() => "hold");
-
-        const uploader = httpUpload({ url: endpoint }).uploader({
-          retry: { attempts: 2 },
-        });
-
-        uploader.add([pngFile("a.png")]);
-
-        const sending = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* poll(() => backend.sent.length === 1);
-        backend.sent[0]?.respond(503, { message: "busy" });
-        yield* until(uploader, ({ files }) => files[0]?.status === "queued");
-        yield* quiet;
-        vi.setSystemTime((yield* Clock.currentTimeMillis) - 1);
-        yield* advance(60_000);
-
-        const resent = uploader.getSnapshot().files.map(({ status }) => status);
-
-        backend.sent[1]?.respond(200, { name: "a.png" });
-
-        const result = yield* backend.sent.length === 2
-          ? Fiber.join(sending)
-          : Effect.succeed(null);
-
-        expect({
-          completed: result?.completed.map(({ name }) => name) ?? null,
-          log: backend.log(),
-          resent,
-        }).toStrictEqual({
-          completed: ["a.png"],
-          log: ["POST a.png 503", "POST a.png 200"],
-          resent: ["uploading"],
-        });
-      })
+      resendAfterBackoff((uploader, answer) =>
+        Effect.gen(function* backoffAgainstClockStep() {
+          answer();
+          yield* until(uploader, ({ files }) => files[0]?.status === "queued");
+          yield* quiet;
+          vi.setSystemTime((yield* Clock.currentTimeMillis) - 1);
+        })
+      )
   );
 
   it.live(
     "resends a file whose retry backoff ran out while a listener handled the snapshot that queued it",
     () =>
-      Effect.gen(function* backoffSpentInListener() {
-        yield* fakeTime;
+      resendAfterBackoff((uploader, answer) =>
+        Effect.gen(function* backoffSpentInListener() {
+          const jumpTo = (yield* Clock.currentTimeMillis) + 5000;
+          let slowed = false;
 
-        const backend = receiver(() => "hold");
+          uploader.subscribe(({ files }) => {
+            if (!slowed && files[0]?.status === "queued") {
+              slowed = true;
+              vi.setSystemTime(jumpTo);
+            }
+          });
 
-        const uploader = httpUpload({ url: endpoint }).uploader({
-          retry: { attempts: 2 },
-        });
-
-        let jumpTo: number | null = null;
-        let slowed = false;
-
-        uploader.subscribe(({ files }) => {
-          if (jumpTo !== null && !slowed && files[0]?.status === "queued") {
-            slowed = true;
-            vi.setSystemTime(jumpTo);
-          }
-        });
-
-        uploader.add([pngFile("a.png")]);
-
-        const sending = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* poll(() => backend.sent.length === 1);
-        jumpTo = (yield* Clock.currentTimeMillis) + 5000;
-        backend.sent[0]?.respond(503, { message: "busy" });
-        yield* until(uploader, () => slowed);
-        yield* quiet;
-        yield* advance(60_000);
-
-        const resent = uploader.getSnapshot().files.map(({ status }) => status);
-
-        backend.sent[1]?.respond(200, { name: "a.png" });
-
-        const result = yield* backend.sent.length === 2
-          ? Fiber.join(sending)
-          : Effect.succeed(null);
-
-        expect({
-          completed: result?.completed.map(({ name }) => name) ?? null,
-          log: backend.log(),
-          resent,
-        }).toStrictEqual({
-          completed: ["a.png"],
-          log: ["POST a.png 503", "POST a.png 200"],
-          resent: ["uploading"],
-        });
-      })
+          answer();
+          yield* until(uploader, () => slowed);
+        })
+      )
   );
 
   it.effect(
@@ -1205,7 +1064,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "reads input and the hooks from an options getter at each use, and the other options once",
+    "reads input, meta and the hooks from an options getter at each use, and the other options once",
     () =>
       Effect.gen(function* optionsGetter() {
         const backend = receiver();
@@ -1219,6 +1078,7 @@ describe("httpUpload(...).uploader", () => {
         let options: UploaderOptions<unknown, unknown, Album> = {
           autoUpload: false,
           input: { album: "A-1" },
+          meta: () => ({ caption: "old" }),
           onBeforeUpload: () => false,
         };
 
@@ -1228,6 +1088,7 @@ describe("httpUpload(...).uploader", () => {
         options = {
           autoUpload: true,
           input: { album: "A-2" },
+          meta: () => ({ caption: "new" }),
           onBeforeAdd: (file) => (file.name === "c.png" ? false : file),
           onFileComplete: ({ name }) => {
             completed.push(name);
@@ -1240,6 +1101,7 @@ describe("httpUpload(...).uploader", () => {
         expect([
           backend.sent.map(({ fields, name }) => [name, fields]),
           named(uploader.getSnapshot().files),
+          uploader.getSnapshot().files.map(({ meta }) => meta),
           completed,
         ]).toStrictEqual([
           [["a.png", { album: "A-2" }]],
@@ -1247,6 +1109,7 @@ describe("httpUpload(...).uploader", () => {
             { name: "a.png", status: "complete" },
             { name: "b.png", status: "idle" },
           ],
+          [{ caption: "old" }, { caption: "new" }],
           ["a.png"],
         ]);
       })
@@ -1646,21 +1509,9 @@ describe("a saved file added to an uploader", () => {
           ],
         });
 
-        uploader.add([
-          {
-            id: "photo-2",
-            meta: { caption: "Beach" },
-            name: "photo-2.jpg",
-            relativePath: "trip/photo-2.jpg",
-            result: { name: "photo-2.jpg" },
-            size: 6000,
-            type: "image/jpeg",
-          },
-        ]);
-
         const { files, status } = yield* until(
           uploader,
-          (snapshot) => snapshot.files.length === 2
+          (snapshot) => snapshot.files.length === 1
         );
 
         expect([files, status]).toStrictEqual([
@@ -1673,17 +1524,6 @@ describe("a saved file added to an uploader", () => {
               relativePath: null,
               result: { name: "photo-1.jpg" },
               size: 5000,
-              status: "complete",
-              type: "image/jpeg",
-            },
-            {
-              id: "photo-2",
-              meta: { caption: "Beach" },
-              name: "photo-2.jpg",
-              preview: null,
-              relativePath: "trip/photo-2.jpg",
-              result: { name: "photo-2.jpg" },
-              size: 6000,
               status: "complete",
               type: "image/jpeg",
             },

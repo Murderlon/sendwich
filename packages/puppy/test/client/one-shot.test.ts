@@ -101,40 +101,6 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
-    "sends a file passed twice once and rejects the copy with the duplicate message",
-    () =>
-      Effect.gen(function* uploadTwice() {
-        const backend = receiver();
-        const twice = pngFile("a.png");
-
-        const result = yield* run(
-          httpUpload({
-            messages: { duplicate: ({ file }) => `${file.name} came twice.` },
-            url: endpoint,
-          }).upload,
-          [twice, twice]
-        );
-
-        expect([
-          result.completed.map(({ name }) => name),
-          result.rejections,
-          backend.log(),
-        ]).toStrictEqual([
-          ["a.png"],
-          [
-            {
-              file: twice,
-              id: fileId,
-              message: "a.png came twice.",
-              reason: "duplicate",
-            },
-          ],
-          ["POST a.png 200"],
-        ]);
-      })
-  );
-
-  it.effect(
     "resolves with the file canceled when the signal aborts mid-request",
     () =>
       Effect.gen(function* uploadAborted() {

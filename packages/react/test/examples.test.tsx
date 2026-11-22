@@ -507,27 +507,6 @@ const PastingZone = ({ id }: { readonly id: string }) => {
   );
 };
 
-const Captions = ({ label }: { readonly label: string }) => {
-  const uploader = useUploader(attachments, {
-    input: { ticketId: "t-1" },
-    meta: (file) => ({ caption: `${label} ${file.name}` }),
-  });
-
-  return (
-    <>
-      <p>{uploader.files.map(({ meta }) => meta.caption).join(",")}</p>
-      <button
-        type="button"
-        onClick={() => {
-          uploader.add([png("scan.png")]);
-        }}
-      >
-        Add
-      </button>
-    </>
-  );
-};
-
 describe("lifecycle", () => {
   it.live(
     "ignores commands after the final unmount and starts no request",
@@ -657,22 +636,6 @@ describe("lifecycle", () => {
       expect(log.received.map(({ fields }) => fields.ticketId)).toStrictEqual([
         "t-1",
       ]);
-    })
-  );
-
-  it.live("sets an added file's meta from the meta of the latest render", () =>
-    Effect.gen(function* latestMeta() {
-      const { container, rerender } = yield* mount(<Captions label="Old" />);
-
-      rerender(<Captions label="New" />);
-      yield* browser.click(find(container, "button", HTMLButtonElement));
-
-      const shown = yield* eventually(
-        () => find(container, "p", HTMLParagraphElement).textContent,
-        (text) => text !== ""
-      );
-
-      expect(shown).toBe("New scan.png");
     })
   );
 

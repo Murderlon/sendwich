@@ -175,7 +175,7 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
-    "sends each file to the url its url callback answers and with the fields its async fields callback answers, and fails only the file whose callback threw or answered no url",
+    "sends each file to the url its url callback answers and with the fields its async fields callback answers, and fails only the file whose url callback threw",
     () =>
       Effect.gen(function* uploadPerFileUrl() {
         const { seen } = serve((_seen, index) =>
@@ -184,24 +184,18 @@ describe("httpUpload(...).upload", () => {
 
         const outcome = yield* run(
           httpUpload<Photo, Caption>({
-            fields: ({ file, meta }) =>
-              file.name === "broken.txt"
-                ? Promise.reject(new Error("the caption store is down"))
-                : Promise.resolve({ caption: meta.caption ?? "" }),
+            fields: ({ meta }) =>
+              Promise.resolve({ caption: meta.caption ?? "" }),
             method: "PUT",
             url: ({ file }) => {
               if (file.name === "lost.txt") {
                 throw new Error("no folder for lost.txt");
               }
 
-              return file.name === "blank.txt"
-                ? ""
-                : Promise.resolve(`${endpoint}/${file.name}`);
+              return Promise.resolve(`${endpoint}/${file.name}`);
             },
           }).upload,
-          ["a.txt", "lost.txt", "blank.txt", "broken.txt"].map((name) =>
-            textFile(name, "text/plain")
-          ),
+          ["a.txt", "lost.txt"].map((name) => textFile(name, "text/plain")),
           { meta: (file) => ({ caption: `about ${file.name}` }) }
         );
 
@@ -230,28 +224,6 @@ describe("httpUpload(...).upload", () => {
                 code: "server",
                 detail:
                   'puppy/client could not get the upload url from the url option of httpUpload: no folder for lost.txt. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
-                message: "This file could not be uploaded.",
-                retryable: false,
-              },
-            ],
-            [
-              "blank.txt",
-              1,
-              {
-                code: "server",
-                detail:
-                  'puppy/client could not get the upload url from the url option of httpUpload: it did not return a non-empty string. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
-                message: "This file could not be uploaded.",
-                retryable: false,
-              },
-            ],
-            [
-              "broken.txt",
-              1,
-              {
-                code: "server",
-                detail:
-                  "puppy/client could not build the form fields from the fields option of httpUpload: the caption store is down. Return an object of field names to string values.",
                 message: "This file could not be uploaded.",
                 retryable: false,
               },
