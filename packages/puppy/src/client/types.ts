@@ -127,6 +127,15 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly progress: Progress;
 }
 
+type WithInput<Entry> = Entry & { readonly file: File };
+
+export interface BatchUploadResult<Result, Meta> {
+  readonly completed: readonly WithInput<CompletedFile<Result, Meta>>[];
+  readonly failed: readonly WithInput<FailedFile<Meta>>[];
+  readonly canceled: readonly WithInput<CanceledFile<Meta>>[];
+  readonly rejections: readonly Rejection[];
+}
+
 export interface UploadResult<Result, Meta> {
   readonly completed: readonly CompletedFile<Result, Meta>[];
   readonly failed: readonly FailedFile<Meta>[];
@@ -214,7 +223,7 @@ export interface UploadHandle<Result, Meta, Input> {
   readonly upload: (
     files: Iterable<File | DroppedFile>,
     ...options: OptionsTuple<Input, BatchUploadOptions<Meta, Input>>
-  ) => Promise<UploadResult<Result, Meta>>;
+  ) => Promise<BatchUploadResult<Result, Meta>>;
   readonly uploader: (
     ...options: OptionsTuple<Input, UploaderOptions<Result, Meta, Input>>
   ) => Uploader<Result, Meta>;

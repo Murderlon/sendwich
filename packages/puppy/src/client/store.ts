@@ -818,6 +818,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
     listeners,
     retry,
     snapshot: () => current().snapshot,
+    sources: () =>
+      new Map(
+        localViews(current().state).map(({ file, view }) => [view.id, file])
+      ),
     upload,
   };
 });

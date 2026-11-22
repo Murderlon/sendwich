@@ -1,5 +1,6 @@
 import { httpUpload } from "puppy/client";
 import type {
+  BatchUploadResult,
   CompletedFile,
   FailedFile,
   SavedFile,
@@ -46,7 +47,15 @@ describe("httpUpload's handle", () => {
       Uploader<Photo, Caption>
     >();
     expectTypeOf<ReturnType<typeof photos.upload>>().toEqualTypeOf<
-      Promise<UploadResult<Photo, Caption>>
+      Promise<BatchUploadResult<Photo, Caption>>
+    >();
+    expectTypeOf<
+      ReturnType<ReturnType<typeof photos.uploader>["upload"]>
+    >().toEqualTypeOf<Promise<UploadResult<Photo, Caption>>>();
+    expectTypeOf<
+      BatchUploadResult<Photo, Caption>["completed"][number]
+    >().toEqualTypeOf<
+      CompletedFile<Photo, Caption> & { readonly file: File }
     >();
   });
 

@@ -187,7 +187,26 @@ export const looseHandle = <Done, Meta, Input>({
             );
           }
 
-          return yield* store.upload;
+          const { canceled, completed, failed, rejections } =
+            yield* store.upload;
+
+          const sources = store.sources();
+
+          const withInput = <Entry extends { readonly id: string }>(
+            entries: readonly Entry[]
+          ) =>
+            entries.flatMap((entry) => {
+              const file = sources.get(entry.id);
+
+              return file === undefined ? [] : [{ ...entry, file }];
+            });
+
+          return {
+            canceled: withInput(canceled),
+            completed: withInput(completed),
+            failed: withInput(failed),
+            rejections,
+          };
         })
       ).pipe(Effect.orDie)
     ),
