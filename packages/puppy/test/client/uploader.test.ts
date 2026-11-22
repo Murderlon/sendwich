@@ -801,6 +801,59 @@ describe("httpUpload(...).uploader", () => {
       })
   );
 
+  it.live(
+    "resends a file whose retry backoff ran out while a listener handled the snapshot that queued it",
+    () =>
+      Effect.gen(function* backoffSpentInListener() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          retry: { attempts: 2 },
+        });
+
+        let jumpTo: number | null = null;
+        let slowed = false;
+
+        uploader.subscribe(({ files }) => {
+          if (jumpTo !== null && !slowed && files[0]?.status === "queued") {
+            slowed = true;
+            vi.setSystemTime(jumpTo);
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const sending = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => backend.sent.length === 1);
+        jumpTo = (yield* Clock.currentTimeMillis) + 5000;
+        backend.sent[0]?.respond(503, { message: "busy" });
+        yield* until(uploader, () => slowed);
+        yield* quiet;
+        yield* advance(60_000);
+
+        const resent = uploader.getSnapshot().files.map(({ status }) => status);
+
+        backend.sent[1]?.respond(200, { name: "a.png" });
+
+        const result = yield* backend.sent.length === 2
+          ? Fiber.join(sending)
+          : Effect.succeed(null);
+
+        expect({
+          completed: result?.completed.map(({ name }) => name) ?? null,
+          log: backend.log(),
+          resent,
+        }).toStrictEqual({
+          completed: ["a.png"],
+          log: ["POST a.png 503", "POST a.png 200"],
+          resent: ["uploading"],
+        });
+      })
+  );
+
   it.effect(
     "runs onBeforeAdd, onBeforeUpload and onFileComplete, and sends the meta setMeta set",
     () =>

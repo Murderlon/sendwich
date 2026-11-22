@@ -424,12 +424,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
       const due =
         current().state.files.find(
           ({ view }) => view.id === id && view.status === "queued"
-        )?.due ?? now;
+        )?.due ?? 0;
 
-      if (due > now) {
+      if (due > 0) {
         yield* FiberSet.run(
           tasks,
-          Effect.sleep(due - now).pipe(
+          Effect.sleep(Math.max(0, due - now)).pipe(
             Effect.andThen(commit((state) => backedOff(state, id, due)))
           )
         );
