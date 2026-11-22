@@ -4,7 +4,7 @@ import { s3Upload } from "puppy/client";
 import type { S3Request, S3SignedRequest } from "puppy/client";
 import { vi } from "vitest";
 
-import { run, textFile } from "./fixtures.js";
+import { run, textFile, until } from "./fixtures.js";
 
 interface Seen {
   readonly method: string;
@@ -119,6 +119,48 @@ describe("s3Upload(...).upload", () => {
             method: "PUT",
             url: `${bucket}/trip/about-b.bin/b.bin?X-Amz-Signature=s3cret`,
           },
+        ]);
+      })
+  );
+
+  it.effect(
+    "passes each file's relativePath to key and sign, and null for a file added without a folder",
+    () =>
+      Effect.gen(function* uploadWithPaths() {
+        serve(() => new Response(null, { status: 200 }));
+        const signed: (string | null)[] = [];
+
+        const outcome = yield* run(
+          s3Upload({
+            key: ({ file, relativePath }) =>
+              relativePath ?? `loose/${file.name}`,
+            sign: (request, { relativePath }) => {
+              signed.push(relativePath);
+
+              return presigned(request);
+            },
+          }).upload,
+          [
+            {
+              file: textFile("a.txt", "text/plain"),
+              relativePath: "trip/day-1/a.txt",
+            },
+            textFile("b.txt", "text/plain"),
+          ]
+        );
+
+        expect([
+          outcome.completed.map(({ relativePath, result }) => [
+            relativePath,
+            result.key,
+          ]),
+          signed,
+        ]).toStrictEqual([
+          [
+            ["trip/day-1/a.txt", "trip/day-1/a.txt"],
+            [null, "loose/b.txt"],
+          ],
+          ["trip/day-1/a.txt", null],
         ]);
       })
   );
@@ -379,27 +421,6 @@ describe("s3Upload's callbacks", () => {
         url: `${bucket}/notes/a.txt`,
       }),
     },
-    {
-      key: () => "",
-      message: keyProblem(
-        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
-      ),
-      sign: presigned,
-    },
-    {
-      key: () => "notes/../secrets/a.txt",
-      message: keyProblem(
-        "it did not return a non-empty key without . or .. segments, which a URL cannot carry"
-      ),
-      sign: presigned,
-    },
-    {
-      key: () => {
-        throw new Error("no album");
-      },
-      message: keyProblem("no album"),
-      sign: presigned,
-    },
   ])(
     "fails the file with server, not retryable, and sends nothing: $message",
     ({ key, message, sign }) =>
@@ -414,6 +435,167 @@ describe("s3Upload's callbacks", () => {
           outcome.failed.map((file) => [file.attempts, file.error])
         ).toStrictEqual([[1, { code: "server", message, retryable: false }]]);
         expect(seen).toStrictEqual([]);
+      })
+  );
+
+  it.effect.each([
+    {
+      key: () => "",
+      message: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
+    },
+    {
+      key: () => "notes/../secrets/a.txt",
+      message: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
+    },
+    {
+      key: () => "notes/\uD83D.txt",
+      message: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
+    },
+    {
+      key: () => {
+        throw new Error("no album");
+      },
+      message: keyProblem("no album"),
+    },
+  ])(
+    "fails the batch with server, not retryable, before signing anything: $message",
+    ({ key, message }) =>
+      Effect.gen(function* nameMisconfigured() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+        const sign = vi.fn(presigned);
+
+        const outcome = yield* run(s3Upload({ key, sign }).upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
+
+        expect([
+          outcome.error,
+          outcome.failed,
+          sign.mock.calls,
+          seen,
+        ]).toStrictEqual([
+          { code: "server", message, retryable: false },
+          [],
+          [],
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "fails the batch as bad_input before signing anything when key names two files of one batch the same key",
+    () =>
+      Effect.gen(function* duplicateKeys() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+        const sign = vi.fn(presigned);
+
+        const outcome = yield* run(
+          s3Upload({ key: ({ file }) => `notes/${file.name}`, sign }).upload,
+          [
+            { file: textFile("a.txt", "text/plain"), relativePath: "x/a.txt" },
+            textFile("b.txt", "text/plain"),
+            { file: textFile("a.txt", "text/plain"), relativePath: "y/a.txt" },
+          ]
+        );
+
+        const message =
+          'x/a.txt and y/a.txt would both upload to the key "notes/a.txt", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
+
+        expect([outcome.error, sign.mock.calls, seen]).toStrictEqual([
+          {
+            code: "bad_input",
+            data: { code: "bad_input", message },
+            message,
+            retryable: false,
+          },
+          [],
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "names each file once, and uploads it to that key again when the uploader retries it",
+    () =>
+      Effect.gen(function* namedOnce() {
+        const seen = serve((index) =>
+          index === 0
+            ? new Response(s3Error("AccessDenied", "Access Denied"), {
+                status: 403,
+              })
+            : new Response(null, { status: 200 })
+        );
+
+        let named = 0;
+
+        const uploader = s3Upload({
+          key: ({ file }) => {
+            named += 1;
+
+            return `notes/${named}/${file.name}`;
+          },
+          sign: presigned,
+        }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            uploader.destroy();
+          })
+        );
+        uploader.add([textFile("a.txt", "text/plain")]);
+
+        const first = yield* run(uploader.upload);
+
+        uploader.retry(first.failed[0]?.id);
+
+        yield* until(uploader, ({ status }) => status === "done");
+        expect([
+          named,
+          seen.map(({ url }) => new URL(url).pathname),
+          uploader.getSnapshot().files.map(({ status }) => status),
+        ]).toStrictEqual([
+          1,
+          ["/notes/1/a.txt", "/notes/1/a.txt"],
+          ["complete"],
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "uploads files with one name from two folders when key includes relativePath, and by default",
+    () =>
+      Effect.gen(function* distinctKeys() {
+        serve(() => new Response(null, { status: 200 }));
+
+        const sameName = [
+          { file: textFile("a.txt", "text/plain"), relativePath: "x/a.txt" },
+          { file: textFile("a.txt", "text/plain"), relativePath: "y/a.txt" },
+        ];
+
+        const byPath = yield* run(
+          s3Upload({
+            key: ({ file, relativePath }) => relativePath ?? file.name,
+            sign: presigned,
+          }).upload,
+          sameName
+        );
+
+        const byDefault = yield* run(
+          s3Upload({ sign: presigned }).upload,
+          sameName
+        );
+
+        expect([
+          byPath.completed.map(({ result }) => result.key),
+          byDefault.completed.length,
+          byDefault.error,
+        ]).toStrictEqual([["x/a.txt", "y/a.txt"], 2, null]);
       })
   );
 });
@@ -431,6 +613,22 @@ describe("s3Upload options", () => {
     [
       { endpoint: "/api/uploads", key: () => "a" },
       "puppy s3Upload options are not valid: leave key out with endpoint, because the authorize function of the s3Handler route names each object",
+    ],
+    [
+      { headers: { authorization: "Bearer t" }, sign: presigned },
+      "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
+    ],
+    [
+      { credentials: "include", sign: presigned },
+      "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
+    ],
+    [
+      { credentials: "always", endpoint: "/api/uploads" },
+      'puppy s3Upload options are not valid: Expected "include" | "omit" | "same-origin"\n  at ["credentials"]',
+    ],
+    [
+      { endpoint: "/api/uploads", headers: { authorization: 1 } },
+      'puppy s3Upload options are not valid: Expected string\n  at ["headers"]["authorization"]\nExpected a function\n  at ["headers"]',
     ],
     [
       { endpoint: "" },

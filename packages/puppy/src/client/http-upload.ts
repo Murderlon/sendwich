@@ -12,10 +12,13 @@ import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
   called,
+  headerRecord,
   hook,
   perFile,
   randomKey,
+  requestFields,
   restrictionFields,
+  stringRecord,
 } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -23,6 +26,7 @@ import { placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
   HttpUploadContext,
   HttpUploadOptions,
+  NoMeta,
   UploadError,
   UploadHandle,
 } from "./types.js";
@@ -35,15 +39,10 @@ const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     ...restrictionFields,
     body: Schema.optionalKey(Schema.Literals(["multipart", "raw"])),
-    credentials: Schema.optionalKey(
-      Schema.Literals(["include", "omit", "same-origin"])
-    ),
+    ...requestFields,
     errorMessage: Schema.optionalKey(hook),
     field: Schema.optionalKey(Schema.NonEmptyString),
     fields: Schema.optionalKey(hook),
-    headers: Schema.optionalKey(
-      Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
-    ),
     method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
     url: Schema.NonEmptyString,
   }).check(
@@ -63,11 +62,7 @@ const recordFrom = <Meta, Input>(
   run: (context: HttpUploadContext<Meta, Input>) => Fields | Promise<Fields>,
   context: Context<Meta, Input>,
   problem: (detail: string) => UploadFailure
-) =>
-  called((signal) => run({ ...context, signal }), problem, [
-    Schema.Record(Schema.String, Schema.String),
-    "it did not return an object of string values",
-  ]);
+) => called((signal) => run({ ...context, signal }), problem, stringRecord);
 
 const fieldsProblem = (detail: string) =>
   serverFailure(
@@ -194,11 +189,7 @@ const refusalOf = (
   }
 };
 
-export const httpUpload = <
-  Result = unknown,
-  Meta = Readonly<Record<string, never>>,
-  Input = undefined,
->(
+export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   options: HttpUploadOptions<Meta, Input>
 ): UploadHandle<Result, Meta, Input> => {
   const parsed = decodeOptions(options).pipe(
@@ -257,37 +248,26 @@ export const httpUpload = <
       : Effect.succeed(options.headers ?? {})
     ).pipe(
       Effect.flatMap((custom) =>
-        Effect.try({
-          catch: () =>
-            headersProblem(
-              "a header name or value is not valid in an HTTP request"
-            ),
-          try: (): Fields => {
-            const headers = new Headers();
-
-            if (raw && context.file.type !== "") {
-              headers.set("content-type", context.file.type);
-            }
-
-            for (const [name, value] of Object.entries(custom)) {
-              headers.set(name, value);
-            }
-
-            return Object.fromEntries(headers);
-          },
-        })
+        headerRecord(
+          headersProblem,
+          raw && context.file.type !== ""
+            ? { "content-type": context.file.type }
+            : {},
+          custom
+        )
       )
     );
 
   const planOf = (prepared: PreparedFile<Meta>, input: Input, url: URL) =>
     Effect.gen(function* planFile() {
-      const { file, meta } = prepared;
+      const { file, meta, relativePath } = prepared;
 
       const context: Context<Meta, Input> = {
         file,
         idempotencyKey: yield* keys.get(prepared, randomKey),
         input,
         meta,
+        relativePath,
       };
 
       const body = raw

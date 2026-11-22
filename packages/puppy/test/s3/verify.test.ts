@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
-import type { FileClaim, VerifiedUpload } from "puppy/server";
+import type { ClaimedFile, VerifiedUpload } from "puppy/server";
 import { s3Handler, UploadRefusedError } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
@@ -18,7 +18,7 @@ const app = "https://app.example.com/api/uploads/notes";
 const optionsNaming = (key: (name: string) => string) => ({
   accept: ["text/plain"],
   authorize: () => ({
-    key: (file: FileClaim) => key(file.name),
+    key: (file: ClaimedFile) => key(file.name),
     owner: "user-1",
   }),
   bucket: {
@@ -191,7 +191,14 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           route(
             new Request(app, {
               body: JSON.stringify({
-                files: [{ name: "never.txt", size: 5, type: "text/plain" }],
+                files: [
+                  {
+                    name: "never.txt",
+                    relativePath: null,
+                    size: 5,
+                    type: "text/plain",
+                  },
+                ],
                 type: "start",
               }),
               method: "POST",

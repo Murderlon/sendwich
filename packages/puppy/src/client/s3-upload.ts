@@ -8,7 +8,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type {
-  EndpointRequest,
+  CompleteRequest,
+  OpenRequest,
   RefusalBody,
   S3Request,
   SignRequest,
@@ -16,6 +17,8 @@ import type {
 import {
   completeResponse,
   contentTypeOf,
+  keyClash,
+  labelOf,
   objectKey,
   openResponse,
   partSizeOf,
@@ -29,15 +32,18 @@ import {
 } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
-import { failure, serverFailure } from "./failure.js";
+import { failure, messageOf, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
   called,
+  headerRecord,
   hook,
   perFile,
   randomKey,
+  requestFields,
   restrictionFields,
+  stringRecord,
 } from "./shared.js";
 import type { Batch, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -45,9 +51,11 @@ import { fetchUpload, placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
   S3EndpointObject,
   S3EndpointOptions,
+  NoMeta,
   S3Object,
   S3Route,
   S3RouteInput,
+  S3RouteMeta,
   S3RouteResult,
   S3SignOptions,
   S3UploadContext,
@@ -58,6 +66,7 @@ import type {
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     ...restrictionFields,
+    ...requestFields,
     endpoint: Schema.optionalKey(Schema.NonEmptyString),
     key: Schema.optionalKey(hook),
     multipart: Schema.optionalKey(
@@ -67,11 +76,15 @@ const decodeOptions = Schema.decodeUnknownResult(
     ),
     sign: Schema.optionalKey(hook),
   }).check(
-    Schema.makeFilter(({ endpoint, key, sign }) => {
+    Schema.makeFilter(({ credentials, endpoint, headers, key, sign }) => {
       if (endpoint === undefined) {
+        if (sign === undefined) {
+          return "pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself";
+        }
+
         return (
-          sign !== undefined ||
-          "pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself"
+          (headers === undefined && credentials === undefined) ||
+          "leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request"
         );
       }
 
@@ -86,6 +99,11 @@ const decodeOptions = Schema.decodeUnknownResult(
     })
   )
 );
+
+const headersProblem = (detail: string) =>
+  serverFailure(
+    `puppy/client could not build the route's request headers from the headers option of s3Upload: ${detail}. Return an object of header names to string values.`
+  );
 
 const signedRequest = Schema.Struct({
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
@@ -311,11 +329,33 @@ const endpointRefusal = (
     },
   });
 
-const claimOf = ({ file }: PreparedFile<unknown>) => ({
-  name: file.name,
-  size: file.size,
-  type: file.type,
+const claimOf = (prepared: PreparedFile<unknown>) => ({
+  meta: prepared.meta,
+  name: prepared.file.name,
+  relativePath: prepared.relativePath,
+  size: prepared.file.size,
+  type: prepared.file.type,
 });
+
+const unsendable = (
+  claims: readonly ReturnType<typeof claimOf>[],
+  detail: string
+) => {
+  const unsent = claims.filter((claim) =>
+    Result.isFailure(Result.try(() => JSON.stringify(claim)))
+  );
+
+  const [what, field] = Arr.isReadonlyArrayNonEmpty(unsent)
+    ? [
+        `the meta of ${unsent.map((claim) => labelOf(claim)).join(" and ")}`,
+        "meta",
+      ]
+    : ["the input", "input"];
+
+  return serverFailure(
+    `puppy/client could not send ${what} to the s3Handler route as JSON: ${detail}. Set ${field} to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
+  );
+};
 
 type SignedOperation = Exclude<
   S3Request,
@@ -352,15 +392,13 @@ const objectOf = ({ grant, key }: Granted): S3Object =>
   });
 
 export function s3Upload<
-  Route extends S3Route = S3Route<undefined>,
-  Meta = Readonly<Record<string, never>>,
+  Route extends S3Route = S3Route<undefined, unknown, never>,
 >(
   options: S3EndpointOptions
-): UploadHandle<S3RouteResult<Route>, Meta, S3RouteInput<Route>>;
-export function s3Upload<
-  Meta = Readonly<Record<string, never>>,
-  Input = undefined,
->(options: S3SignOptions<Meta, Input>): UploadHandle<S3Object, Meta, Input>;
+): UploadHandle<S3RouteResult<Route>, S3RouteMeta<Route>, S3RouteInput<Route>>;
+export function s3Upload<Meta = NoMeta, Input = undefined>(
+  options: S3SignOptions<Meta, Input>
+): UploadHandle<S3Object, Meta, Input>;
 export function s3Upload<Meta, Input>(
   options: S3SignOptions<Meta, Input> | S3EndpointOptions
 ): UploadHandle<unknown, Meta, Input> {
@@ -377,6 +415,11 @@ export function s3Upload<Meta, Input>(
   const { multipart } = options;
 
   type Context = Omit<S3UploadContext<Meta, Input>, "signal">;
+
+  const contextOf = (
+    { file, meta, relativePath }: PreparedFile<Meta>,
+    input: Input
+  ): Context => ({ file, input, meta, relativePath });
 
   const signer =
     options.endpoint === undefined
@@ -411,9 +454,27 @@ export function s3Upload<Meta, Input>(
     );
   };
 
+  const { headers: routeOption } = options;
+
+  const routeHeaders = (
+    Predicate.isFunction(routeOption)
+      ? called(
+          (signal) => routeOption({ signal }),
+          headersProblem,
+          stringRecord
+        )
+      : Effect.succeed(routeOption ?? {})
+  ).pipe(
+    Effect.flatMap((custom) =>
+      headerRecord(headersProblem, custom, {
+        "content-type": "application/json",
+      })
+    )
+  );
+
   const post = Effect.fnUntraced(function* post<A, E>(
     endpoint: string,
-    body: EndpointRequest,
+    sent: string,
     decode: (text: string) => Result.Result<A, E>,
     spent: Effect.Effect<void> = Effect.void
   ) {
@@ -424,9 +485,9 @@ export function s3Upload<Meta, Input>(
     );
 
     const reply = yield* fetchUpload({
-      body: JSON.stringify(body),
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
+      body: sent,
+      credentials: parsed.credentials ?? "same-origin",
+      headers: yield* routeHeaders,
       method: "POST",
       onLoaded: constVoid,
       stall: Option.none(),
@@ -467,9 +528,11 @@ export function s3Upload<Meta, Input>(
 
       return post(
         options.endpoint,
-        signMessage(
-          Option.getOrElse(grant, () => ""),
-          request
+        JSON.stringify(
+          signMessage(
+            Option.getOrElse(grant, () => ""),
+            request
+          )
         ),
         decodeSigned,
         held.forget
@@ -570,8 +633,8 @@ export function s3Upload<Meta, Input>(
     input: Input,
     onLoaded: (loaded: number) => void
   ) {
-    const { file, meta } = prepared;
-    const context: Context = { file, input, meta };
+    const { file } = prepared;
+    const context = contextOf(prepared, input);
     const stage = yield* Ref.get(held.stage);
     const contentType = contentTypeOf(file.type);
 
@@ -595,7 +658,10 @@ export function s3Upload<Meta, Input>(
     const opened = (endpoint: string) =>
       post(
         endpoint,
-        { grant: Option.getOrElse(held.grant, () => ""), type: "open" },
+        JSON.stringify({
+          grant: Option.getOrElse(held.grant, () => ""),
+          type: "open",
+        } satisfies OpenRequest),
         decodeOpen
       ).pipe(
         Effect.tapError(({ error }) =>
@@ -695,7 +761,10 @@ export function s3Upload<Meta, Input>(
 
     return post(
       options.endpoint,
-      { grant: held.grant.value, type: "complete" },
+      JSON.stringify({
+        grant: held.grant.value,
+        type: "complete",
+      } satisfies CompleteRequest),
       decodeComplete,
       held.forget
     ).pipe(Effect.map(({ data }) => data));
@@ -737,7 +806,7 @@ export function s3Upload<Meta, Input>(
         held.value,
         grant,
         { key: held.value.key, operation: "abortMultipartUpload", uploadId },
-        { file: prepared.file, input, meta: prepared.meta },
+        contextOf(prepared, input),
         ""
       ).pipe(Effect.ignore);
     }
@@ -769,11 +838,7 @@ export function s3Upload<Meta, Input>(
   const named = (input: Input) => (prepared: PreparedFile<Meta>) => {
     const { key } = options;
 
-    const context: Context = {
-      file: prepared.file,
-      input,
-      meta: prepared.meta,
-    };
+    const context = contextOf(prepared, input);
 
     const naming =
       key === undefined
@@ -786,7 +851,7 @@ export function s3Upload<Meta, Input>(
               ),
             [
               objectKey,
-              "it did not return a non-empty key without . or .. segments, which a URL cannot carry",
+              "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry",
             ]
           );
 
@@ -805,15 +870,19 @@ export function s3Upload<Meta, Input>(
     input: Input,
     claimed: Arr.NonEmptyReadonlyArray<PreparedFile<Meta>>
   ) {
-    const answer = yield* post(
-      endpoint,
-      {
-        files: pipe(claimed, Arr.map(claimOf)),
-        ...(input !== undefined && { input }),
-        type: "start",
-      },
-      decodeStart
-    );
+    const claims = claimed.map(claimOf);
+
+    const sent = yield* Effect.try({
+      catch: (cause) => unsendable(claims, messageOf(cause)),
+      try: () =>
+        JSON.stringify({
+          files: claims,
+          ...(input !== undefined && { input }),
+          type: "start",
+        }),
+    });
+
+    const answer = yield* post(endpoint, sent, decodeStart);
 
     if (answer.files.length !== claimed.length) {
       return yield* serverFailure(
@@ -855,10 +924,50 @@ export function s3Upload<Meta, Input>(
     );
   });
 
+  const namedPlans = Effect.fnUntraced(function* namedPlans(
+    batch: Batch<Meta, Input>
+  ) {
+    const name = named(batch.input);
+
+    const targets = yield* Effect.all(
+      batch.files.map((prepared) =>
+        Effect.map(
+          Option.match(files.find(prepared), {
+            onNone: () => name(prepared),
+            onSome: Effect.succeed<Granted>,
+          }),
+          (target) => [prepared, target] as const
+        )
+      )
+    );
+
+    const clash = keyClash(
+      targets.map(([prepared, { key }]) => [claimOf(prepared), key] as const),
+      "the key option of s3Upload"
+    );
+
+    if (Option.isSome(clash)) {
+      return yield* failure({
+        code: "bad_input",
+        data: { code: "bad_input", message: clash.value },
+        message: clash.value,
+        retryable: false,
+      });
+    }
+
+    yield* Effect.all(
+      targets.map(([prepared, target]) =>
+        hold(prepared, Effect.succeed(target))
+      )
+    );
+
+    return plansOf(batch, name);
+  });
+
   const strategy: Strategy<unknown, Meta, Input> = {
     prepare: (batch) =>
       options.endpoint === undefined
-        ? Effect.succeed(plansOf(batch, named(batch.input)))
+        ? namedPlans(batch)
         : grantedPlans(options.endpoint, batch),
     release,
     restrictions: restrictionsOf(parsed),

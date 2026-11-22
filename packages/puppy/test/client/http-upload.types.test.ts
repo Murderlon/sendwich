@@ -9,6 +9,8 @@ import type {
 } from "puppy/client";
 import { describe, expectTypeOf, it } from "vitest";
 
+import type { NoMeta } from "../../src/client/types.js";
+
 interface Photo {
   readonly id: string;
 }
@@ -20,8 +22,6 @@ interface Caption {
 interface Album {
   readonly albumId: string;
 }
-
-type NoMeta = Readonly<Record<string, never>>;
 
 type DataOf<Error> = Extract<Error, { readonly data: unknown }>["data"];
 

@@ -1,157 +1,26 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { s3Upload } from "puppy/client";
-import type { Authorization, VerifiedUpload } from "puppy/server";
+import type { VerifiedUpload } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
 import { run, textFile, until } from "./fixtures.js";
-
-const app = "https://app.example.com/api/uploads";
-
-const bucket = "https://photos.s3.us-east-1.amazonaws.com";
-
-interface Seen {
-  readonly method: string;
-  readonly place: string;
-  readonly query: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-const routeOptions = (authorize: () => Authorization) => ({
-  authorize,
-  bucket: {
-    credentials: {
-      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-      secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-    },
-    endpoint: bucket,
-    region: "us-east-1",
-  },
-  maxSize: "20MiB" as const,
-  name: "avatars",
-  secret: "a test secret that is at least 32 bytes long",
-});
-
-const routeFor = (authorize: () => Authorization) =>
-  s3Handler(routeOptions(authorize));
-
-const confirmingRoute = (saved: VerifiedUpload[]) =>
-  s3Handler({
-    ...routeOptions(() => ({
-      key: (file) => `avatars/user-1/${file.name}`,
-      owner: "user-1",
-    })),
-    onUploaded: ({ object, owner }) => {
-      saved.push(object);
-
-      return { avatar: `${owner}:${object.key}` };
-    },
-  });
-
-const s3Answer = (request: Request, url: URL) => {
-  if (url.searchParams.has("uploads")) {
-    return new Response(
-      "<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>"
-    );
-  }
-
-  if (request.method === "POST") {
-    return new Response(
-      "<CompleteMultipartUploadResult><Key>k</Key></CompleteMultipartUploadResult>"
-    );
-  }
-
-  return new Response(null, {
-    headers: { etag: `"${url.searchParams.get("partNumber") ?? "whole"}"` },
-    status: request.method === "DELETE" ? 204 : 200,
-  });
-};
-
-const serve = (
-  route: (request: Request) => Promise<Response>,
-  s3: (request: Request, url: URL) => Response = s3Answer
-) => {
-  const seen: Seen[] = [];
-
-  vi.stubGlobal("fetch", (input: Request | URL, init?: RequestInit) => {
-    const request = new Request(input, init);
-
-    return request
-      .clone()
-      .text()
-      .then((body) => {
-        const url = new URL(request.url);
-
-        seen.push({
-          body,
-          method: request.method,
-          place: `${url.origin}${url.pathname}`,
-          query: Object.fromEntries(
-            [...url.searchParams].filter(
-              ([name]) =>
-                !name.startsWith("X-Amz-") || name === "X-Amz-SignedHeaders"
-            )
-          ),
-        });
-
-        return url.origin === new URL(app).origin
-          ? route(request)
-          : s3(request, url);
-      });
-  });
-
-  return seen;
-};
-
-const storedAs = (seen: readonly Seen[], url: URL) => {
-  const parts = new Map(
-    seen.flatMap(({ body, method, place, query }) =>
-      method === "PUT" && place === `${url.origin}${url.pathname}`
-        ? [[query.partNumber ?? "whole", body.length] as const]
-        : []
-    )
-  );
-
-  return new Response(null, {
-    headers: {
-      "content-length": String(
-        [...parts.values()].reduce((total, length) => total + length, 0)
-      ),
-      "content-type": "text/plain",
-    },
-  });
-};
-
-const storing = (seen: readonly Seen[]) => (request: Request, url: URL) =>
-  request.method === "HEAD" ? storedAs(seen, url) : s3Answer(request, url);
-
-const typeOf = ({ body }: Seen) =>
-  body.startsWith("{")
-    ? (/"type":"(?<type>\w+)"/u.exec(body)?.groups?.type ?? "")
-    : "";
-
-const operationOf = ({ body }: Seen) =>
-  /"operation":"(?<operation>\w+)"/u.exec(body)?.groups?.operation ?? "";
-
-const routeLog = (seen: readonly Seen[]) =>
-  seen.flatMap((request) =>
-    request.place === app ? [[typeOf(request), operationOf(request)]] : []
-  );
-
-const s3Log = (seen: readonly Seen[]) =>
-  seen.flatMap(({ method, place, query }) =>
-    place === app
-      ? []
-      : [
-          [
-            method,
-            ...Object.keys(query).filter(
-              (name) => name !== "X-Amz-SignedHeaders"
-            ),
-          ].join(" "),
-        ]
-  );
+import {
+  app,
+  bucket,
+  confirmingRoute,
+  operationOf,
+  routeFor,
+  routeLog,
+  routeOptions,
+  s3Answer,
+  s3Log,
+  serve,
+  storedAs,
+  storing,
+  typeOf,
+} from "./route-fixtures.js";
 
 const refusingFirstComplete = (
   route: (request: Request) => Promise<Response>,

@@ -55,7 +55,7 @@ import {
   unqueue,
 } from "./lifecycle.js";
 import { randomKey } from "./shared.js";
-import type { Strategy } from "./strategy.js";
+import type { PreparedFile, Strategy } from "./strategy.js";
 import type {
   CompletedFile,
   Messages,
@@ -195,6 +195,16 @@ const outcomeOf = <Done, Meta>(
   rejections: snapshot.rejections,
 });
 
+const preparedOf = <Done, Meta>({
+  file,
+  view,
+}: Tracked<Done, Meta>): PreparedFile<Meta> => ({
+  file,
+  id: view.id,
+  meta: view.meta,
+  relativePath: view.relativePath,
+});
+
 export const openStore = Effect.fnUntraced(function* openStore<
   Done,
   Meta,
@@ -231,14 +241,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const releaseAfter = (
     stopping: Effect.Effect<unknown>,
-    { file, view }: Tracked<Done, Meta>
+    tracked: Tracked<Done, Meta>
   ) =>
     FiberMap.run(
       releases,
-      view.id,
-      stopping.pipe(
-        Effect.andThen(() => release({ file, id: view.id, meta: view.meta }))
-      ),
+      tracked.view.id,
+      stopping.pipe(Effect.andThen(() => release(preparedOf(tracked)))),
       { onlyIfMissing: true }
     );
 
@@ -557,15 +565,11 @@ export const openStore = Effect.fnUntraced(function* openStore<
         yield* commit((state) => unqueue(state, ids));
       }
 
-      const sending = current().state.files.flatMap(({ file, plan, view }) =>
-        ids.has(view.id) && view.status === "queued" && plan === null
-          ? [
-              {
-                file,
-                id: view.id,
-                meta: view.meta,
-              },
-            ]
+      const sending = current().state.files.flatMap((tracked) =>
+        ids.has(tracked.view.id) &&
+        tracked.view.status === "queued" &&
+        tracked.plan === null
+          ? [preparedOf(tracked)]
           : []
       );
 

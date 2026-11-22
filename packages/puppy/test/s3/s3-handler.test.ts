@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { FileClaim } from "puppy/server";
 import { s3Handler } from "puppy/server";
 
 import type {
   EndpointRequest,
   SignRequest,
+  StartRequest,
 } from "../../src/protocol/endpoint.js";
 import { openResponse } from "../../src/protocol/endpoint.js";
 import { sign } from "./backend.js";
@@ -52,7 +52,7 @@ const post = (body: EndpointRequest) =>
       .then(Schema.decodeUnknownPromise(Schema.Json))
   );
 
-const grantFor = (file: FileClaim) =>
+const grantFor = (file: StartRequest["files"][number]) =>
   post({ files: [file], type: "start" }).pipe(
     Effect.flatMap(started),
     Effect.map(({ files }) => files[0].grant),
@@ -111,6 +111,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
       Effect.gen(function* putWithinGrant() {
         const grant = yield* grantFor({
           name: "exact.txt",
+          relativePath: null,
           size: 10,
           type: "text/plain",
         });
@@ -164,6 +165,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
         const { grant, uploadId } = yield* openFor(
           yield* grantFor({
             name: "parts.bin",
+            relativePath: null,
             size,
             type: "application/octet-stream",
           })
@@ -241,6 +243,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
         const earlier = yield* openFor(
           yield* grantFor({
             name: "reused.png",
+            relativePath: null,
             size: html.length,
             type: "text/html",
           })
@@ -258,6 +261,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
 
         const later = yield* grantFor({
           name: "reused.png",
+          relativePath: null,
           size: 1,
           type: "image/png",
         });

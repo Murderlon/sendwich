@@ -14,12 +14,14 @@ export interface Grant {
   readonly partSize: number;
   readonly expires: number;
   readonly uploadId?: string;
+  readonly meta?: Schema.Json;
 }
 
 const grantJson = Schema.fromJsonString(
   Schema.Struct({
     expires: Schema.Int,
     key: Schema.NonEmptyString,
+    meta: Schema.optionalKey(Schema.Json),
     owner: Schema.NonEmptyString,
     partSize: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

@@ -1,9 +1,12 @@
 export {
   completeRequest,
   completeResponse,
+  keyClash,
+  labelOf,
   objectKey,
   openRequest,
   openResponse,
+  pathInFolder,
   refusalBody,
   requestType,
   signRequest,

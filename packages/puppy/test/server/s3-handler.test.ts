@@ -2,18 +2,30 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import type { FileClaim, S3HandlerOptions, UploadBatch } from "puppy/server";
+import type {
+  ClaimedFile,
+  S3HandlerOptions,
+  StandardSchemaV1,
+  UploadBatch,
+  Uploaded,
+} from "puppy/server";
 import { s3Handler, UploadRefusedError } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
-import type { EndpointRequest } from "../../src/protocol/endpoint.js";
+import type {
+  EndpointRequest,
+  StartRequest,
+} from "../../src/protocol/endpoint.js";
 import {
   openResponse,
   signResponse,
   startResponse,
 } from "../../src/protocol/endpoint.js";
 import { advance, fakeTime } from "../client/fixtures.js";
+
+type Claim = StartRequest["files"][number];
 
 const bucket = {
   credentials: {
@@ -26,7 +38,12 @@ const bucket = {
 
 const secret = "a test secret that is at least 32 bytes long";
 
-const photo: FileClaim = { name: "me.png", size: 10, type: "image/png" };
+const photo: Claim = {
+  name: "me.png",
+  relativePath: null,
+  size: 10,
+  type: "image/png",
+};
 
 const avatars = (
   overrides: Partial<S3HandlerOptions<undefined, undefined, unknown>> = {}
@@ -81,7 +98,7 @@ const thrown = (handler: (request: Request) => Promise<Response>, body: Body) =>
 
 const grantOf = Effect.fnUntraced(function* grantOf(
   handler: (request: Request) => Promise<Response>,
-  file: FileClaim = photo
+  file: Claim = photo
 ) {
   const { json } = yield* post(handler, { files: [file], type: "start" });
 
@@ -123,7 +140,7 @@ const created = () =>
 
 const openedOf = Effect.fnUntraced(function* openedOf(
   handler: (request: Request) => Promise<Response>,
-  file: FileClaim = photo
+  file: Claim = photo
 ) {
   const grant = yield* grantOf(handler, file);
 
@@ -145,6 +162,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const notInFolder = (relativePath: string) =>
+  `relativePath ${JSON.stringify(relativePath.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most 1024 characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`;
+
+const tooLong =
+  'relativePath is longer than 1024 characters, counting each Unicode code point once. Add the file with a relativePath of at most 1024 characters, such as "trip/day-1/photo.jpg".';
+
 describe("s3Handler start", () => {
   it.effect(
     "splits a file into 200 parts, at least 5 MiB and at most 5 GiB each",
@@ -152,9 +175,24 @@ describe("s3Handler start", () => {
       Effect.gen(function* startLargeUploads() {
         const { json } = yield* post(unlimited, {
           files: [
-            { name: "clip.mp4", size: 500 * 1024 ** 2, type: "video/mp4" },
-            { name: "film.mp4", size: 5 * 1024 ** 3, type: "video/mp4" },
-            { name: "archive.tar", size: 5 * 1024 ** 4, type: "" },
+            {
+              name: "clip.mp4",
+              relativePath: null,
+              size: 500 * 1024 ** 2,
+              type: "video/mp4",
+            },
+            {
+              name: "film.mp4",
+              relativePath: null,
+              size: 5 * 1024 ** 3,
+              type: "video/mp4",
+            },
+            {
+              name: "archive.tar",
+              relativePath: null,
+              size: 5 * 1024 ** 4,
+              type: "",
+            },
           ],
           type: "start",
         });
@@ -175,13 +213,19 @@ describe("s3Handler start", () => {
       Effect.gen(function* startUpload() {
         const authorize = vi.fn(
           (_batch: UploadBatch<undefined>, _context: undefined) => ({
-            key: (file: FileClaim) => `avatars/user-1/${file.name}`,
+            key: (file: ClaimedFile) => `avatars/user-1/${file.name}`,
             owner: "user-1",
           })
         );
 
         const handler = avatars({ authorize });
-        const big = { name: "big.png", size: 900_000, type: "image/png" };
+
+        const big = {
+          name: "big.png",
+          relativePath: null,
+          size: 900_000,
+          type: "image/png",
+        };
 
         const { json, status } = yield* post(handler, {
           files: [photo, big],
@@ -210,7 +254,10 @@ describe("s3Handler start", () => {
           )
         ).toStrictEqual([
           [
-            [photo, big],
+            [
+              { ...photo, meta: undefined },
+              { ...big, meta: undefined },
+            ],
             undefined,
             "https://app.example.com/api/uploads",
             undefined,
@@ -337,7 +384,12 @@ describe("s3Handler start", () => {
   it.effect.each([
     {
       files: [
-        { name: "huge.png", size: 1_000_001, type: "image/png" },
+        {
+          name: "huge.png",
+          relativePath: null,
+          size: 1_000_001,
+          type: "image/png",
+        },
       ] as const,
       json: {
         code: "too_large",
@@ -347,7 +399,9 @@ describe("s3Handler start", () => {
       name: "a file over maxSize",
     },
     {
-      files: [{ name: "notes.txt", size: 4, type: "text/plain" }] as const,
+      files: [
+        { name: "notes.txt", relativePath: null, size: 4, type: "text/plain" },
+      ] as const,
       json: {
         code: "invalid_type",
         message:
@@ -386,6 +440,28 @@ describe("s3Handler start", () => {
       detail: 'Missing key\n  at ["files"][0]',
       name: "a start with no files",
     },
+    {
+      body: {
+        raw: JSON.stringify({
+          files: [{ ...photo, name: "\uD83D.png" }],
+          type: "start",
+        }),
+      },
+      detail:
+        'name "\\ud83d.png" holds a lone UTF-16 surrogate, which no URL can carry. Send the name as well-formed Unicode text.\n  at ["files"][0]["name"]',
+      name: "a file name with a lone UTF-16 surrogate",
+    },
+    {
+      body: {
+        raw: JSON.stringify({
+          files: [{ ...photo, relativePath: "trip/\uDCF7.png" }],
+          type: "start",
+        }),
+      },
+      detail:
+        'relativePath "trip/\\udcf7.png" holds a lone UTF-16 surrogate, which no URL can carry. Send the relativePath as well-formed Unicode text.\n  at ["files"][0]["relativePath"]',
+      name: "a relativePath with a lone UTF-16 surrogate",
+    },
   ])("refuses $name with 400 bad_input", ({ body, detail }) =>
     Effect.gen(function* refuseBody() {
       expect(yield* post(avatars(), body)).toStrictEqual({
@@ -401,6 +477,7 @@ describe("s3Handler start", () => {
   it.effect.each([
     { key: "", name: "an empty key" },
     { key: "avatars/../secrets", name: "a key with a .. segment" },
+    { key: "avatars/\uD83D.png", name: "a key with a lone UTF-16 surrogate" },
   ])("throws a TypeError when the key function returns $name", ({ key }) =>
     Effect.gen(function* badKey() {
       const failure = yield* thrown(
@@ -410,7 +487,7 @@ describe("s3Handler start", () => {
 
       expect(failure).toStrictEqual(
         new TypeError(
-          `puppy s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key without . or .. segments, such as "avatars/<user id>/<random id>".`
+          `puppy s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key of well-formed Unicode without . or .. segments, such as "avatars/<user id>/<random id>".`
         )
       );
     })
@@ -510,6 +587,7 @@ describe("s3Handler sign", () => {
 
         const grant = yield* openedOf(handler, {
           name: "video.png",
+          relativePath: null,
           size: 6 * 1024 * 1024,
           type: "image/png",
         });
@@ -721,7 +799,7 @@ describe("s3Handler open", () => {
 describe("s3Handler content types", () => {
   const signedType = Effect.fnUntraced(function* signedType(
     handler: (request: Request) => Promise<Response>,
-    file: FileClaim
+    file: Claim
   ) {
     const grant = yield* grantOf(handler, file);
 
@@ -736,11 +814,16 @@ describe("s3Handler content types", () => {
 
   it.effect.each([
     {
-      file: { name: "me.png", size: 4, type: "IMAGE/PNG" },
+      file: { name: "me.png", relativePath: null, size: 4, type: "IMAGE/PNG" },
       signed: "image/png",
     },
     {
-      file: { name: "me.png", size: 4, type: "image/png;x=,text/html" },
+      file: {
+        name: "me.png",
+        relativePath: null,
+        size: 4,
+        type: "image/png;x=,text/html",
+      },
       signed: "image/png",
     },
   ])("signs $file.type as $signed", ({ file, signed }) =>
@@ -755,7 +838,14 @@ describe("s3Handler content types", () => {
       Effect.gen(function* refuseList() {
         expect(
           yield* post(avatars(), {
-            files: [{ name: "x.html", size: 4, type: "image/a,text/html" }],
+            files: [
+              {
+                name: "x.html",
+                relativePath: null,
+                size: 4,
+                type: "image/a,text/html",
+              },
+            ],
             type: "start",
           })
         ).toStrictEqual({
@@ -776,6 +866,7 @@ describe("s3Handler content types", () => {
         expect(
           yield* signedType(avatars({ accept: [".png"] }), {
             name: "x.png",
+            relativePath: null,
             size: 4,
             type: "text/html",
           })
@@ -788,6 +879,7 @@ describe("s3Handler content types", () => {
       expect(
         yield* signedType(unlimited, {
           name: "a.pdf",
+          relativePath: null,
           size: 4,
           type: "application/pdf",
         })
@@ -865,7 +957,12 @@ describe("s3Handler options", () => {
 
   it.effect.each([
     {
-      file: { name: "huge.bin", size: 5 * 1024 ** 4 + 1, type: "image/png" },
+      file: {
+        name: "huge.bin",
+        relativePath: null,
+        size: 5 * 1024 ** 4 + 1,
+        type: "image/png",
+      },
       message: `huge.bin is ${5 * 1024 ** 4 + 1} bytes, and S3 stores objects of at most ${5 * 1024 ** 4} bytes (5 TiB). Upload a smaller file.`,
       name: "a start over 5 TiB",
     },
@@ -886,6 +983,7 @@ describe("s3Handler options", () => {
 
       const grant = yield* grantOf(handler, {
         name: "big.png",
+        relativePath: null,
         size: 5 * 1024 ** 3 + 1,
         type: "image/png",
       });
@@ -1527,6 +1625,388 @@ const readUrl = (
 const unreadable = (key: string, reading?: { readonly expiresIn?: number }) =>
   settled(() => avatars().url(key, reading));
 
+const inFolder = (relativePath: string | null, name = "me.png"): Claim => ({
+  ...photo,
+  name,
+  relativePath,
+});
+
+const keysOf = (json: Schema.Json) =>
+  Schema.decodeUnknownEffect(startResponse)(json).pipe(
+    Effect.map(({ files }) => files.map(({ key }) => key)),
+    Effect.orDie
+  );
+
+const rated = Schema.toStandardSchemaV1(
+  Schema.Struct({ rating: Schema.NumberFromString })
+);
+
+const ratedRoute = (
+  overrides: Partial<
+    S3HandlerOptions<
+      undefined,
+      undefined,
+      unknown,
+      undefined,
+      { readonly rating: number },
+      { readonly rating: string }
+    >
+  > = {}
+) =>
+  s3Handler({
+    authorize: () => ({
+      key: (file) => `rated/${file.meta.rating}/${file.name}`,
+      owner: "user-1",
+    }),
+    bucket,
+    meta: rated,
+    name: "rated",
+    secret,
+    ...overrides,
+  });
+
+describe("s3Handler file paths and meta", () => {
+  it.effect(
+    "passes each file's relativePath to authorize and key, so a key keeps the folder",
+    () =>
+      Effect.gen(function* keepFolders() {
+        const seen: (string | null)[] = [];
+
+        const handler = avatars({
+          authorize: ({ files }) => {
+            seen.push(...files.map(({ relativePath }) => relativePath));
+
+            return {
+              key: (file) =>
+                `avatars/user-1/${file.relativePath ?? `loose/${file.name}`}`,
+              owner: "user-1",
+            };
+          },
+        });
+
+        const { json } = yield* post(handler, {
+          files: [inFolder("trip/day-1/me.png"), inFolder(null)],
+          type: "start",
+        });
+
+        expect([seen, yield* keysOf(json)]).toStrictEqual([
+          ["trip/day-1/me.png", null],
+          ["avatars/user-1/trip/day-1/me.png", "avatars/user-1/loose/me.png"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "takes a relativePath of 1024 characters, counting a character outside the Basic Multilingual Plane as one",
+    () =>
+      Effect.gen(function* longPath() {
+        const relativePath = `${"📷".repeat(1018)}/a.png`;
+
+        const { json } = yield* post(unlimited, {
+          files: [inFolder(relativePath)],
+          type: "start",
+        });
+
+        expect(yield* keysOf(json)).toStrictEqual(["files/me.png"]);
+      })
+  );
+
+  it.effect.each([
+    { name: "a leading slash", relativePath: "/trip/me.png" },
+    { name: "an empty segment", relativePath: "trip//me.png" },
+    { name: "a .. segment", relativePath: "trip/../me.png" },
+    { name: "a . segment", relativePath: "./me.png" },
+    { name: "an empty path", relativePath: "" },
+    {
+      name: "a path over 1024 characters",
+      problem: tooLong,
+      relativePath: "a".repeat(1025),
+    },
+    {
+      name: "a path over 1024 characters outside the Basic Multilingual Plane",
+      problem: tooLong,
+      relativePath: "📷".repeat(1025),
+    },
+  ])(
+    "refuses a relativePath with $name with 400 before authorize runs",
+    ({ problem, relativePath }) =>
+      Effect.gen(function* badPath() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        expect(
+          yield* post(avatars({ authorize }), {
+            files: [inFolder(relativePath)],
+            type: "start",
+          })
+        ).toStrictEqual({
+          json: {
+            code: "bad_input",
+            message: `puppy/server could not read this request: ${problem ?? notInFolder(relativePath)}\n  at ["files"][0]["relativePath"]. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+          },
+          status: 400,
+        });
+        expect(authorize).not.toHaveBeenCalled();
+      })
+  );
+
+  it.effect(
+    "refuses a batch whose key function names one key twice with 400, naming both files and the key, without granting either",
+    () =>
+      Effect.gen(function* duplicateKeys() {
+        const handler = avatars({
+          authorize: () => ({
+            key: (file) => `avatars/user-1/${file.name}`,
+            owner: "user-1",
+          }),
+        });
+
+        expect(
+          yield* post(handler, {
+            files: [inFolder("trip/me.png"), inFolder("home/me.png")],
+            type: "start",
+          })
+        ).toStrictEqual({
+          json: {
+            code: "bad_input",
+            message:
+              'trip/me.png and home/me.png would both upload to the key "avatars/user-1/me.png", so one would overwrite the other. Return a key from authorize that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.',
+          },
+          status: 400,
+        });
+      })
+  );
+
+  it.effect(
+    "parses each file's meta with the meta schema before authorize and key see it",
+    () =>
+      Effect.gen(function* parseMeta() {
+        const authorize = vi.fn(
+          ({ files }: UploadBatch<undefined, { readonly rating: number }>) => ({
+            key: (file: ClaimedFile<{ readonly rating: number }>) =>
+              `rated/${file.meta.rating + 1}/${file.name}`,
+            owner: `${files.length} files`,
+          })
+        );
+
+        const { json } = yield* post(ratedRoute({ authorize }), {
+          files: [{ ...photo, meta: { rating: "4" } }],
+          type: "start",
+        });
+
+        expect([
+          authorize.mock.calls.map(([{ files }]) => files),
+          yield* keysOf(json),
+        ]).toStrictEqual([
+          [[{ ...photo, meta: { rating: 4 } }]],
+          ["rated/5/me.png"],
+        ]);
+      })
+  );
+
+  it.effect.each([
+    {
+      message:
+        "The meta of trip/me.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route.",
+      meta: { rating: 4 },
+      name: "meta the schema refuses",
+    },
+    {
+      message:
+        "The meta of trip/me.png is not valid: Expected object. Set meta that matches the meta schema of this route.",
+      meta: undefined,
+      name: "no meta at a route whose schema needs it",
+    },
+    {
+      message:
+        "The meta of trip/me.png is 5013 bytes of JSON, and this route takes at most 4096. Keep large values out of meta, and send an id the backend can look up instead.",
+      meta: { rating: "4".repeat(5000) },
+      name: "meta over 4096 bytes of JSON",
+    },
+  ])("refuses $name with 400 before authorize runs", ({ message, meta }) =>
+    Effect.gen(function* badMeta() {
+      const authorize = vi.fn(() => ({ key: () => "never", owner: "user-1" }));
+
+      expect(
+        yield* post(ratedRoute({ authorize }), {
+          files: [
+            {
+              ...inFolder("trip/me.png"),
+              ...(meta !== undefined && { meta }),
+            },
+          ],
+          type: "start",
+        })
+      ).toStrictEqual({ json: { code: "bad_input", message }, status: 400 });
+      expect(authorize).not.toHaveBeenCalled();
+    })
+  );
+
+  it.effect(
+    "drops the meta the browser sends to a route without a meta schema",
+    () =>
+      Effect.gen(function* dropMeta() {
+        const authorize = vi.fn((_batch: UploadBatch<undefined>) => ({
+          key: () => "avatars/user-1/me.png",
+          owner: "user-1",
+        }));
+
+        const onUploaded = vi.fn((_uploaded: Uploaded) => ({
+          saved: true,
+        }));
+
+        const handler = s3Handler({
+          authorize,
+          bucket,
+          name: "avatars",
+          onUploaded,
+          secret,
+        });
+
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4".repeat(5000) },
+        });
+
+        s3Replies(pngObject);
+
+        yield* post(handler, { grant, type: "complete" });
+
+        expect([
+          authorize.mock.calls.map(([{ files }]) => files),
+          onUploaded.mock.calls.map(([{ meta }]) => meta),
+        ]).toStrictEqual([[[{ ...photo, meta: undefined }]], [undefined]]);
+      })
+  );
+
+  it.effect(
+    "runs onUploaded with the meta the grant carried, parsed by the meta schema",
+    () =>
+      Effect.gen(function* metaInGrant() {
+        const onUploaded = vi.fn(
+          (_uploaded: Uploaded<{ readonly rating: number }>) => ({
+            saved: true,
+          })
+        );
+
+        const handler = ratedRoute({ onUploaded });
+
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* post(handler, { grant, type: "complete" })).toStrictEqual(
+          { json: { data: { saved: true } }, status: 200 }
+        );
+        expect(
+          onUploaded.mock.calls.map(([{ meta, object }]) => [object.key, meta])
+        ).toStrictEqual([["rated/4/me.png", { rating: 4 }]]);
+      })
+  );
+
+  it.effect(
+    "completes a file whose meta schema coerces the meta it validates in place, as ajv with coerceTypes does",
+    () =>
+      Effect.gen(function* coercedInPlace() {
+        const coercing: StandardSchemaV1<
+          { rating: string },
+          { readonly rating: number }
+        > = {
+          "~standard": {
+            validate: (value) => {
+              if (
+                Predicate.hasProperty(value, "rating") &&
+                Predicate.isString(value.rating)
+              ) {
+                const rating = Number(value.rating);
+
+                Object.assign(value, { rating });
+
+                return { value: { rating } };
+              }
+
+              return { issues: [{ message: "Expected a string rating" }] };
+            },
+            vendor: "coercing",
+            version: 1,
+          },
+        };
+
+        const onUploaded = vi.fn(
+          (_uploaded: Uploaded<{ readonly rating: number }>) => ({
+            saved: true,
+          })
+        );
+
+        const handler = s3Handler({
+          authorize: () => ({ key: () => "rated/me.png", owner: "user-1" }),
+          bucket,
+          meta: coercing,
+          name: "rated",
+          onUploaded,
+          secret,
+        });
+
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* post(handler, { grant, type: "complete" })).toStrictEqual(
+          { json: { data: { saved: true } }, status: 200 }
+        );
+        expect(onUploaded.mock.calls.map(([{ meta }]) => meta)).toStrictEqual([
+          { rating: 4 },
+        ]);
+      })
+  );
+
+  it.effect(
+    "refuses complete as forbidden, without asking S3 or running onUploaded, when the grant's meta no longer matches the route's meta schema",
+    () =>
+      Effect.gen(function* changedSchema() {
+        const grant = yield* grantOf(ratedRoute(), {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        const onUploaded = vi.fn(() => ({ saved: true }));
+
+        const redeployed = s3Handler({
+          authorize: () => ({ key: () => "never", owner: "user-1" }),
+          bucket,
+          meta: Schema.toStandardSchemaV1(
+            Schema.Struct({ stars: Schema.NumberFromString })
+          ),
+          name: "rated",
+          onUploaded,
+          secret,
+        });
+
+        s3Replies(pngObject);
+
+        expect(
+          yield* post(redeployed, { grant, type: "complete" })
+        ).toStrictEqual({
+          json: {
+            code: "forbidden",
+            message:
+              "The meta in the upload grant no longer matches the meta schema of this route. Retry the file to start the upload again.",
+          },
+          status: 403,
+        });
+        expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
+      })
+  );
+});
+
 describe("s3Handler url", () => {
   it.effect(
     "presigns a GET of the key in the route's bucket for an hour, and sends no request",
@@ -1579,7 +2059,7 @@ describe("s3Handler url", () => {
     Effect.gen(function* badKey() {
       expect(yield* unreadable("avatars/../secrets")).toStrictEqual(
         new TypeError(
-          'puppy s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key without . or .. segments, such as the key verify answered.'
+          'puppy s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
         )
       );
     })
