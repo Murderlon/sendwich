@@ -569,6 +569,59 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "sets each added file's meta from the meta option, so autoUpload sends it with the batch, and throws from add() when meta throws",
+    () =>
+      Effect.gen(function* metaOnAdd() {
+        const backend = receiver();
+        const called: string[] = [];
+
+        const uploader = gallery().uploader({
+          autoUpload: true,
+          meta: (file) => {
+            called.push(file.name);
+
+            return { caption: `Caption for ${file.name}` };
+          },
+          onBeforeAdd: (file) => pngFile(`kept-${file.name}`),
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+
+        const { files } = yield* until(
+          uploader,
+          ({ status }) => status === "success"
+        );
+
+        const broken = gallery().uploader({
+          meta: () => {
+            throw new Error("the caption form is gone");
+          },
+        });
+
+        expect(() => {
+          broken.add([pngFile("c.png")]);
+        }).toThrow("the caption form is gone");
+        expect({
+          broken: broken.getSnapshot().files,
+          called,
+          meta: files.map(({ meta, name }) => [name, meta]),
+          sent: backend.sent.map(({ fields, name }) => [name, fields]),
+        }).toStrictEqual({
+          broken: [],
+          called: ["kept-a.png", "kept-b.png"],
+          meta: [
+            ["kept-a.png", { caption: "Caption for kept-a.png" }],
+            ["kept-b.png", { caption: "Caption for kept-b.png" }],
+          ],
+          sent: [
+            ["kept-a.png", { caption: "Caption for kept-a.png" }],
+            ["kept-b.png", { caption: "Caption for kept-b.png" }],
+          ],
+        });
+      })
+  );
+
+  it.effect(
     "fails each file of the batch with the batch error when its requests cannot be built, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {

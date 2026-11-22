@@ -69,7 +69,13 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
       },
     };
 
-    const args: readonly unknown[] = [options];
+    const { meta } = read();
+
+    const args: readonly unknown[] = [
+      meta === undefined
+        ? options
+        : { ...options, meta: (file: File) => (read().meta ?? meta)(file) },
+    ];
 
     destroyed = false;
     // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every handle's uploader accepts.

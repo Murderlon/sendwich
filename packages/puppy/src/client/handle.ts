@@ -38,6 +38,7 @@ interface UploaderSettings<Done, Meta, Input> {
   readonly transform?: Transform | readonly Transform[];
   readonly preview?: PreviewOption;
   readonly sourceAccept?: readonly string[];
+  readonly meta?: (file: File) => Meta;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<Done, Meta>[];
@@ -196,7 +197,7 @@ export const looseHandle = <Done, Meta, Input>({
       files: uploader.files,
       input: readerOf(uploader.input),
       messages,
-      metaOf: noMeta,
+      metaOf: uploader.meta ?? noMeta,
       onBeforeAdd: uploader.onBeforeAdd,
       onBeforeUpload: uploader.onBeforeUpload,
       onFileComplete: uploader.onFileComplete,

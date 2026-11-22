@@ -160,6 +160,7 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
   readonly transform?: Transform | readonly Transform[];
   readonly preview?: PreviewOption;
   readonly sourceAccept?: readonly string[];
+  readonly meta?: (file: File) => Meta;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<Result, Meta>[];
