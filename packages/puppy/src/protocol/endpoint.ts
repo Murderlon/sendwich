@@ -50,7 +50,7 @@ const uploadId = Schema.NonEmptyString;
 
 export const startRequest = Schema.Struct({
   files: Schema.NonEmptyArray(fileClaim),
-  input: Schema.optionalKey(Schema.Unknown),
+  input: Schema.optionalKey(Schema.Json),
   type: Schema.Literal("start"),
 });
 

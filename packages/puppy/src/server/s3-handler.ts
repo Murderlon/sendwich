@@ -286,6 +286,28 @@ const issuesText = (issues: readonly StandardSchemaV1Issue[]) =>
     })
     .join("; ");
 
+const parsedWith = <Output>(
+  schema: StandardSchemaV1<unknown, Output> | undefined,
+  sent: Schema.Json | undefined,
+  refusal: (issues: readonly StandardSchemaV1Issue[]) => Refusal
+): Effect.Effect<Output, Refusal> => {
+  if (schema === undefined) {
+    // SAFETY: Output defaults to undefined on a route without the schema, so the route passes undefined on and drops what the browser sent.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the absent schema fixes Output to its undefined default
+    return Effect.succeed(undefined as Output);
+  }
+
+  return Effect.promise(() =>
+    Promise.resolve(schema["~standard"].validate(sent))
+  ).pipe(
+    Effect.flatMap((result) =>
+      result.issues === undefined
+        ? Effect.succeed(result.value)
+        : Effect.fail(refusal(result.issues))
+    )
+  );
+};
+
 type Claim = StartRequest["files"][number];
 
 const labelOf = (file: Pick<Claim, "name" | "relativePath">) =>
@@ -491,55 +513,6 @@ export const s3Handler = <
   const readUrl: ReadUrl = (key, reading) =>
     Effect.runPromise(signedUrl(key, reading));
 
-  const inputOf = (message: StartRequest): Effect.Effect<Input, Refusal> => {
-    const schema = options.input;
-
-    if (schema === undefined) {
-      // SAFETY: without an input schema, Input defaults to undefined and authorize receives no input.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Input is undefined when no schema is passed
-      return Effect.succeed(undefined as Input);
-    }
-
-    return Effect.promise(() =>
-      Promise.resolve(schema["~standard"].validate(message.input))
-    ).pipe(
-      Effect.flatMap((result) =>
-        result.issues === undefined
-          ? Effect.succeed(result.value)
-          : Effect.fail(
-              refuse(
-                400,
-                "bad_input",
-                `The upload input is not valid: ${issuesText(result.issues)}. Pass input that matches the input schema of this route.`
-              )
-            )
-      )
-    );
-  };
-
-  const metaOf = (
-    sent: Schema.Json | undefined,
-    refusal: (issues: readonly StandardSchemaV1Issue[]) => Refusal
-  ): Effect.Effect<Meta, Refusal> => {
-    const schema = options.meta;
-
-    if (schema === undefined) {
-      // SAFETY: without a meta schema, Meta defaults to undefined and the route drops the meta the browser sent.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Meta is undefined when no schema is passed
-      return Effect.succeed(undefined as Meta);
-    }
-
-    return Effect.promise(() =>
-      Promise.resolve(schema["~standard"].validate(structuredClone(sent)))
-    ).pipe(
-      Effect.flatMap((result) =>
-        result.issues === undefined
-          ? Effect.succeed(result.value)
-          : Effect.fail(refusal(result.issues))
-      )
-    );
-  };
-
   const claimedOf = Effect.fnUntraced(function* claimedOf({
     meta,
     ...file
@@ -555,12 +528,15 @@ export const s3Handler = <
       );
     }
 
-    const parsedMeta = yield* metaOf(meta, (issues) =>
-      refuse(
-        400,
-        "bad_input",
-        `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`
-      )
+    const parsedMeta = yield* parsedWith(
+      options.meta,
+      structuredClone(meta),
+      (issues) =>
+        refuse(
+          400,
+          "bad_input",
+          `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`
+        )
     );
 
     return { ...file, meta: parsedMeta };
@@ -621,7 +597,14 @@ export const s3Handler = <
 
     yield* Effect.fromResult(checkFiles(restrictions, files));
 
-    const input = yield* inputOf(message);
+    const input = yield* parsedWith(options.input, message.input, (issues) =>
+      refuse(
+        400,
+        "bad_input",
+        `The upload input is not valid: ${issuesText(issues)}. Pass input that matches the input schema of this route.`
+      )
+    );
+
     const claimed = yield* Effect.all(files.map(claimedOf));
 
     const answer = yield* Effect.promise(() =>
@@ -753,7 +736,7 @@ export const s3Handler = <
       Effect.mapError(grantRefusal)
     );
 
-    const meta = yield* metaOf(grant.meta, () =>
+    const meta = yield* parsedWith(options.meta, grant.meta, () =>
       refuse(
         403,
         "forbidden",
