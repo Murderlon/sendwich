@@ -1,5 +1,5 @@
 import { httpUpload, s3Upload } from "puppy/client";
-import type { CompletedFile, S3RouteResult } from "puppy/client";
+import type { CompletedFileOf } from "puppy/client";
 
 import type { avatars } from "#lib/server/avatar-uploads.js";
 
@@ -10,10 +10,7 @@ export const avatar = s3Upload<typeof avatars>({
   endpoint: "/api/uploads/avatar",
 });
 
-export type SavedAvatar = CompletedFile<
-  S3RouteResult<typeof avatars>,
-  Readonly<Record<string, never>>
->;
+export type SavedAvatar = CompletedFileOf<typeof avatar>;
 
 export const attachments = httpUpload<
   unknown,

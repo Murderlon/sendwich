@@ -209,6 +209,11 @@ export interface UploadHandle<Result, Meta, Input> {
   ) => Uploader<Result, Meta>;
 }
 
+export type CompletedFileOf<Handle> =
+  Handle extends UploadHandle<infer Result, infer Meta, infer _Input>
+    ? CompletedFile<Result, Meta>
+    : never;
+
 type MaybePromise<T> = T | Promise<T>;
 
 type HeaderRecord = Readonly<Record<string, string>>;

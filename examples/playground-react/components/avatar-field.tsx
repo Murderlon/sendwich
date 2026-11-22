@@ -1,16 +1,12 @@
 "use client";
 
 import { useDropzone, useUploader } from "@puppy/react";
-import type { CompletedFile, S3RouteResult } from "puppy/client";
+import type { CompletedFileOf } from "puppy/client";
 import { resizeImage } from "puppy/image";
 
-import type { avatars } from "../lib/avatar-uploads";
 import { avatar } from "../lib/upload";
 
-export type SavedAvatar = CompletedFile<
-  S3RouteResult<typeof avatars>,
-  Readonly<Record<string, never>>
->;
+export type SavedAvatar = CompletedFileOf<typeof avatar>;
 
 export const AvatarField = ({
   saved,

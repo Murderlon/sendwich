@@ -37,6 +37,8 @@ Each file is one request. The default is a multipart `POST` with the file in the
 
 A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
+`httpUpload<Result, Meta, Input>` takes the result, meta and input types in that order. To type the input of a handle whose files take no meta, pass `NoMeta` from `puppy/client` as the meta type, as in `httpUpload<{ id: string }, NoMeta, { albumId: string }>`.
+
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
 `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
@@ -218,7 +220,7 @@ const uploader = useUploader(attachments, {
 });
 ```
 
-`uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
+`CompletedFileOf<typeof attachments>` is the type of such an object, with the result and meta types of the handle. `uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
 
 On submit, send each complete file's `id` and `result.token`. The backend keeps the files whose `id` the record already has, and calls `verify` only on the new ones. A saved file's old token fails `verify`, because a grant is valid for 24 hours. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
 

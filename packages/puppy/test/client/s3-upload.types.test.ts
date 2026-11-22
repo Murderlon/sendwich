@@ -1,10 +1,16 @@
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
-import type { S3EndpointObject, S3Object, UploadHandle } from "puppy/client";
+import type {
+  CompletedFile,
+  CompletedFileOf,
+  NoMeta,
+  S3EndpointObject,
+  S3Object,
+  S3RouteMeta,
+  UploadHandle,
+} from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
-
-import type { NoMeta } from "../../src/client/types.js";
 
 interface Caption {
   readonly caption: string;
@@ -151,6 +157,29 @@ describe("s3Upload", () => {
     ).toEqualTypeOf<
       UploadHandle<S3EndpointObject, { readonly rating: string }, undefined>
     >();
+  });
+
+  it("names a completed file of a handle by the handle alone", () => {
+    const captioned = s3Handler({
+      ...routeOptions,
+      meta: Schema.toStandardSchemaV1(
+        Schema.Struct({ caption: Schema.String })
+      ),
+    });
+
+    const attachments = s3Upload<typeof captioned>({ endpoint: "/api" });
+
+    const albumPhotos = s3Upload<typeof albums>({ endpoint: "/api" });
+
+    expectTypeOf<CompletedFileOf<typeof attachments>>().toEqualTypeOf<
+      CompletedFile<S3EndpointObject, { readonly caption: string }>
+    >();
+    expectTypeOf<CompletedFileOf<typeof albumPhotos>>().toEqualTypeOf<
+      CompletedFile<{ url: string }, NoMeta>
+    >();
+    expectTypeOf<S3RouteMeta<typeof captioned>>().toEqualTypeOf<{
+      readonly caption: string;
+    }>();
   });
 
   it("takes any meta through a route whose meta schema accepts unknown or any", () => {

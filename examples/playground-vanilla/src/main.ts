@@ -1,9 +1,7 @@
 import { httpUpload } from "puppy/client";
-import type { UploadFile, Uploader } from "puppy/client";
+import type { NoMeta, UploadFile, Uploader } from "puppy/client";
 import { dropzone, fileInput, openPicker } from "puppy/dom";
 import { resizeImage } from "puppy/image";
-
-type NoMeta = Readonly<Record<string, never>>;
 
 type PlaygroundUploader<Result> = Uploader<Result, NoMeta>;
 
