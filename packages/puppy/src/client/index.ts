@@ -29,6 +29,7 @@ export type {
   S3RouteInput,
   S3RouteResult,
   S3SignOptions,
+  SavedFile,
   S3UploadContext,
   S3SignedRequest,
   Transform,

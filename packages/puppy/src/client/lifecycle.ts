@@ -16,6 +16,7 @@ import type {
   Progress,
   Rejection,
   DroppedFile,
+  SavedFile,
   UploadError,
   UploadFile,
   UploaderSnapshot,
@@ -95,7 +96,7 @@ const decodePath = Schema.decodeOption(pathInFolder);
 const pathOf = (path: string) => Option.getOrNull(decodePath(path));
 
 export const addedOf = <Done, Meta>(
-  entry: File | DroppedFile | CompletedFile<Done, Meta>
+  entry: File | DroppedFile | SavedFile<Done, Meta>
 ): Added<Done, Meta> => {
   if ("arrayBuffer" in entry) {
     return {
@@ -109,7 +110,7 @@ export const addedOf = <Done, Meta>(
     };
   }
 
-  if ("file" in entry) {
+  if (!("result" in entry)) {
     return {
       file: entry.file,
       kind: "local",
@@ -117,7 +118,8 @@ export const addedOf = <Done, Meta>(
     };
   }
 
-  const { id, meta, name, preview, relativePath, result, size, type } = entry;
+  const { id, meta = {}, name, preview = null, result, size, type } = entry;
+  const { relativePath = null } = entry;
 
   return {
     kind: "saved",

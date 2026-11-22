@@ -16,6 +16,7 @@ import type {
   Messages,
   PreviewOption,
   Progress,
+  SavedFile,
   Transform,
   UploadFile,
   UploadHandle,
@@ -46,7 +47,7 @@ interface UploaderSettings<Done, Meta, Input> {
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Done, Meta>) => void;
-  readonly files?: readonly CompletedFile<Done, Meta>[];
+  readonly files?: readonly SavedFile<Done, Meta>[];
 }
 
 export interface HandleSpec<Done, Meta, Input> {

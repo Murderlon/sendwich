@@ -69,6 +69,17 @@ export interface FailedFile<Meta> extends FileBase<Meta> {
   readonly attempts: number;
 }
 
+export interface SavedFile<Result, Meta> {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+  readonly result: Result;
+  readonly meta?: Partial<Meta>;
+  readonly relativePath?: string | null;
+  readonly preview?: string | null;
+}
+
 export type Rejection =
   | {
       readonly id: string;
@@ -168,7 +179,7 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Result, Meta>) => void;
-  readonly files?: readonly CompletedFile<Result, Meta>[];
+  readonly files?: readonly SavedFile<Result, Meta>[];
 };
 
 export interface Uploader<Result, Meta> {
@@ -177,7 +188,7 @@ export interface Uploader<Result, Meta> {
   ) => () => void;
   readonly getSnapshot: () => UploaderSnapshot<Result, Meta>;
   readonly add: (
-    files: Iterable<File | DroppedFile | CompletedFile<Result, Meta>>
+    files: Iterable<File | DroppedFile | SavedFile<Result, Meta>>
   ) => void;
   readonly setMeta: (id: string, meta: Partial<Meta>) => void;
   readonly remove: (id: string) => void;
@@ -259,7 +270,7 @@ export interface S3Object {
 }
 
 export interface S3EndpointObject extends S3Object {
-  readonly token: string;
+  readonly token: string | null;
 }
 
 export interface S3Route<

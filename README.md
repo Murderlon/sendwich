@@ -200,27 +200,25 @@ A token stays valid until it expires, so `verify` does not stop one file from be
 
 ### Edit a record that has files
 
-An edit form starts with the files the record already has. Pass each one in the uploader's `files` option as a complete file, so it is in the first render, a server render included:
+An edit form starts with the files the record already has. Pass each one in the uploader's `files` option as a saved file, so it is in the first render, a server render included. A saved file takes its `id`, `name`, `size`, `type` and `result`, and optionally its `meta`, `relativePath` and `preview`:
 
 ```tsx
 const uploader = useUploader(attachments, {
   files: post.files.map((file) => ({
     id: file.key,
-    meta: {},
     name: file.name,
-    preview: null,
-    relativePath: null,
-    result: { key: file.key, token: "" },
     size: file.size,
-    status: "complete",
     type: file.type,
+    result: { key: file.key, token: null },
   })),
 });
 ```
 
+`token: null` marks a file the record already holds. A file the browser uploads always resolves with a string token.
+
 `uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
 
-On submit, send each complete file's `id` and `result.token`. The backend keeps the files whose `id` the record already has, and calls `verify` only on the new ones. A saved file's old token fails `verify`, because a grant is valid for 24 hours. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
+On submit, send each complete file's `id` and `result.token`. The backend calls `verify` on the files whose token is not null. It keeps a file whose token is null only when the record already has its `id`. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
 
 ### Read a private object
 

@@ -1091,6 +1091,69 @@ describe("a saved file added to an uploader", () => {
   );
 
   it.effect(
+    "fills in empty meta, no folder and no preview for a saved file given only its id, name, size, type and result",
+    () =>
+      Effect.gen(function* addBareSaved() {
+        const uploader = gallery().uploader({
+          files: [
+            {
+              id: "photo-1",
+              name: "photo-1.jpg",
+              result: { name: "photo-1.jpg" },
+              size: 5000,
+              type: "image/jpeg",
+            },
+          ],
+        });
+
+        uploader.add([
+          {
+            id: "photo-2",
+            meta: { caption: "Beach" },
+            name: "photo-2.jpg",
+            relativePath: "trip/photo-2.jpg",
+            result: { name: "photo-2.jpg" },
+            size: 6000,
+            type: "image/jpeg",
+          },
+        ]);
+
+        const { files, status } = yield* until(
+          uploader,
+          (snapshot) => snapshot.files.length === 2
+        );
+
+        expect([files, status]).toStrictEqual([
+          [
+            {
+              id: "photo-1",
+              meta: {},
+              name: "photo-1.jpg",
+              preview: null,
+              relativePath: null,
+              result: { name: "photo-1.jpg" },
+              size: 5000,
+              status: "complete",
+              type: "image/jpeg",
+            },
+            {
+              id: "photo-2",
+              meta: { caption: "Beach" },
+              name: "photo-2.jpg",
+              preview: null,
+              relativePath: "trip/photo-2.jpg",
+              result: { name: "photo-2.jpg" },
+              size: 6000,
+              status: "complete",
+              type: "image/jpeg",
+            },
+          ],
+          "success",
+        ]);
+      })
+  );
+
+  it.effect(
     "leaves the blob: preview URL the app passed unrevoked when the file leaves on remove(id) or reset()",
     () =>
       Effect.gen(function* keepAppPreview() {

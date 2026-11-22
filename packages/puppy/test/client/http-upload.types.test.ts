@@ -2,6 +2,7 @@ import { httpUpload } from "puppy/client";
 import type {
   CompletedFile,
   FailedFile,
+  SavedFile,
   UploadError,
   UploadHandle,
   Uploader,
@@ -98,6 +99,6 @@ describe("httpUpload", () => {
       NonNullable<
         NonNullable<Parameters<(typeof photos)["uploader"]>[0]>["files"]
       >
-    >().toEqualTypeOf<readonly CompletedFile<Photo, Caption>[]>();
+    >().toEqualTypeOf<readonly SavedFile<Photo, Caption>[]>();
   });
 });

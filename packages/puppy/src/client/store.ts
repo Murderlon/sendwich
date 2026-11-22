@@ -61,6 +61,7 @@ import type {
   CompletedFile,
   Messages,
   PreviewOption,
+  SavedFile,
   Transform,
   UploadResult,
   Uploader,
@@ -88,7 +89,7 @@ export interface StoreOptions<Done, Meta, Input> {
   readonly onFileComplete?:
     | ((file: CompletedFile<Done, Meta>) => void)
     | undefined;
-  readonly files?: readonly CompletedFile<Done, Meta>[] | undefined;
+  readonly files?: readonly SavedFile<Done, Meta>[] | undefined;
 }
 
 class HookFailure extends Data.TaggedError("HookFailure")<{

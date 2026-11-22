@@ -267,7 +267,6 @@ describe("previews", () => {
             relativePath: null,
             result: null,
             size: 5000,
-            status: "complete",
             type: "image/png",
           },
         ]);
