@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
-import type { S3EndpointObject, S3Object, UploadHandle } from "puppy/client";
+import type {
+  CompletedFile,
+  S3EndpointObject,
+  S3Object,
+  SavedFile,
+  UploadHandle,
+} from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
@@ -151,6 +157,24 @@ describe("s3Upload", () => {
     ).toEqualTypeOf<
       UploadHandle<S3EndpointObject, { readonly rating: string }, undefined>
     >();
+  });
+
+  it("puts back a saved file from its id, name, size, type and result, with a null token for a file the app stored earlier", () => {
+    const saved = {
+      id: "albums/a.png",
+      name: "a.png",
+      result: { key: "albums/a.png", token: null },
+      size: 12,
+      type: "image/png",
+    };
+
+    expectTypeOf<S3EndpointObject["token"]>().toEqualTypeOf<string | null>();
+    expectTypeOf(
+      s3Upload<typeof rated>({ endpoint: "/api/uploads/album" }).uploader
+    ).toBeCallableWith({ files: [saved, { ...saved, meta: { rating: "5" } }] });
+    expectTypeOf<
+      CompletedFile<S3EndpointObject, { readonly rating: string }>
+    >().toExtend<SavedFile<S3EndpointObject, { readonly rating: string }>>();
   });
 
   it("takes any meta through a route whose meta schema accepts unknown or any", () => {

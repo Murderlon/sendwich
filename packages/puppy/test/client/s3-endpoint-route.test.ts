@@ -111,8 +111,10 @@ describe("s3Upload with endpoint", () => {
         expect(
           yield* Effect.promise(() =>
             Promise.all(
-              outcome.completed.map(({ result }) =>
-                route.verify(result.token, { owner: "user-1" })
+              outcome.completed.flatMap(({ result }) =>
+                result.token === null
+                  ? []
+                  : [route.verify(result.token, { owner: "user-1" })]
               )
             )
           )

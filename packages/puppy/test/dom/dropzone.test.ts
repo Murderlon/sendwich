@@ -30,8 +30,8 @@ const gallery = httpUpload({
   url: "/api/upload",
 });
 
-const uploaderOf = (sourceAccept?: readonly string[]) =>
-  gallery.uploader(sourceAccept === undefined ? {} : { sourceAccept });
+const uploaderOf = (accept?: readonly string[]) =>
+  gallery.uploader(accept === undefined ? {} : { source: { accept } });
 
 type Uploader = ReturnType<typeof uploaderOf>;
 
@@ -737,7 +737,7 @@ describe("fileInput", () => {
       true,
     ],
     [
-      "sourceAccept over the handle's accept",
+      "source.accept over the handle's accept",
       () => uploaderOf(["image/png", "image/heic"]),
       "image/png,image/heic",
       true,

@@ -137,7 +137,7 @@ const avatar = plain(["image/png"], 1).uploader({ autoUpload: true });
 const profile = plain(["image/webp"], 1).uploader({
   autoUpload: true,
   preview: true,
-  sourceAccept: ["image/*"],
+  source: { accept: ["image/*"], maxSize: "40MB" },
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 

@@ -31,12 +31,12 @@ describe("httpUpload(...).upload", () => {
         const backend = receiver();
         const progress: Progress[] = [];
 
+        const a = pngFile("a.png");
+        const b = pngFile("b.png");
+
         const result = yield* run(
           photos().upload,
-          [
-            { file: pngFile("a.png"), relativePath: "trip/day-1/a.png" },
-            pngFile("b.png"),
-          ],
+          [{ file: a, relativePath: "trip/day-1/a.png" }, b],
           {
             onProgress: (event) => {
               progress.push(event);
@@ -47,6 +47,7 @@ describe("httpUpload(...).upload", () => {
         expect(result).toStrictEqual({
           canceled: [],
           completed: ["a.png", "b.png"].map((name, index) => ({
+            file: index === 0 ? a : b,
             id: fileId,
             meta: {},
             name,
@@ -123,6 +124,47 @@ describe("httpUpload(...).upload", () => {
           outcome.failed,
           signals.map((signal) => signal.aborted),
         ]).toStrictEqual([[["me.png", "canceled"]], [], [], [true]]);
+      })
+  );
+
+  it.effect(
+    "links each completed, failed and canceled entry to the File the caller passed, the dropped one's file included",
+    () =>
+      Effect.gen(function* linkInputs() {
+        const controller = new AbortController();
+        const a = pngFile("a.png");
+        const b = pngFile("b.png");
+        const c = pngFile("c.png");
+
+        receiver((sent) => {
+          if (sent.name === "a.png") {
+            return echo(sent);
+          }
+
+          if (sent.name === "b.png") {
+            return { body: { error: "not a photo" }, status: 415 };
+          }
+
+          controller.abort();
+
+          return "hold";
+        });
+
+        const outcome = yield* run(
+          photos().upload,
+          [a, { file: b, relativePath: "trip/b.png" }, c],
+          { concurrency: 1, signal: controller.signal }
+        );
+
+        expect([
+          outcome.completed.map(({ file, name }) => [name, file === a]),
+          outcome.failed.map(({ file, name }) => [name, file === b]),
+          outcome.canceled.map(({ file, name }) => [name, file === c]),
+        ]).toStrictEqual([
+          [["a.png", true]],
+          [["b.png", true]],
+          [["c.png", true]],
+        ]);
       })
   );
 

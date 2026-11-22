@@ -53,8 +53,13 @@ export const messageOf = (cause: unknown) =>
 export const serverFailure = (detail: string) =>
   failure({ code: "server", detail, retryable: false });
 
+const firstBackoff = 1000;
+
+export const backoffMillis = (attempt: number) =>
+  firstBackoff * 2 ** (attempt - 1);
+
 export const retrying = (attempts: number) => ({
-  schedule: Schedule.exponential("1 second"),
+  schedule: Schedule.exponential(firstBackoff),
   times: attempts - 1,
   while: ({ error }: UploadFailure) => error.retryable,
 });

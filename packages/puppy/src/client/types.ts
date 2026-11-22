@@ -69,6 +69,17 @@ export interface FailedFile<Meta> extends FileBase<Meta> {
   readonly attempts: number;
 }
 
+export interface SavedFile<Result, Meta> {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+  readonly result: Result;
+  readonly meta?: Partial<Meta>;
+  readonly relativePath?: string | null;
+  readonly preview?: string | null;
+}
+
 export type Rejection =
   | {
       readonly id: string;
@@ -90,6 +101,12 @@ export type Rejection =
       readonly file: File;
       readonly reason: "count";
       readonly maxFiles: number;
+      readonly message: string;
+    }
+  | {
+      readonly id: string;
+      readonly file: File;
+      readonly reason: "duplicate";
       readonly message: string;
     };
 
@@ -114,6 +131,15 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly status: "idle" | "uploading" | "success" | "error";
   readonly failed: readonly FailedFile<Meta>[];
   readonly progress: Progress;
+}
+
+type WithInput<Entry> = Entry & { readonly file: File };
+
+export interface BatchUploadResult<Result, Meta> {
+  readonly completed: readonly WithInput<CompletedFile<Result, Meta>>[];
+  readonly failed: readonly WithInput<FailedFile<Meta>>[];
+  readonly canceled: readonly WithInput<CanceledFile<Meta>>[];
+  readonly rejections: readonly Rejection[];
 }
 
 export interface UploadResult<Result, Meta> {
@@ -159,7 +185,11 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
   readonly retry?: { readonly attempts?: number };
   readonly transform?: Transform | readonly Transform[];
   readonly preview?: PreviewOption;
-  readonly sourceAccept?: readonly string[];
+  readonly source?: {
+    readonly accept?: readonly string[];
+    readonly maxSize?: Size;
+  };
+  readonly meta?: (file: File) => Meta;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<Result, Meta>[];
@@ -167,7 +197,7 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Result, Meta>) => void;
-  readonly files?: readonly CompletedFile<Result, Meta>[];
+  readonly files?: readonly SavedFile<Result, Meta>[];
 };
 
 export interface Uploader<Result, Meta> {
@@ -176,7 +206,7 @@ export interface Uploader<Result, Meta> {
   ) => () => void;
   readonly getSnapshot: () => UploaderSnapshot<Result, Meta>;
   readonly add: (
-    files: Iterable<File | DroppedFile | CompletedFile<Result, Meta>>
+    files: Iterable<File | DroppedFile | SavedFile<Result, Meta>>
   ) => void;
   readonly setMeta: (id: string, meta: Partial<Meta>) => void;
   readonly remove: (id: string) => void;
@@ -199,7 +229,7 @@ export interface UploadHandle<Result, Meta, Input> {
   readonly upload: (
     files: Iterable<File | DroppedFile>,
     ...options: OptionsTuple<Input, BatchUploadOptions<Meta, Input>>
-  ) => Promise<UploadResult<Result, Meta>>;
+  ) => Promise<BatchUploadResult<Result, Meta>>;
   readonly uploader: (
     ...options: OptionsTuple<
       Input,
@@ -212,6 +242,8 @@ export interface UploadHandle<Result, Meta, Input> {
 type MaybePromise<T> = T | Promise<T>;
 
 type HeaderRecord = Readonly<Record<string, string>>;
+
+type FieldRecord = Readonly<Record<string, string>>;
 
 export interface HttpUploadContext<Meta, Input> {
   readonly file: File;
@@ -231,7 +263,9 @@ interface RestrictionOptions {
 }
 
 interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
-  readonly url: string;
+  readonly url:
+    | string
+    | ((context: HttpUploadContext<Meta, Input>) => MaybePromise<string>);
   readonly method?: "PATCH" | "POST" | "PUT";
   readonly headers?:
     | HeaderRecord
@@ -245,7 +279,9 @@ interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
 interface MultipartBody<Meta, Input> {
   readonly body?: "multipart";
   readonly field?: string;
-  readonly fields?: (context: HttpUploadContext<Meta, Input>) => HeaderRecord;
+  readonly fields?: (
+    context: HttpUploadContext<Meta, Input>
+  ) => MaybePromise<FieldRecord>;
 }
 
 interface RawBody {
@@ -262,7 +298,7 @@ export interface S3Object {
 }
 
 export interface S3EndpointObject extends S3Object {
-  readonly token: string;
+  readonly token: string | null;
 }
 
 export interface S3Route<

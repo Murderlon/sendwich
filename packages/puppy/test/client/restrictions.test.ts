@@ -209,34 +209,44 @@ describe("httpUpload's accept and maxFiles", () => {
       })
   );
 
-  it.effect("words type and size rejections with the messages option", () =>
-    Effect.gen(function* addRefused() {
-      const uploader = httpUpload({
-        accept: ["image/*"],
-        maxSize: "1KB",
-        messages: {
-          size: ({ file, maxSize }) =>
-            `${file.name} is too big. Pick a photo under ${maxSize / 1000} KB.`,
-          type: ({ file }) => `${file.name} is not a photo`,
-        },
-        url: endpoint,
-      }).uploader();
+  it.effect(
+    "words type, size and duplicate rejections with the messages option",
+    () =>
+      Effect.gen(function* addRefused() {
+        const uploader = httpUpload({
+          accept: ["image/*"],
+          maxSize: "1KB",
+          messages: {
+            duplicate: ({ file }) => `${file.name} came twice.`,
+            size: ({ file, maxSize }) =>
+              `${file.name} is too big. Pick a photo under ${maxSize / 1000} KB.`,
+            type: ({ file }) => `${file.name} is not a photo`,
+          },
+          url: endpoint,
+        }).uploader();
 
-      uploader.add([
-        textFile("notes.txt", "text/plain"),
-        textFile("big.png", "image/png", 1001),
-      ]);
+        const twice = textFile("a.png", "image/png");
 
-      const snapshot = yield* until(
-        uploader,
-        ({ rejections }) => rejections.length === 2
-      );
+        uploader.add([
+          textFile("notes.txt", "text/plain"),
+          textFile("big.png", "image/png", 1001),
+          twice,
+          twice,
+        ]);
 
-      expect(snapshot.rejections.map(({ message }) => message)).toStrictEqual([
-        "notes.txt is not a photo",
-        "big.png is too big. Pick a photo under 1 KB.",
-      ]);
-    })
+        const snapshot = yield* until(
+          uploader,
+          ({ rejections }) => rejections.length === 3
+        );
+
+        expect(snapshot.rejections.map(({ message }) => message)).toStrictEqual(
+          [
+            "a.png came twice.",
+            "notes.txt is not a photo",
+            "big.png is too big. Pick a photo under 1 KB.",
+          ]
+        );
+      })
   );
 
   it.effect("takes a file without a type under */*", () =>

@@ -17,7 +17,7 @@ export interface S3Credentials {
   readonly accessKeyId: string;
   readonly secretAccessKey: string;
   readonly sessionToken?: string;
-  readonly expiration: string;
+  readonly expiration?: string;
 }
 
 export interface SignWithCredentialsOptions {
@@ -37,7 +37,7 @@ const decodeOptions = Schema.decodeUnknownResult(
 const decodeCredentials = Schema.decodeUnknownEffect(
   Schema.Struct({
     accessKeyId: Schema.NonEmptyString,
-    expiration: Schema.DateTimeUtcFromString,
+    expiration: Schema.optionalKey(Schema.DateTimeUtcFromString),
     secretAccessKey: Schema.NonEmptyString,
     sessionToken: Schema.optionalKey(Schema.NonEmptyString),
   })
@@ -80,22 +80,24 @@ export const signWithCredentials = (
               new CredentialsFailure({
                 cause,
                 message:
-                  "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration } with non-empty strings and an ISO 8601 expiration.",
+                  "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration? } with non-empty strings, and expiration as an ISO 8601 date when the credentials expire.",
               })
           )
         );
 
-        if (
-          DateTime.toEpochMillis(parsed.expiration) <=
-          (yield* Clock.currentTimeMillis)
-        ) {
+        const expires =
+          parsed.expiration === undefined
+            ? Number.POSITIVE_INFINITY
+            : DateTime.toEpochMillis(parsed.expiration);
+
+        if (expires <= (yield* Clock.currentTimeMillis)) {
           return yield* new CredentialsFailure({
             message:
               "The credentials option of signWithCredentials returned expired credentials. Fetch fresh credentials and return their future ISO 8601 expiration.",
           });
         }
 
-        return parsed;
+        return { ...parsed, expires };
       });
 
       // oxlint-disable-next-line puppy-patterns/no-shared-pending-cache -- the cache lives as long as this signer, and every sign call runs it in its own root fiber that no file cancel interrupts
@@ -103,9 +105,7 @@ export const signWithCredentials = (
         Exit.isSuccess(exit)
           ? Math.max(
               0,
-              DateTime.toEpochMillis(exit.value.expiration) -
-                clock.currentTimeMillisUnsafe() -
-                300_000
+              exit.value.expires - clock.currentTimeMillisUnsafe() - 300_000
             )
           : 0
       );

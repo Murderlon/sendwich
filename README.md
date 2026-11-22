@@ -33,11 +33,13 @@ const photos = httpUpload<{ id: string }>({
 const { completed, failed, rejections } = await photos.upload(input.files);
 ```
 
-Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `headers` runs before every attempt. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
+Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `url` is a string, or a function of the file's context that returns its URL, such as ``({ file }) => `/api/files/${encodeURIComponent(file.name)}` ``. `url`, `fields` and `headers` may return a promise, and run before every attempt. When one of them throws, that file fails with a `server` error. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
 
 A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
-`upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
+`upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Each entry of the three lists carries `file`, the `File` you passed, or the `file` of a `{ file, relativePath }`, so a script can match each result to its input. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
+
+A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. The check runs before `onBeforeAdd` and any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
 
 `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
@@ -124,7 +126,7 @@ if (file?.status === "complete") {
 
 `meta` takes a Standard Schema too, and the route parses each file's meta with it. The route refuses meta that does not match, or that is more than 4096 bytes of JSON, with `bad_input`, before `authorize` runs. A refused meta or input fails each file with the message "Some details for this upload are missing or not valid." Its `data` holds `issues`, a list of `{ file, path, message }` that covers every file whose meta the route refused, so the app can mark each field to fix. `file` is the file's name for a meta issue and `null` for an input issue, and `path` leads to the value inside the meta or the input. `authorize`, `key` and `onUploaded` receive the parsed meta, and `s3Upload<typeof avatars>` types each file's meta as what the schema accepts. The route seals the meta the browser sent into the file's grant, so keep secrets out of it. Before `onUploaded`, the route parses that meta again. A grant whose meta no longer matches, for example after you deploy a new schema, gets `403 forbidden`, and `retry` starts the file over.
 
-The browser sends each file's meta when the batch starts, so a later `setMeta` does not reach the route. With `autoUpload`, the batch starts when files are added, before `setMeta` can run, and the route sees empty meta. On a route with a `meta` schema, leave `autoUpload` off, call `setMeta`, then call `upload()`. A one-shot `upload(files, { meta })` sets meta before the batch starts. Meta or input that JSON cannot carry, such as a `BigInt`, fails the batch with a `server` error before any request, and the message names each file whose meta it could not send.
+The uploader's `meta` option sets each file's meta when it is added, as in `uploader({ meta: (file) => ({ caption: file.name }) })`, so a batch that `autoUpload` starts carries it. A one-shot `upload(files, { meta })` does the same for its batch. The browser reads each file's meta when its batch starts. So `setMeta` changes nothing on a `queued` or `uploading` file, or on an id the uploader does not hold. Meta or input that JSON cannot carry, such as a `BigInt`, fails the batch with a `server` error before any request, and the message names each file whose meta it could not send.
 
 `headers` and `credentials` authenticate the browser's requests to the route, as in `httpUpload`:
 
@@ -200,27 +202,25 @@ A token stays valid until it expires, so `verify` does not stop one file from be
 
 ### Edit a record that has files
 
-An edit form starts with the files the record already has. Pass each one in the uploader's `files` option as a complete file, so it is in the first render, a server render included:
+An edit form starts with the files the record already has. Pass each one in the uploader's `files` option as a saved file, so it is in the first render, a server render included. A saved file takes its `id`, `name`, `size`, `type` and `result`, and optionally its `meta`, `relativePath` and `preview`:
 
 ```tsx
 const uploader = useUploader(attachments, {
   files: post.files.map((file) => ({
     id: file.key,
-    meta: {},
     name: file.name,
-    preview: null,
-    relativePath: null,
-    result: { key: file.key, token: "" },
     size: file.size,
-    status: "complete",
     type: file.type,
+    result: { key: file.key, token: null },
   })),
 });
 ```
 
+`token: null` marks a file the record already holds. A file the browser uploads always resolves with a string token.
+
 `uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
 
-On submit, send each complete file's `id` and `result.token`. The backend keeps the files whose `id` the record already has, and calls `verify` only on the new ones. A saved file's old token fails `verify`, because a grant is valid for 24 hours. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
+On submit, send each complete file's `id` and `result.token`. The backend calls `verify` on the files whose token is not null. It keeps a file whose token is null only when the record already has its `id`. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
 
 ### Read a private object
 
@@ -289,7 +289,7 @@ const videos = s3Upload({
 });
 ```
 
-`credentials` returns `{ accessKeyId, secretAccessKey, sessionToken?, expiration }`, with `expiration` as an ISO 8601 date. puppy reuses them until 5 minutes before `expiration`, then calls `credentials` again.
+`credentials` returns `{ accessKeyId, secretAccessKey, sessionToken?, expiration? }`, with `expiration` as an ISO 8601 date. puppy reuses them until 5 minutes before `expiration`, then calls `credentials` again. Without `expiration`, puppy treats the credentials as static: it calls `credentials` once and never refreshes them.
 
 ### Configure the bucket
 
@@ -356,18 +356,20 @@ export const AvatarField = () => {
 
 `useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup through the returned object: `v-bind="dz.rootProps"` in Vue, and `{...dz.rootProps}` in Svelte.
 
-Every binding reads `input` at each batch, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
+Every binding reads `input` at each batch, `meta`, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
 
 In Vue and Svelte, keep the returned objects whole. `uploader.files` and `dz.rootProps` stay current, but a destructured value is a copy that stops updating. In Vue, `toRefs(uploader)` gives refs you can destructure. React renders again on each change, so destructuring works there.
 
 With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
 
-Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader.
+`transform` runs on each added file before it uploads, as `resizeImage` does above. The handle's `accept` and `maxSize` check the file the transform returns. To check the picked file before its transform runs, pass `source: { accept, maxSize }` to the uploader, such as `source: { accept: ["image/*"], maxSize: "40MB" }`. A picked file that breaks `source` gets a `type` or `size` rejection and is never decoded. The file picker offers `source.accept` when it is set. Without a transform, a file must pass both `source` and the handle's restrictions.
+
+Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader. An uploading file's `progress.percent` counts the bytes sent, so it can read 100 while the backend is still answering.
 
 The uploader has a `status` of its own: `idle`, `uploading`, `success` or `error`. Canceled files do not count, and the first rule that matches wins:
 
-- `uploading`: a file is preparing, queued or uploading.
-- `idle`: a file waits for `upload()`, or no file is left.
+- `uploading`: a file is queued or uploading, or a preparing or idle file will upload once its batch starts. Such a file will upload with `autoUpload`, after `retry(id)`, or while an `upload()` call waits for it.
+- `idle`: a file waits for `upload()`, including a preparing file that nothing will upload yet and a file whose batch `onBeforeUpload` refused, or no file is left.
 - `error`: a file failed. `uploader.failed` lists the failed files.
 - `success`: every file left is stored.
 
@@ -461,7 +463,7 @@ A failed file carries `error: { code, message, detail, retryable }`. When the ba
 
 A lost connection is `network`, and a transform that throws is `transform`. A `server` error that is not retried reads "This file could not be uploaded.", because trying again later will not help.
 
-`retry: { attempts }` counts every attempt, the first one included, and retries the codes marked yes with exponential backoff from one second. The request that starts a batch, such as the start request to an `s3Handler` route, retries the same way. `httpUpload` makes 1 attempt by default, so it never retries. A repeated `POST` can create a second record on a backend that ignores the `idempotency-key` header, so retry `httpUpload` only when your backend deduplicates. `s3Upload` makes 3 attempts by default, because S3 stores the object at its key, so a repeated request overwrites rather than duplicates. Set `retry` on the uploader, or pass it to `upload(files, { retry })`. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
+`retry: { attempts }` counts every attempt, the first one included, and retries the codes marked yes with exponential backoff from one second. A file that waits out its backoff is `queued` and gives up its upload slot, so another file can start meanwhile. Its `progress` starts over when it is sent again. The request that starts a batch, such as the start request to an `s3Handler` route, retries the same way. `httpUpload` makes 1 attempt by default, so it never retries. A repeated `POST` can create a second record on a backend that ignores the `idempotency-key` header, so retry `httpUpload` only when your backend deduplicates. `s3Upload` makes 3 attempts by default, because S3 stores the object at its key, so a repeated request overwrites rather than duplicates. Set `retry` on the uploader, or pass it to `upload(files, { retry })`. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
 
 ## Working on puppy
 
