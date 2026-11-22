@@ -40,10 +40,8 @@ import {
 } from "#protocol";
 import type { FileClaim } from "#protocol/types";
 
-import { BodyRefused, cappedBody, tooLarge } from "./body.js";
 import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
-import { refusalMessages } from "./refusal-messages.js";
 import { createUpload } from "./s3.js";
 import type {
   StandardSchemaV1,
@@ -78,6 +76,8 @@ const s3Keys = Schema.Struct({
 const decodeKeys = Schema.decodeUnknownEffect(s3Keys);
 
 const maxObjectSize = 5 * 1024 ** 4;
+
+const maxBodyBytes = 16 * 1024 ** 2;
 
 const maxPutSize = 5 * 1024 ** 3;
 
@@ -180,6 +180,14 @@ class Refusal extends Data.TaggedError("Refusal")<{
   readonly status: number;
   readonly body: RefusalBody;
 }> {}
+
+const refusalMessages: Readonly<Record<RefusalBody["code"], string>> = {
+  bad_input: "The upload was refused. Check the file and try again.",
+  forbidden: "The upload was not allowed. Try again.",
+  invalid_type: "This type of file is not accepted.",
+  not_stored: "The upload did not finish. Try again.",
+  too_large: "This file is too large to upload.",
+};
 
 const invalidDetailsMessage =
   "Some details for this upload are missing or not valid.";
@@ -749,23 +757,32 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
   ) {
     const sent = request.body;
 
-    const bytes = yield* cappedBody(
+    const text = yield* (
       sent === null
         ? Stream.empty
-        : Stream.fromReadableStream<Uint8Array, BodyRefused>({
+        : Stream.fromReadableStream<Uint8Array, Refusal>({
             evaluate: () => sent,
-            onError: (cause) =>
-              new BodyRefused({ cause, reason: "unreadable" }),
+            onError: () => badBody("the body broke off while it was read"),
           })
     ).pipe(
-      Effect.mapError(({ reason }) =>
-        reason === "too_large"
-          ? new Refusal(tooLarge)
-          : badBody("the body broke off while it was read")
-      )
+      Stream.mapAccumEffect(
+        () => 0,
+        (bytes, chunk) =>
+          bytes + chunk.byteLength > maxBodyBytes
+            ? Effect.fail(
+                refuse(
+                  413,
+                  "bad_input",
+                  `puppy/server stopped reading the request body past ${maxBodyBytes} bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.`
+                )
+              )
+            : Effect.succeed([bytes + chunk.byteLength, [chunk]] as const)
+      ),
+      Stream.decodeText,
+      Stream.mkString
     );
 
-    const body = yield* decodeJson(new TextDecoder().decode(bytes)).pipe(
+    const body = yield* decodeJson(text).pipe(
       Effect.mapError(() => badBody("the body is not JSON"))
     );
 
