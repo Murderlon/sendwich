@@ -5,7 +5,15 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
-import { createApp, createSSRApp, h, nextTick, reactive, ref } from "vue";
+import {
+  createApp,
+  createSSRApp,
+  h,
+  nextTick,
+  reactive,
+  ref,
+  toRefs,
+} from "vue";
 import type { App } from "vue";
 import { renderToString } from "vue/server-renderer";
 
@@ -149,16 +157,17 @@ const ClickRoot = {
       input: { ticketId: "T-1" },
     });
 
-    const { inputProps, isDragging, rootProps } = useDropzone(uploader);
+    const dz = useDropzone(uploader);
+    const { files } = toRefs(uploader);
 
-    return { inputProps, isDragging, rootProps, uploader };
+    return { dz, files };
   },
   template: `
-    <div v-bind="rootProps" id="zone">
-      <input v-bind="inputProps" />
-      {{ isDragging ? "release to add" : "drop or press Enter" }}
+    <div v-bind="dz.rootProps" id="zone">
+      <input v-bind="dz.inputProps" />
+      {{ dz.isDragging ? "release to add" : "drop or press Enter" }}
     </div>
-    <p id="count">{{ uploader.files.length }}</p>
+    <p id="count">{{ files.length }}</p>
   `,
 };
 
@@ -168,13 +177,13 @@ const pasteZone = (name: string) => ({
       input: { ticketId: name },
     });
 
-    const { inputProps, rootProps } = useDropzone(uploader, { paste: true });
+    const dz = useDropzone(uploader, { paste: true });
 
-    return { inputProps, rootProps, uploader };
+    return { dz, uploader };
   },
   template: `
-    <div v-bind="rootProps" id="${name}">
-      <input v-bind="inputProps" />
+    <div v-bind="dz.rootProps" id="${name}">
+      <input v-bind="dz.inputProps" />
       <p class="count">{{ uploader.files.length }}</p>
     </div>
   `,
@@ -292,16 +301,16 @@ describe("useDropzone", () => {
               input: { ticketId: "T-10" },
             });
 
-            const { inputProps, rootProps } = useDropzone(uploader, {
+            const dz = useDropzone(uploader, {
               disabled,
               noClick: () => noClick.value,
               paste,
             });
 
-            return { inputProps, rootProps, uploader };
+            return { dz, uploader };
           },
           template: `
-            <div v-bind="rootProps" id="zone"><input v-bind="inputProps" />Drop files</div>
+            <div v-bind="dz.rootProps" id="zone"><input v-bind="dz.inputProps" />Drop files</div>
             <p id="count">{{ uploader.files.length }}</p>
           `,
         })

@@ -14,12 +14,12 @@ const avatar = useUploader(handle, {
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 
-const { rootProps, inputProps } = useDropzone(avatar, { required: true });
+const dz = useDropzone(avatar, { required: true });
 </script>
 
 <template>
-  <div id="avatar-drop" v-bind="rootProps" class="drop">
-    <input v-bind="inputProps" />
+  <div id="avatar-drop" v-bind="dz.rootProps" class="drop">
+    <input v-bind="dz.inputProps" />
     <img
       v-if="avatar.files[0]?.preview"
       :src="avatar.files[0].preview"
