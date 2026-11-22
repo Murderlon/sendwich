@@ -12,8 +12,7 @@ puppy uploads files from the browser over plain HTTP, to your own backend or str
 | `puppy/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them |
 | `puppy/dom` | `dropzone`, `fileInput` and `paste` for vanilla pages |
 | `puppy/image` | `resizeImage`, a transform that resizes and compresses before upload |
-| `@puppy/react`, `@puppy/vue` | `useUploader` and `useDropzone` |
-| `@puppy/svelte` | `createUploader`, plus `dropzone` and `fileInput` actions |
+| `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `useUploader` and `useDropzone` |
 
 ## Upload some files
 
@@ -349,6 +348,10 @@ export const AvatarField = () => {
   );
 };
 ```
+
+`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup: `v-bind="rootProps"` in Vue, and `{...dz.rootProps}` in Svelte. Options take effect when they change. In Vue, pass each option as a value, a ref or a getter. In Svelte, pass the options as a getter, such as `useDropzone(uploader, () => ({ disabled }))`.
+
+With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
 
 Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader.
 

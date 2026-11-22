@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { afterEach, expectTypeOf } from "vitest";
 import { commands, userEvent } from "vitest/browser";
-import { createApp, createSSRApp, h, nextTick, reactive } from "vue";
+import { createApp, createSSRApp, h, nextTick, reactive, ref } from "vue";
 import type { App } from "vue";
 import { renderToString } from "vue/server-renderer";
 
@@ -110,6 +110,8 @@ const button = (label: string) => {
 
 const pickers = () => all("body > input[type=file]").length;
 
+const counts = () => all(".count").map((count) => count.textContent);
+
 const states = () =>
   all("li").map((item) =>
     item instanceof HTMLElement ? item.dataset.state : null
@@ -183,14 +185,32 @@ const Disabled = {
   `,
 };
 
-const pasted = (files: readonly File[]) => {
+const pasteZone = (name: string) => ({
+  setup: () => {
+    const uploader = useUploader(attachments, {
+      input: { ticketId: name },
+    });
+
+    const { inputProps, rootProps } = useDropzone(uploader, { paste: true });
+
+    return { inputProps, rootProps, uploader };
+  },
+  template: `
+    <div v-bind="rootProps" id="${name}">
+      <input v-bind="inputProps" />
+      <p class="count">{{ uploader.files.length }}</p>
+    </div>
+  `,
+});
+
+const pasted = (target: Element, files: readonly File[]) => {
   const event = new ClipboardEvent("paste", {
     bubbles: true,
     cancelable: true,
     clipboardData: transferOf(files),
   });
 
-  document.dispatchEvent(event);
+  target.dispatchEvent(event);
 
   return event;
 };
@@ -307,7 +327,7 @@ describe("useDropzone", () => {
       expect(pickers()).toBe(0);
       expect(yield* Fiber.join(chooser)).toBeNull();
 
-      const event = pasted([png("pasted.png")]);
+      const event = pasted(found("[data-state]"), [png("pasted.png")]);
 
       yield* Effect.promise(nextTick);
       expect([
@@ -321,10 +341,94 @@ describe("useDropzone", () => {
     Effect.gen(function* enabledPaste() {
       mounted(() => h(Attachments, { ticketId: "T-8" }));
 
-      const event = pasted([png("pasted.png")]);
+      const event = pasted(found("[data-state] button"), [png("pasted.png")]);
 
       yield* until(() => all("li").length === 1);
       expect(event.defaultPrevented).toBe(true);
+    })
+  );
+
+  it.live("adds a paste only to the zone it was made in", () =>
+    Effect.gen(function* twoPasteZones() {
+      mounted(() => h("div", [h(pasteZone("first")), h(pasteZone("second"))]));
+
+      const event = pasted(found("#second input"), [png("pasted.png")]);
+
+      yield* until(() => counts().includes("1"));
+      expect([event.defaultPrevented, counts()]).toStrictEqual([
+        true,
+        ["0", "1"],
+      ]);
+    })
+  );
+
+  it.live("applies option changes made after mount", () =>
+    Effect.gen(function* liveOptions() {
+      const disabled = ref(false);
+      const noClick = ref(true);
+      const paste = ref(false);
+
+      mounted(() =>
+        h({
+          setup: () => {
+            const uploader = useUploader(attachments, {
+              input: { ticketId: "T-10" },
+            });
+
+            const { inputProps, rootProps } = useDropzone(uploader, {
+              disabled,
+              noClick: () => noClick.value,
+              paste,
+            });
+
+            return { inputProps, rootProps, uploader };
+          },
+          template: `
+            <div v-bind="rootProps" id="zone"><input v-bind="inputProps" />Drop files</div>
+            <p id="count">{{ uploader.files.length }}</p>
+          `,
+        })
+      );
+
+      const zone = found("#zone");
+      const input = found("#zone input");
+
+      disabled.value = true;
+      yield* Effect.promise(nextTick);
+      expect([
+        zone.dataset.state,
+        input instanceof HTMLInputElement && input.disabled,
+      ]).toStrictEqual(["disabled", true]);
+
+      disabled.value = false;
+      yield* Effect.promise(nextTick);
+      zone.click();
+      expect(pickers()).toBe(0);
+
+      noClick.value = false;
+      yield* Effect.promise(nextTick);
+
+      const chooser = yield* choosing(["clicked.png"], 5000);
+
+      yield* browser.click(zone);
+      expect([
+        zone.getAttribute("role"),
+        yield* Fiber.join(chooser),
+      ]).toStrictEqual(["button", { multiple: true }]);
+      yield* until(() => found("#count").textContent === "1");
+
+      const ignored = pasted(zone, [png("ignored.png")]);
+
+      yield* Effect.promise(nextTick);
+      expect([
+        ignored.defaultPrevented,
+        found("#count").textContent,
+      ]).toStrictEqual([false, "1"]);
+
+      paste.value = true;
+      yield* Effect.promise(nextTick);
+      pasted(zone, [png("pasted.png")]);
+      yield* until(() => found("#count").textContent === "2");
     })
   );
 

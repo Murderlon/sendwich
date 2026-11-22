@@ -228,7 +228,13 @@ if (action === "drop") {
 } else if (action === "paste") {
   const bytes = readFileSync(paths[0] ?? "");
 
-  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await target.focus();
+
+  if (!(await target.evaluate((element) => element.contains(document.activeElement)))) {
+    await target.click({ position: { x: 3, y: 3 } });
+  }
+
+  say(`pasting into ${values.target}, active element ${await page.evaluate(() => document.activeElement?.tagName)}`);
   await page.evaluate(
     async ({ base64, type }) => {
       const blob = new Blob([Uint8Array.from(atob(base64), (char) => char.codePointAt(0) ?? 0)], { type });

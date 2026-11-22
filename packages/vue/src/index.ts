@@ -1,20 +1,22 @@
 import type { BoundUploader, Uploader } from "puppy/client";
 import type {
+  DropHandlers,
   Dropzone,
   DropzoneOptions,
   DropzoneSnapshot,
   DropzoneUploader,
+  PickHandlers,
 } from "puppy/dom";
 import { createDropzone } from "puppy/dom";
 import type { ComputedRef, MaybeRefOrGetter } from "vue";
 import {
   computed,
+  customRef,
   onBeforeUnmount,
   onMounted,
   onUnmounted,
   reactive,
   shallowRef,
-  toHandlers,
   toRef,
   toValue,
 } from "vue";
@@ -33,8 +35,25 @@ type VueArguments<Arguments extends readonly unknown[]> = {
   readonly [Index in keyof Arguments]: VueUploaderOptions<Arguments[Index]>;
 };
 
+export type VueDropzoneOptions = {
+  readonly [Key in keyof DropzoneOptions]?: MaybeRefOrGetter<
+    boolean | undefined
+  >;
+};
+
 export interface VueDropzone {
-  readonly rootProps: ComputedRef<DropzoneSnapshot["root"]>;
+  readonly rootProps: ComputedRef<
+    DropzoneSnapshot["root"] & {
+      readonly onClick: PickHandlers["click"];
+      readonly onDragenter: DropHandlers["dragenter"];
+      readonly onDragleave: DropHandlers["dragleave"];
+      readonly onDragover: DropHandlers["dragover"];
+      readonly onDrop: DropHandlers["drop"];
+      readonly onKeydown: PickHandlers["keydown"];
+      readonly onKeyup: PickHandlers["keyup"];
+      readonly onPaste: Dropzone["paste"];
+    }
+  >;
   readonly inputProps: ComputedRef<
     DropzoneSnapshot["input"] & {
       readonly onChange: Dropzone["input"]["change"];
@@ -103,33 +122,54 @@ export function useUploader<Input>(
 
 export const useDropzone = (
   uploader: DropzoneUploader,
-  options: DropzoneOptions = {}
+  options: VueDropzoneOptions = {}
 ): VueDropzone => {
-  const zone = createDropzone(uploader, options);
-  const snapshot = shallowRef(zone.getSnapshot());
-
-  const listeners = toHandlers(
-    options.noClick === true ? zone.root : { ...zone.root, ...zone.pick }
-  );
+  const zone = createDropzone(uploader, {
+    get disabled() {
+      return toValue(options.disabled) === true;
+    },
+    get noClick() {
+      return toValue(options.noClick) === true;
+    },
+    get paste() {
+      return toValue(options.paste) === true;
+    },
+    get required() {
+      return toValue(options.required) === true;
+    },
+  });
 
   let stop: (() => void) | null = null;
 
-  const sync = () => {
-    snapshot.value = zone.getSnapshot();
-  };
+  const snapshot = customRef((track, trigger) => {
+    onMounted(() => {
+      trigger();
+      stop = zone.subscribe(trigger);
+    });
 
-  onMounted(() => {
-    sync();
-    stop = zone.subscribe(sync);
+    return {
+      get: () => {
+        track();
 
-    if (options.paste === true) {
-      document.addEventListener("paste", zone.paste);
-    }
+        return zone.getSnapshot();
+      },
+      set: trigger,
+    };
   });
+
+  const handlers = {
+    onClick: zone.pick.click,
+    onDragenter: zone.root.dragenter,
+    onDragleave: zone.root.dragleave,
+    onDragover: zone.root.dragover,
+    onDrop: zone.root.drop,
+    onKeydown: zone.pick.keydown,
+    onKeyup: zone.pick.keyup,
+    onPaste: zone.paste,
+  };
 
   onBeforeUnmount(() => {
     stop?.();
-    document.removeEventListener("paste", zone.paste);
   });
 
   return {
@@ -139,6 +179,6 @@ export const useDropzone = (
     })),
     isDragging: computed(() => snapshot.value.state === "dragging"),
     open: zone.open,
-    rootProps: computed(() => ({ ...snapshot.value.root, ...listeners })),
+    rootProps: computed(() => ({ ...snapshot.value.root, ...handlers })),
   };
 };

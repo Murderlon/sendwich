@@ -35,7 +35,7 @@ $D --out "$OUT/sv-deny" --cookie signed-out=1 --target "#avatar-drop" --wait-for
 $D --out "$OUT/sv-files" --target ".drop:not(#avatar-drop)" --list ul --click-after 'button:text-is("Upload")' drop "$F/a.png" "$F/doc.pdf"
 ```
 
-Both dropzones on `/` take paste, so a pasted image lands in both. `/two` renders two uploaders. To see SSR hydration warnings, run `vite dev` instead; a production build never prints them.
+Both dropzones on `/` take paste, and a paste lands only in the zone it was made in: `paste` with `--target "#avatar-drop"` adds to the avatar and leaves the attachments list empty. `/two` renders two uploaders. To see SSR hydration warnings, run `vite dev` instead; a production build never prints them.
 
 ## Vue (Nuxt)
 

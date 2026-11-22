@@ -72,6 +72,12 @@ const all = (selector: string) => [
   ...document.querySelectorAll<HTMLElement>(selector),
 ];
 
+const targets = (count: number) => {
+  document.body.innerHTML = "<main></main>".repeat(count);
+
+  return all("main");
+};
+
 const states = () => all("li").map((item) => item.dataset.state);
 
 const pickers = () =>
@@ -79,7 +85,10 @@ const pickers = () =>
     picker.getAttribute("accept")
   );
 
-const uploadButton = () => one("body > main > button", HTMLButtonElement);
+const uploadButton = () =>
+  one("body > main > button:last-of-type", HTMLButtonElement);
+
+const browseButton = () => one(".browse", HTMLButtonElement);
 
 const until = (done: () => boolean) =>
   Effect.repeat(Effect.sleep("10 millis"), { until: done }).pipe(
@@ -97,9 +106,9 @@ const transferOf = (files: readonly File[]) => {
   return transfer;
 };
 
-const drop = (files: readonly File[]) => {
+const drag = (type: string, files: readonly File[]) => {
   one(".drop", HTMLElement).dispatchEvent(
-    new DragEvent("drop", {
+    new DragEvent(type, {
       bubbles: true,
       cancelable: true,
       dataTransfer: transferOf(files),
@@ -107,8 +116,18 @@ const drop = (files: readonly File[]) => {
   );
 };
 
-const pasteFiles = (files: readonly File[]) => {
-  document.body.dispatchEvent(
+const drop = (files: readonly File[]) => {
+  drag("drop", files);
+};
+
+const pasteFiles = (files: readonly File[], within: ParentNode = document) => {
+  const note = within.querySelector(".drop textarea");
+
+  if (note === null) {
+    throw new TypeError("The page has no zone to paste into");
+  }
+
+  note.dispatchEvent(
     new ClipboardEvent("paste", {
       bubbles: true,
       cancelable: true,
@@ -117,7 +136,24 @@ const pasteFiles = (files: readonly File[]) => {
   );
 };
 
-const mounted = (disabled = false) => {
+const pressEnter = (element: Element) => {
+  element.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "Enter",
+    })
+  );
+};
+
+const pick = (files: readonly File[]) => {
+  const picker = one('body > input[type="file"]', HTMLInputElement);
+
+  picker.files = transferOf(files).files;
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+const mounted = (disabled = false, main = target()) => {
   const props = $state({ disabled, ticketId: "T-1" });
   const exposed: AttachmentsUploader[] = [];
 
@@ -133,7 +169,7 @@ const mounted = (disabled = false) => {
         return props.ticketId;
       },
     },
-    target: target(),
+    target: main,
   });
 
   flushSync();
@@ -183,7 +219,7 @@ describe("@puppy/svelte", () => {
 
         expect(fetches).toBe(0);
         expect(body).toContain(
-          '<div class="drop"><input/> Drop files or press Enter to browse</div>'
+          '<div data-state="idle" role="button" tabindex="0" class="drop"><input accept="image/*,application/pdf" multiple="" tabindex="-1" type="file" style="border:0;clip:rect(0 0 0 0);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;white-space:nowrap;width:1px"/> Drop files or press Enter to browse <textarea aria-label="Note"></textarea></div>'
         );
 
         const warnings: unknown[][] = [];
@@ -269,7 +305,7 @@ describe("@puppy/svelte", () => {
   );
 
   it.live(
-    "adds files pasted anywhere in the document and shows the message for a refused type",
+    "adds files pasted inside the zone and shows the message for a refused type",
     () =>
       Effect.gen(function* pasteRefused() {
         const { component, uploader } = mounted();
@@ -406,6 +442,125 @@ describe("@puppy/svelte", () => {
           uploader.getSnapshot().status,
           uploader.getSnapshot().files.map((file) => file.name),
         ]).toStrictEqual([[], "uploading", ["held.png"]]);
+      })
+  );
+
+  it.live("shows the dragging text while files are dragged over the zone", () =>
+    Effect.gen(function* dragging() {
+      const { component } = mounted();
+      const root = one(".drop", HTMLElement);
+      const text = () => [root.dataset.state, root.textContent.trim()];
+      const idle = text();
+
+      drag("dragenter", [png("over.png")]);
+      flushSync();
+      const over = text();
+
+      drag("dragleave", [png("over.png")]);
+      flushSync();
+
+      expect([idle, over, text()]).toStrictEqual([
+        ["idle", "Drop files or press Enter to browse"],
+        ["dragging", "Release to add"],
+        ["idle", "Drop files or press Enter to browse"],
+      ]);
+
+      yield* browser.unmount(component);
+    })
+  );
+
+  it.live(
+    "opens a picker from a button outside the zone, and none while disabled",
+    () =>
+      Effect.gen(function* openOutside() {
+        const { component, props } = mounted(true);
+
+        browseButton().click();
+        const whileDisabled = pickers();
+
+        props.disabled = false;
+        flushSync();
+        browseButton().click();
+
+        expect([whileDisabled, pickers()]).toStrictEqual([
+          [],
+          ["image/*,application/pdf"],
+        ]);
+
+        yield* browser.unmount(component);
+      })
+  );
+
+  it.live(
+    "opens a picker on Enter on the zone and not on Enter in a field inside it",
+    () =>
+      Effect.gen(function* enterOnZone() {
+        const { component } = mounted();
+
+        pressEnter(one(".drop textarea", HTMLTextAreaElement));
+        const fromField = pickers();
+
+        pressEnter(one(".drop", HTMLElement));
+
+        expect([fromField, pickers()]).toStrictEqual([
+          [],
+          ["image/*,application/pdf"],
+        ]);
+
+        yield* browser.unmount(component);
+      })
+  );
+
+  it.live(
+    "adds the file from a picker opened before the zone was disabled and enabled again",
+    () =>
+      Effect.gen(function* pickAcrossToggle() {
+        const { component, props, uploader } = mounted();
+
+        one(".drop", HTMLElement).click();
+        props.disabled = true;
+        flushSync();
+        props.disabled = false;
+        flushSync();
+        pick([png("picked.png")]);
+        yield* until(() => uploader.files.length === 1);
+
+        expect([
+          pickers(),
+          uploader.files.map((file) => file.name),
+        ]).toStrictEqual([[], ["picked.png"]]);
+
+        yield* browser.unmount(component);
+      })
+  );
+
+  it.live(
+    "adds a file pasted inside the second of two pasting zones to the second uploader only",
+    () =>
+      Effect.gen(function* pasteIntoSecond() {
+        const [firstMain, secondMain] = targets(2);
+
+        if (firstMain === undefined || secondMain === undefined) {
+          throw new TypeError("The page has no second main");
+        }
+
+        const first = mounted(false, firstMain);
+        const second = mounted(false, secondMain);
+
+        pasteFiles([png("second.png")], secondMain);
+        yield* until(
+          () => first.uploader.files.length + second.uploader.files.length > 0
+        );
+        yield* Effect.sleep("50 millis");
+
+        expect(
+          [first.uploader, second.uploader].map((uploader) =>
+            uploader.files.map((file) => file.name)
+          )
+        ).toStrictEqual([[], ["second.png"]]);
+
+        yield* browser.unmount(first.component);
+        yield* browser.unmount(second.component);
       })
   );
 });

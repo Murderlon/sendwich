@@ -10,7 +10,6 @@ import type {
   PickHandlers,
 } from "puppy/dom";
 import {
-  useEffect,
   useInsertionEffect,
   useMemo,
   useRef,
@@ -165,9 +164,10 @@ export interface ReactDropzone {
     readonly onDragOver: DropHandlers["dragover"];
     readonly onDragLeave: DropHandlers["dragleave"];
     readonly onDrop: DropHandlers["drop"];
-    readonly onClick?: PickHandlers["click"];
-    readonly onKeyDown?: PickHandlers["keydown"];
-    readonly onKeyUp?: PickHandlers["keyup"];
+    readonly onClick: PickHandlers["click"];
+    readonly onKeyDown: PickHandlers["keydown"];
+    readonly onKeyUp: PickHandlers["keyup"];
+    readonly onPaste: Dropzone["paste"];
   };
   readonly inputProps: DropzoneSnapshot["input"] & {
     readonly onChange: Dropzone["input"]["change"];
@@ -182,7 +182,6 @@ export const useDropzone = (
 ): ReactDropzone => {
   const { add, getSnapshot, subscribe } = uploader;
   const latest = useRef(options);
-  const pasting = options.paste === true;
 
   latest.current = options;
 
@@ -196,6 +195,9 @@ export const useDropzone = (
           },
           get noClick() {
             return latest.current.noClick === true;
+          },
+          get paste() {
+            return latest.current.paste === true;
           },
           get required() {
             return latest.current.required === true;
@@ -211,36 +213,20 @@ export const useDropzone = (
     zone.getSnapshot
   );
 
-  useEffect(() => {
-    if (pasting) {
-      document.addEventListener("paste", zone.paste);
-    }
-
-    return () => {
-      document.removeEventListener("paste", zone.paste);
-    };
-  }, [pasting, zone]);
-
-  const dropProps = {
-    ...root,
-    onDragEnter: zone.root.dragenter,
-    onDragLeave: zone.root.dragleave,
-    onDragOver: zone.root.dragover,
-    onDrop: zone.root.drop,
-  };
-
   return {
     inputProps: { ...input, onChange: zone.input.change },
     isDragging: state === "dragging",
     open: zone.open,
-    rootProps:
-      options.noClick === true
-        ? dropProps
-        : {
-            ...dropProps,
-            onClick: zone.pick.click,
-            onKeyDown: zone.pick.keydown,
-            onKeyUp: zone.pick.keyup,
-          },
+    rootProps: {
+      ...root,
+      onClick: zone.pick.click,
+      onDragEnter: zone.root.dragenter,
+      onDragLeave: zone.root.dragleave,
+      onDragOver: zone.root.dragover,
+      onDrop: zone.root.drop,
+      onKeyDown: zone.pick.keydown,
+      onKeyUp: zone.pick.keyup,
+      onPaste: zone.paste,
+    },
   };
 };
