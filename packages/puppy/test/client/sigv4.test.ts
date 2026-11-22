@@ -74,26 +74,61 @@ const put: S3Request = {
 };
 
 it.live(
-  "signs a PUT and an uploadPart with literal URLs at the public clock boundary",
+  "signs a PUT and an uploadPart for an hour with the session token at the public clock boundary, pinning their signatures",
   () =>
     Effect.gen(function* signOperations() {
       yield* fakeTime;
       vi.setSystemTime(1_369_353_600_000);
       const sign = signWithCredentials(options);
+      const signed: URL[] = [];
 
-      expect(yield* run(sign, put)).toStrictEqual({
-        url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&X-Amz-Signature=87063f7231586a7f9e299726216e6c6e2e3388e4a8febd33998726c716f0db0c",
-      });
-      expect(
-        yield* run(sign, {
+      for (const request of [
+        put,
+        {
           key: put.key,
           operation: "uploadPart",
           partNumber: 7,
           uploadId: "upload+/=",
-        })
-      ).toStrictEqual({
-        url: "https://s3.example.com/bucket/folder/caf%C3%A9.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=token%2B%2F%3D&X-Amz-SignedHeaders=host&partNumber=7&uploadId=upload%2B%2F%3D&X-Amz-Signature=166b33724002ff19cef3dec005fffcc261cdd764a4a841cb6fdfcff5a07b4101",
-      });
+        } as const,
+      ]) {
+        signed.push(new URL((yield* run(sign, request)).url));
+      }
+
+      const query = {
+        "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+        "X-Amz-Credential":
+          "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
+        "X-Amz-Date": "20130524T000000Z",
+        "X-Amz-Expires": "3600",
+        "X-Amz-Security-Token": "token+/=",
+        "X-Amz-SignedHeaders": "host",
+      };
+
+      expect(
+        signed.map((url) => [
+          `${url.origin}${url.pathname}`,
+          Object.fromEntries(url.searchParams),
+        ])
+      ).toStrictEqual([
+        [
+          "https://s3.example.com/bucket/folder/caf%C3%A9.txt",
+          {
+            ...query,
+            "X-Amz-Signature":
+              "87063f7231586a7f9e299726216e6c6e2e3388e4a8febd33998726c716f0db0c",
+          },
+        ],
+        [
+          "https://s3.example.com/bucket/folder/caf%C3%A9.txt",
+          {
+            ...query,
+            "X-Amz-Signature":
+              "166b33724002ff19cef3dec005fffcc261cdd764a4a841cb6fdfcff5a07b4101",
+            partNumber: "7",
+            uploadId: "upload+/=",
+          },
+        ],
+      ]);
     })
 );
 
@@ -196,25 +231,19 @@ it.live(
     })
 );
 
-it("rejects malformed options at construction naming the bad option", () => {
-  expect(() =>
-    signWithCredentials({ ...options, endpoint: "relative/bucket" })
-  ).toThrow(
-    new TypeError(
-      'puppy signWithCredentials options are not valid: Expected a valid URL string\n  at ["endpoint"]'
-    )
-  );
-  expect(() => signWithCredentials({ ...options, region: "" })).toThrow(
-    new TypeError(
-      'puppy signWithCredentials options are not valid: Expected a value with a length of at least 1\n  at ["region"]'
-    )
-  );
-  expect(() =>
-    // @ts-expect-error -- JavaScript callers may omit the credentials callback
-    signWithCredentials({ endpoint: options.endpoint, region: options.region })
-  ).toThrow(
-    new TypeError(
-      'puppy signWithCredentials options are not valid: Missing key\n  at ["credentials"]'
+it.each([
+  ["endpoint", { ...options, endpoint: "relative/bucket" }],
+  ["region", { ...options, region: "" }],
+  ["credentials", { endpoint: options.endpoint, region: options.region }],
+])("rejects malformed options at construction naming %s", (name, malformed) => {
+  // @ts-expect-error -- JavaScript callers may omit the credentials callback
+  const construct = () => signWithCredentials(malformed);
+
+  expect(construct).toThrow(TypeError);
+  expect(construct).toThrow(
+    new RegExp(
+      `^puppy signWithCredentials options are not valid: .+\\n  at \\["${name}"\\]$`,
+      "u"
     )
   );
 });

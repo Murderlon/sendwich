@@ -1,4 +1,4 @@
-import type { Authorization, VerifiedUpload } from "puppy/server";
+import type { Authorization } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { vi } from "vitest";
 
@@ -35,18 +35,13 @@ export const routeOptions = <Meta = undefined>(
 export const routeFor = (authorize: () => Authorization) =>
   s3Handler(routeOptions(authorize));
 
-export const confirmingRoute = (saved: VerifiedUpload[]) =>
-  s3Handler({
-    ...routeOptions(() => ({
-      key: (file) => `avatars/user-1/${file.name}`,
-      owner: "user-1",
-    })),
-    onUploaded: ({ object, owner }) => {
-      saved.push(object);
-
-      return { avatar: `${owner}:${object.key}` };
-    },
-  });
+export const confirmingRoute = s3Handler({
+  ...routeOptions(() => ({
+    key: (file) => `avatars/user-1/${file.name}`,
+    owner: "user-1",
+  })),
+  onUploaded: ({ object, owner }) => ({ avatar: `${owner}:${object.key}` }),
+});
 
 export const s3Answer = (request: Request, url: URL) => {
   if (url.searchParams.has("uploads")) {

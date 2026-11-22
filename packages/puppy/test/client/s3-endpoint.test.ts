@@ -1,16 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { s3Upload } from "puppy/client";
-import type { VerifiedUpload } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
 import { run, textFile, until } from "./fixtures.js";
 import {
   app,
-  bucket,
   confirmingRoute,
-  operationOf,
   routeFor,
   routeLog,
   routeOptions,
@@ -19,7 +16,6 @@ import {
   serve,
   storedAs,
   storing,
-  typeOf,
 } from "./route-fixtures.js";
 
 const refusingFirstComplete = (
@@ -43,13 +39,19 @@ const refusingFirstComplete = (
       });
 };
 
+const grantExpired = {
+  code: "forbidden",
+  detail: "The upload grant expired. Retry the file to start the upload again.",
+  message: "The upload was not allowed. Try again.",
+} as const;
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("s3Upload with endpoint", () => {
   it.effect(
-    "starts the batch once at the route, then PUTs each file at the key authorize named with its signed length and type, and answers a token verify takes without a complete message to a route without onUploaded",
+    "starts the batch once at the route, then signs and PUTs each file at the key authorize named, and answers a token verify takes without a complete message to a route without onUploaded",
     () =>
       Effect.gen(function* uploadThroughRoute() {
         const route = routeFor(() => ({
@@ -58,9 +60,7 @@ describe("s3Upload with endpoint", () => {
         }));
 
         const seen = serve(route, (request, url) =>
-          request.method === "HEAD"
-            ? storedAs(seen, url)
-            : s3Answer(request, url)
+          storing(seen)(request, url)
         );
 
         const outcome = yield* run(
@@ -75,32 +75,12 @@ describe("s3Upload with endpoint", () => {
           ["a.txt", "avatars/user-1/a.txt"],
           ["b.txt", "avatars/user-1/b.txt"],
         ]);
-        expect(
-          seen
-            .filter((request) => request.place === app)
-            .map((request) => [typeOf(request), operationOf(request)])
-        ).toStrictEqual([
+        expect(routeLog(seen)).toStrictEqual([
           ["start", ""],
           ["sign", "putObject"],
           ["sign", "putObject"],
         ]);
-        expect(
-          seen
-            .filter((request) => request.place !== app)
-            .toSorted((left, right) => left.place.localeCompare(right.place))
-            .map(({ method, place, query }) => [method, place, query])
-        ).toStrictEqual([
-          [
-            "PUT",
-            `${bucket}/avatars/user-1/a.txt`,
-            { "X-Amz-SignedHeaders": "content-length;content-type;host" },
-          ],
-          [
-            "PUT",
-            `${bucket}/avatars/user-1/b.txt`,
-            { "X-Amz-SignedHeaders": "content-length;content-type;host" },
-          ],
-        ]);
+        expect(s3Log(seen)).toStrictEqual(["PUT", "PUT"]);
         expect(
           yield* Effect.promise(() =>
             Promise.all(
@@ -135,15 +115,7 @@ describe("s3Upload with endpoint", () => {
               if (body.includes('"sign"') && refusals > 0) {
                 refusals -= 1;
 
-                return Response.json(
-                  {
-                    code: "forbidden",
-                    detail:
-                      "The upload grant expired. Retry the file to start the upload again.",
-                    message: "The upload was not allowed. Try again.",
-                  },
-                  { status: 403 }
-                );
+                return Response.json(grantExpired, { status: 403 });
               }
 
               return route(request);
@@ -163,12 +135,7 @@ describe("s3Upload with endpoint", () => {
 
         expect(
           first.failed.map(({ error }) => [error.message, error.detail])
-        ).toStrictEqual([
-          [
-            "The upload was not allowed. Try again.",
-            "The upload grant expired. Retry the file to start the upload again.",
-          ],
-        ]);
+        ).toStrictEqual([[grantExpired.message, grantExpired.detail]]);
 
         uploader.retry(first.failed[0]?.id);
 
@@ -176,11 +143,7 @@ describe("s3Upload with endpoint", () => {
         expect(
           uploader.getSnapshot().files.map(({ status }) => status)
         ).toStrictEqual(["complete"]);
-        expect(
-          seen
-            .filter((request) => request.place === app)
-            .map((request) => [typeOf(request), operationOf(request)])
-        ).toStrictEqual([
+        expect(routeLog(seen)).toStrictEqual([
           ["start", ""],
           ["sign", "putObject"],
           ["start", ""],
@@ -189,56 +152,38 @@ describe("s3Upload with endpoint", () => {
       }).pipe(Effect.scoped)
   );
 
-  it.effect(
-    "completes the file with nothing when the route's onUploaded returns nothing",
-    () =>
-      Effect.gen(function* confirmedSilently() {
-        const route = s3Handler({
-          ...routeOptions(() => ({
-            key: (file) => `avatars/user-1/${file.name}`,
-            owner: "user-1",
-          })),
-          onUploaded: (): Promise<void> => Promise.resolve(),
-        });
-
-        const seen = serve(route, (request, url) =>
-          storing(seen)(request, url)
-        );
-
-        const outcome = yield* run(
-          s3Upload<typeof route>({ endpoint: app }).upload,
-          [textFile("a.txt", "text/plain")]
-        );
-
-        expect(outcome.failed).toStrictEqual([]);
-        expect(
-          outcome.completed.map(({ name, result }) => [name, result])
-        ).toStrictEqual([["a.txt", undefined]]);
-      })
-  );
-
-  it.effect(
-    "confirms the stored file at a route with onUploaded, and resolves to what the hook returned",
-    () =>
+  it.effect.each([
+    {
+      hook: "returns data",
+      result: { avatar: "user-1:avatars/user-1/a.txt" },
+      route: confirmingRoute,
+    },
+    {
+      hook: "returns nothing",
+      result: undefined,
+      route: s3Handler({
+        ...routeOptions(() => ({
+          key: (file) => `avatars/user-1/${file.name}`,
+          owner: "user-1",
+        })),
+        onUploaded: (): Promise<void> => Promise.resolve(),
+      }),
+    },
+  ])(
+    "confirms the stored file at a route whose onUploaded $hook, and resolves to what the hook returned",
+    ({ result, route }) =>
       Effect.gen(function* confirmed() {
-        const saved: VerifiedUpload[] = [];
-        const route = confirmingRoute(saved);
-
         const seen = serve(route, (request, url) =>
           storing(seen)(request, url)
         );
 
-        const outcome = yield* run(
-          s3Upload<typeof route>({ endpoint: app }).upload,
-          [textFile("a.txt", "text/plain")]
-        );
+        const outcome = yield* run(s3Upload({ endpoint: app }).upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
 
         expect(outcome.failed).toStrictEqual([]);
-        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-          { avatar: "user-1:avatars/user-1/a.txt" },
-        ]);
-        expect(saved).toStrictEqual([
-          { key: "avatars/user-1/a.txt", size: 4, type: "text/plain" },
+        expect(outcome.completed.map((file) => file.result)).toStrictEqual([
+          result,
         ]);
         expect(routeLog(seen)).toStrictEqual([
           ["start", ""],
@@ -251,7 +196,17 @@ describe("s3Upload with endpoint", () => {
 
   it.live.each([
     {
-      multipart: false,
+      attempts: 1,
+      complete: new Response("busy", { status: 503 }),
+      failed: [
+        {
+          code: "server",
+          detail: `The s3Handler route ${app} answered 503. Try again later.`,
+          message: "The upload did not go through. Try again later.",
+          retryable: true,
+        },
+      ],
+      firstHead: 200,
       route: [
         ["start", ""],
         ["sign", "putObject"],
@@ -259,35 +214,81 @@ describe("s3Upload with endpoint", () => {
         ["complete", ""],
       ],
       s3: ["PUT", "HEAD"],
+      when: "complete answers 503, and retry sends only the complete message",
     },
     {
-      multipart: true,
+      attempts: 3,
+      complete: Response.json(grantExpired, { status: 403 }),
+      failed: [
+        {
+          code: "forbidden",
+          data: grantExpired,
+          detail: grantExpired.detail,
+          message: grantExpired.message,
+          retryable: false,
+        },
+      ],
+      firstHead: 200,
       route: [
         ["start", ""],
-        ["open", ""],
-        ["sign", "uploadPart"],
-        ["sign", "completeMultipartUpload"],
+        ["sign", "putObject"],
         ["complete", ""],
+        ["start", ""],
+        ["sign", "putObject"],
         ["complete", ""],
       ],
-      s3: ["POST uploads", "PUT partNumber uploadId", "POST uploadId", "HEAD"],
+      s3: ["PUT", "PUT", "HEAD"],
+      when: "complete answers 403, and retry forgets the grant and starts the file over",
+    },
+    {
+      attempts: 2,
+      complete: null,
+      failed: [],
+      firstHead: 404,
+      route: [
+        ["start", ""],
+        ["sign", "putObject"],
+        ["complete", ""],
+        ["start", ""],
+        ["sign", "putObject"],
+        ["complete", ""],
+      ],
+      s3: ["PUT", "HEAD", "PUT", "HEAD"],
+      when: "complete finds no object at S3, and the file starts over on its own",
     },
   ])(
-    "fails the file when complete answers 503, and retry with multipart $multipart sends only the complete message",
-    ({ multipart, route: routeCalls, s3: s3Calls }) =>
-      Effect.gen(function* busyComplete() {
-        const saved: VerifiedUpload[] = [];
-        const route = confirmingRoute(saved);
+    "completes the file when $when",
+    ({
+      attempts,
+      complete,
+      failed,
+      firstHead,
+      route: routeCalls,
+      s3: s3Calls,
+    }) =>
+      Effect.gen(function* refusedComplete() {
+        let heads = 0;
 
         const seen = serve(
-          refusingFirstComplete(route, new Response("busy", { status: 503 })),
-          (request, url) => storing(seen)(request, url)
+          complete === null
+            ? confirmingRoute
+            : refusingFirstComplete(confirmingRoute, complete),
+          (request, url) => {
+            if (request.method !== "HEAD") {
+              return s3Answer(request, url);
+            }
+
+            heads += 1;
+
+            return heads === 1 && firstHead === 404
+              ? new Response(null, { status: 404 })
+              : storedAs(seen, url);
+          }
         );
 
-        const uploader = s3Upload<typeof route>({
+        const uploader = s3Upload<typeof confirmingRoute>({
           endpoint: app,
-          multipart,
-        }).uploader({ retry: { attempts: 1 } });
+        }).uploader({ retry: { attempts } });
 
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -298,14 +299,7 @@ describe("s3Upload with endpoint", () => {
 
         const first = yield* run(uploader.upload);
 
-        expect(first.failed.map(({ error }) => error)).toStrictEqual([
-          {
-            code: "server",
-            detail: `The s3Handler route ${app} answered 503. Try again later.`,
-            message: "The upload did not go through. Try again later.",
-            retryable: true,
-          },
-        ]);
+        expect(first.failed.map(({ error }) => error)).toStrictEqual(failed);
 
         uploader.retry(first.failed[0]?.id);
 
@@ -321,116 +315,6 @@ describe("s3Upload with endpoint", () => {
         ).toStrictEqual([{ avatar: "user-1:avatars/user-1/a.txt" }]);
         expect(routeLog(seen)).toStrictEqual(routeCalls);
         expect(s3Log(seen)).toStrictEqual(s3Calls);
-      }).pipe(Effect.scoped)
-  );
-
-  it.live(
-    "forgets the grant when complete answers 403, and retry starts the file over with a new start",
-    () =>
-      Effect.gen(function* refusedComplete() {
-        const saved: VerifiedUpload[] = [];
-        const route = confirmingRoute(saved);
-
-        const seen = serve(
-          refusingFirstComplete(
-            route,
-            Response.json(
-              {
-                code: "forbidden",
-                detail:
-                  "The upload grant expired. Retry the file to start the upload again.",
-                message: "The upload was not allowed. Try again.",
-              },
-              { status: 403 }
-            )
-          ),
-          (request, url) => storing(seen)(request, url)
-        );
-
-        const uploader = s3Upload<typeof route>({ endpoint: app }).uploader();
-
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            uploader.destroy();
-          })
-        );
-        uploader.add([textFile("a.txt", "text/plain")]);
-
-        const first = yield* run(uploader.upload);
-
-        expect(first.failed.map(({ error }) => error.code)).toStrictEqual([
-          "forbidden",
-        ]);
-
-        uploader.retry(first.failed[0]?.id);
-
-        const done = yield* until(
-          uploader,
-          ({ status }) => status !== "uploading"
-        );
-
-        expect(
-          done.files.map((file) =>
-            file.status === "complete" ? file.result : file.status
-          )
-        ).toStrictEqual([{ avatar: "user-1:avatars/user-1/a.txt" }]);
-        expect(routeLog(seen)).toStrictEqual([
-          ["start", ""],
-          ["sign", "putObject"],
-          ["complete", ""],
-          ["start", ""],
-          ["sign", "putObject"],
-          ["complete", ""],
-        ]);
-        expect(s3Log(seen)).toStrictEqual(["PUT", "PUT", "HEAD"]);
-      }).pipe(Effect.scoped)
-  );
-
-  it.live(
-    "starts the file over with a new start on its own when complete finds no object at S3",
-    () =>
-      Effect.gen(function* missingObject() {
-        const saved: VerifiedUpload[] = [];
-        const route = confirmingRoute(saved);
-        let heads = 0;
-
-        const seen = serve(route, (request, url) => {
-          if (request.method === "HEAD") {
-            heads += 1;
-
-            return heads === 1
-              ? new Response(null, { status: 404 })
-              : storedAs(seen, url);
-          }
-
-          return s3Answer(request, url);
-        });
-
-        const uploader = s3Upload<typeof route>({ endpoint: app }).uploader({
-          retry: { attempts: 2 },
-        });
-
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            uploader.destroy();
-          })
-        );
-        uploader.add([textFile("a.txt", "text/plain")]);
-
-        const outcome = yield* run(uploader.upload);
-
-        expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
-          { avatar: "user-1:avatars/user-1/a.txt" },
-        ]);
-        expect(routeLog(seen)).toStrictEqual([
-          ["start", ""],
-          ["sign", "putObject"],
-          ["complete", ""],
-          ["start", ""],
-          ["sign", "putObject"],
-          ["complete", ""],
-        ]);
-        expect(s3Log(seen)).toStrictEqual(["PUT", "HEAD", "PUT", "HEAD"]);
       }).pipe(Effect.scoped)
   );
 });

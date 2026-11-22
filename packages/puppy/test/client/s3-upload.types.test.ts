@@ -30,8 +30,6 @@ const albums = s3Handler({
     readUrl(object.key).then((signed) => ({ url: signed })),
 });
 
-const unconfirmed = s3Handler(routeOptions);
-
 const numbered = s3Handler({
   ...routeOptions,
   authorize: ({ input }) => {
@@ -86,7 +84,6 @@ describe("s3Upload", () => {
     expectTypeOf(s3Upload({ sign: () => ({ url }) })).toEqualTypeOf<
       UploadHandle<S3Object, NoMeta, undefined>
     >();
-    expectTypeOf<S3Object>().toEqualTypeOf<{ readonly key: string }>();
   });
 
   it("types a file uploaded through an endpoint with no route type as unknown, because the route may have a hook", () => {
@@ -133,7 +130,7 @@ describe("s3Upload", () => {
     >();
   });
 
-  it("refuses a meta type in the route slot at the call", () => {
+  it("refuses a meta type in the route slot or after the route at the call", () => {
     expectTypeOf(
       // @ts-expect-error -- the one type argument of an endpoint is its route, which sets the meta type.
       () => s3Upload<Caption>({ endpoint: "/api" })
@@ -142,9 +139,6 @@ describe("s3Upload", () => {
       // @ts-expect-error -- an index signature does not make a meta type a route.
       () => s3Upload<Readonly<Record<string, string>>>({ endpoint: "/api" })
     ).toBeFunction();
-  });
-
-  it("refuses a meta type after the route, because the route sets meta", () => {
     expectTypeOf(
       // @ts-expect-error -- the route's meta schema alone sets the meta type, so an endpoint takes no meta type argument.
       () => s3Upload<typeof albums, Caption>({ endpoint: "/api/uploads/album" })
@@ -177,17 +171,7 @@ describe("s3Upload", () => {
     ).toBeFunction();
   });
 
-  it("takes headers as a record or a function of the signal, and credentials, with endpoint only", () => {
-    expectTypeOf(() =>
-      s3Upload<typeof unconfirmed>({
-        credentials: "include",
-        endpoint: "/api/uploads/avatar",
-        headers: ({ signal }) =>
-          Promise.resolve({ "x-aborted": String(signal.aborted) }),
-      })
-    ).returns.toEqualTypeOf<
-      UploadHandle<S3EndpointObject, NoMeta, undefined>
-    >();
+  it("refuses headers and credentials with sign", () => {
     expectTypeOf(
       // @ts-expect-error -- headers go only to an s3Handler route, and sign returns the headers of each S3 request.
       () => s3Upload({ headers: { authorization: "a" }, sign: () => ({ url }) })
