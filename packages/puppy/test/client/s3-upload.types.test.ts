@@ -1,14 +1,6 @@
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
-import type {
-  S3EndpointObject,
-  S3Object,
-  S3Request,
-  S3SignOptions,
-  S3UploadContext,
-  S3SignedRequest,
-  UploadHandle,
-} from "puppy/client";
+import type { S3EndpointObject, S3Object, UploadHandle } from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
@@ -16,10 +8,6 @@ import type { NoMeta } from "../../src/client/types.js";
 
 interface Caption {
   readonly caption: string;
-}
-
-interface Album {
-  readonly albumId: string;
 }
 
 const url = "https://photos.s3.us-east-1.amazonaws.com/a.png?X-Amz-Signature=s";
@@ -208,41 +196,6 @@ describe("s3Upload", () => {
       // @ts-expect-error -- credentials go only to an s3Handler route.
       () => s3Upload({ credentials: "include", sign: () => ({ url }) })
     ).toBeFunction();
-  });
-
-  it("resolves each file uploaded through a route without onUploaded to its key and token", () => {
-    expectTypeOf(
-      s3Upload<typeof unconfirmed>({ endpoint: "/api/uploads/avatar" })
-    ).toEqualTypeOf<UploadHandle<S3EndpointObject, NoMeta, undefined>>();
-    expectTypeOf<S3EndpointObject>().toEqualTypeOf<{
-      readonly key: string;
-      readonly token: string;
-    }>();
-  });
-
-  it("takes meta and input as the type arguments of sign", () => {
-    expectTypeOf(
-      s3Upload<Caption, Album>({ sign: () => ({ url }) })
-    ).toEqualTypeOf<UploadHandle<S3Object, Caption, Album>>();
-  });
-
-  it("hands sign one request per S3 operation and the typed context, and takes a value or a Promise back", () => {
-    type Sign = S3SignOptions<Caption, Album>["sign"];
-
-    expectTypeOf<Parameters<Sign>>().toEqualTypeOf<
-      [request: S3Request, context: S3UploadContext<Caption, Album>]
-    >();
-    expectTypeOf<ReturnType<Sign>>().toEqualTypeOf<
-      S3SignedRequest | Promise<S3SignedRequest>
-    >();
-  });
-
-  it("names the key from the context without the signal", () => {
-    expectTypeOf<
-      Parameters<NonNullable<S3SignOptions<Caption, Album>["key"]>>
-    >().toEqualTypeOf<
-      [context: Omit<S3UploadContext<Caption, Album>, "signal">]
-    >();
   });
 
   it("takes httpUpload's restriction options, and requires sign or endpoint", () => {

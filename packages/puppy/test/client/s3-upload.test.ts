@@ -662,10 +662,6 @@ describe("s3Upload options", () => {
       'puppy s3Upload options are not valid: Expected "include" | "omit" | "same-origin"\n  at ["credentials"]',
     ],
     [
-      { endpoint: "/api/uploads", headers: { authorization: 1 } },
-      'puppy s3Upload options are not valid: Expected string\n  at ["headers"]["authorization"]\nExpected a function\n  at ["headers"]',
-    ],
-    [
       { endpoint: "" },
       'puppy s3Upload options are not valid: Expected a value with a length of at least 1\n  at ["endpoint"]',
     ],

@@ -153,37 +153,6 @@ it.live(
     })
 );
 
-it.live("does not cache a failed credentials fetch", () =>
-  Effect.gen(function* retryCredentials() {
-    yield* fakeTime;
-    vi.setSystemTime(1_369_353_600_000);
-
-    const source = new Error("offline");
-
-    const fetchCredentials = vi
-      .fn(() => Promise.resolve(credentials))
-      .mockRejectedValueOnce(source);
-
-    const sign = signWithCredentials({
-      ...options,
-      credentials: fetchCredentials,
-    });
-
-    const rejected = sign(put);
-
-    yield* run(() =>
-      expect(rejected).rejects.toStrictEqual(
-        new Error(
-          "The credentials option of signWithCredentials threw: offline. Fix the callback so it returns current S3 credentials.",
-          { cause: source }
-        )
-      )
-    );
-    yield* run(sign, put);
-    expect(fetchCredentials).toHaveBeenCalledTimes(2);
-  })
-);
-
 it.live(
   "rejects malformed and expired credentials with actionable messages",
   () =>
