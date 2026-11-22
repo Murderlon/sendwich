@@ -110,6 +110,11 @@ const signedRequest = Schema.Struct({
   url: Schema.URLFromString,
 });
 
+const signAnswer = Schema.Union([
+  Schema.Struct({ deny: Schema.String }),
+  signedRequest,
+]);
+
 const phraseOf = (request: S3Request) => {
   const { method, query } = requestOf(request);
   const names = Object.keys(query);
@@ -548,9 +553,25 @@ export function s3Upload<Meta, Input>(
       (signal) => sign(request, { ...context, signal }),
       signProblem(request),
       [
-        signedRequest,
-        "it did not return an object with an absolute url and string header values",
+        signAnswer,
+        "it did not return an object with an absolute url and string header values, or { deny } with the message to show",
       ]
+    ).pipe(
+      Effect.flatMap((answer) =>
+        "deny" in answer
+          ? Effect.fail(
+              failure(
+                {
+                  code: "forbidden",
+                  data: answer,
+                  detail: `The sign option of s3Upload denied ${request.operation} of "${request.key}": it returned { deny }, so puppy/client showed its text. Return { url, headers } to let the file upload.`,
+                  retryable: false,
+                },
+                answer.deny
+              )
+            )
+          : Effect.succeed(answer)
+      )
     );
   };
 

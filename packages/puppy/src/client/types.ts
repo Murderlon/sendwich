@@ -336,7 +336,7 @@ export interface S3SignOptions<Meta, Input> extends S3UploadCommon {
   readonly sign: (
     request: S3Request,
     context: S3UploadContext<Meta, Input>
-  ) => MaybePromise<S3SignedRequest>;
+  ) => MaybePromise<S3SignedRequest | { readonly deny: string }>;
   readonly key?: (
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;

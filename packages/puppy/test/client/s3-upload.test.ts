@@ -394,6 +394,54 @@ const credentialedUrlProblem: unknown = expect.stringMatching(
 );
 
 describe("s3Upload's callbacks", () => {
+  it.effect(
+    "fails the file as forbidden with the text sign denies with, without retrying, and sends nothing to S3",
+    () =>
+      Effect.gen(function* signDenied() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+
+        const sign = vi.fn((request: S3Request) =>
+          request.key.startsWith("notes/b")
+            ? { deny: "Your plan stores at most one note." }
+            : presigned(request)
+        );
+
+        const outcome = yield* run(
+          s3Upload({ key: ({ file }) => `notes/${file.name}`, sign }).upload,
+          [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")]
+        );
+
+        expect([
+          outcome.completed.map(({ name }) => name),
+          outcome.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error,
+          ]),
+          sign.mock.calls.length,
+          seen.map(({ url }) => new URL(url).pathname),
+        ]).toStrictEqual([
+          ["a.txt"],
+          [
+            [
+              "b.txt",
+              1,
+              {
+                code: "forbidden",
+                data: { deny: "Your plan stores at most one note." },
+                detail:
+                  'The sign option of s3Upload denied putObject of "notes/b.txt": it returned { deny }, so puppy/client showed its text. Return { url, headers } to let the file upload.',
+                message: "Your plan stores at most one note.",
+                retryable: false,
+              },
+            ],
+          ],
+          2,
+          ["/notes/a.txt"],
+        ]);
+      })
+  );
+
   it.effect.each([
     {
       answer: "throws",
@@ -406,7 +454,7 @@ describe("s3Upload's callbacks", () => {
     {
       answer: "returns a relative url",
       detail: signProblem(
-        "it did not return an object with an absolute url and string header values"
+        "it did not return an object with an absolute url and string header values, or { deny } with the message to show"
       ),
       key: noteKey,
       sign: () => ({ url: "/notes/a.txt" }),

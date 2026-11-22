@@ -163,6 +163,14 @@ const s3Cases = [
     ),
   ],
   [
+    "sign denied the request",
+    failing(
+      s3Upload({
+        sign: () => ({ deny: "You cannot add more notes." }),
+      })
+    ),
+  ],
+  [
     "key answered an empty key",
     failing(s3Upload({ key: () => "", sign: presignedFor })),
   ],
@@ -606,6 +614,7 @@ const expectedCodes = [
   ["S3 never answered", "network"],
   ["sign answered a url with a user name", "server"],
   ["sign threw", "server"],
+  ["sign denied the request", "forbidden"],
   ["key answered an empty key", "server"],
   ["key named two files one key", "bad_input"],
   ["multipart answered no boolean", "server"],
