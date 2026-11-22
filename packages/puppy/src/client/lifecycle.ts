@@ -170,7 +170,7 @@ const baseOf = <Done, Meta>({
 });
 
 const rejectionOf = (
-  restrictions: Restrictions,
+  { accept }: Restrictions,
   messages: Messages,
   { file, id }: Pick<Incoming<unknown>, "file" | "id">,
   rejection: FileRejection
@@ -188,7 +188,7 @@ const rejectionOf = (
   }
 
   const type = {
-    accept: restrictions.accept,
+    accept,
     file,
     id,
     reason: "type" as const,
@@ -196,6 +196,32 @@ const rejectionOf = (
 
   return { ...type, message: messages.type(type) };
 };
+
+const checked = (
+  checks: readonly Restrictions[],
+  messages: Messages,
+  entry: Pick<Incoming<unknown>, "file" | "id">
+): Result.Result<void, Rejection> => {
+  for (const restrictions of checks) {
+    const result = restrictions.check(entry.file);
+
+    if (Result.isFailure(result)) {
+      return Result.fail(
+        rejectionOf(restrictions, messages, entry, result.failure)
+      );
+    }
+  }
+
+  return Result.void;
+};
+
+export interface Admission {
+  readonly checks: readonly Restrictions[];
+  readonly maxFiles: number | null;
+  readonly messages: Messages;
+  readonly status: "idle" | "preparing";
+  readonly bound: boolean;
+}
 
 const edit = <Done, Meta>(
   state: State<Done, Meta>,
@@ -226,12 +252,9 @@ const moveTo =
 
 export const admit = <Done, Meta>(
   state: State<Done, Meta>,
-  restrictions: Restrictions,
-  messages: Messages,
+  { bound, checks, messages, status, ...admission }: Admission,
   incoming: readonly Incoming<Meta>[],
-  saved: readonly CompletedFile<Done, Meta>[],
-  status: "idle" | "preparing",
-  bound: boolean
+  saved: readonly CompletedFile<Done, Meta>[]
 ): State<Done, Meta> => {
   const fresh = unseen(state, saved);
 
@@ -239,12 +262,10 @@ export const admit = <Done, Meta>(
     return state;
   }
 
-  const maxFiles = restrictions.maxFiles ?? Number.POSITIVE_INFINITY;
+  const maxFiles = admission.maxFiles ?? Number.POSITIVE_INFINITY;
 
   const [passed, refused] = Array.partition(incoming, (entry) =>
-    Result.mapError(restrictions.check(entry.file), (rejection) =>
-      rejectionOf(restrictions, messages, entry, rejection)
-    ).pipe(Result.map(() => entry))
+    checked(checks, messages, entry).pipe(Result.map(() => entry))
   );
 
   const slots =
@@ -317,14 +338,11 @@ export const prepared = <Done, Meta>(
     {
       onNone: () => state,
       onSome: (target) =>
-        Result.match(restrictions.check(file), {
+        Result.match(checked([restrictions], messages, { file, id }), {
           onFailure: (rejection) => ({
             ...state,
             files: state.files.filter((tracked) => tracked !== target),
-            rejections: [
-              ...state.rejections,
-              rejectionOf(restrictions, messages, { file, id }, rejection),
-            ],
+            rejections: [...state.rejections, rejection],
           }),
           onSuccess: () =>
             edit(

@@ -3,7 +3,8 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { acceptList } from "#protocol";
+import { acceptList, sizeBytes } from "#protocol";
+import type { Size } from "#protocol";
 
 import { abandon, addedOf } from "./lifecycle.js";
 import { atLeastOne } from "./shared.js";
@@ -38,7 +39,10 @@ interface UploaderSettings<Done, Meta, Input> {
   readonly retry?: { readonly attempts?: number };
   readonly transform?: Transform | readonly Transform[];
   readonly preview?: PreviewOption;
-  readonly sourceAccept?: readonly string[];
+  readonly source?: {
+    readonly accept?: readonly string[];
+    readonly maxSize?: Size;
+  };
   readonly meta?: (file: File) => Meta;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
@@ -77,7 +81,12 @@ const decodeLimits = Schema.decodeUnknownResult(
     retry: Schema.optional(
       Schema.Struct({ attempts: Schema.optional(atLeastOne) })
     ),
-    sourceAccept: Schema.optional(acceptList),
+    source: Schema.optional(
+      Schema.Struct({
+        accept: Schema.optionalKey(acceptList),
+        maxSize: Schema.optionalKey(sizeBytes),
+      })
+    ),
   })
 );
 
@@ -86,12 +95,10 @@ const limits = (
   defaultAttempts: number,
   given: Pick<
     UploaderSettings<unknown, unknown, unknown>,
-    "concurrency" | "preview" | "retry" | "sourceAccept"
+    "concurrency" | "preview" | "retry" | "source"
   >
 ) => {
-  const { concurrency, preview, retry, sourceAccept } = decodeLimits(
-    given
-  ).pipe(
+  const { concurrency, preview, retry, source } = decodeLimits(given).pipe(
     Result.getOrThrowWith(
       (issue) =>
         new TypeError(`puppy ${call} options are not valid: ${issue.message}`)
@@ -102,7 +109,7 @@ const limits = (
     attempts: retry?.attempts ?? defaultAttempts,
     concurrency: concurrency ?? 3,
     preview: preview ?? false,
-    sourceAccept,
+    source,
   };
 };
 
@@ -185,7 +192,7 @@ export const looseHandle = <Done, Meta, Input>({
       ).pipe(Effect.orDie)
     ),
   uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
-    const { attempts, concurrency, preview, sourceAccept } = limits(
+    const { attempts, concurrency, preview, source } = limits(
       "uploader",
       defaultAttempts,
       uploader
@@ -203,7 +210,7 @@ export const looseHandle = <Done, Meta, Input>({
       onBeforeUpload: uploader.onBeforeUpload,
       onFileComplete: uploader.onFileComplete,
       preview,
-      sourceAccept,
+      source,
       strategy,
       transforms:
         uploader.transform === undefined ? [] : [uploader.transform].flat(),

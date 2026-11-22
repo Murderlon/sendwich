@@ -235,26 +235,48 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "checks a new file against sourceAccept and the transform's output against accept, and offers sourceAccept to the picker",
+    "checks a picked file against source before its transform runs and the transform's output against accept and maxSize, and offers source.accept to the picker",
     () =>
       Effect.gen(function* convertOnAdd() {
         const backend = receiver();
+        const transformed: string[] = [];
         const pdf = new File([png], "notes.pdf", { type: "application/pdf" });
         const heic = new File([jpeg], "photo.heic", { type: "image/heic" });
         const tiff = new File([jpeg], "scan.tiff", { type: "image/tiff" });
 
-        const uploader = gallery().uploader({
-          sourceAccept: ["image/heic", "image/tiff"],
-          transform: (file) =>
-            file.type === "image/heic"
-              ? new Blob([png], { type: "image/png" })
-              : file,
+        const huge = new File([new Uint8Array(5000)], "huge.heic", {
+          type: "image/heic",
         });
 
-        uploader.add([pdf, heic, tiff]);
+        const grown = new File([jpeg], "grown.heic", { type: "image/heic" });
+
+        const uploader = gallery().uploader({
+          source: { accept: ["image/heic", "image/tiff"], maxSize: "4KB" },
+          transform: (file) => {
+            transformed.push(file.name);
+
+            if (file.name === "grown.heic") {
+              return new Blob([new Uint8Array(2000)], { type: "image/png" });
+            }
+
+            return file.type === "image/heic"
+              ? new Blob([png], { type: "image/png" })
+              : file;
+          },
+        });
+
+        uploader.add([pdf, heic, huge, tiff, grown]);
 
         const result = yield* run(uploader.upload);
         const { accept, rejections } = uploader.getSnapshot();
+
+        const grownPng: unknown = expect.objectContaining({
+          name: "grown.png",
+        });
+
+        const untransformed = gallery().uploader({ source: { maxSize: 10 } });
+
+        untransformed.add([pngFile("tiny.png")]);
 
         expect([
           accept,
@@ -270,6 +292,14 @@ describe("httpUpload(...).uploader", () => {
             reason: "type",
           },
           {
+            file: huge,
+            id: fileId,
+            maxSize: 4000,
+            message: "huge.heic is too big. Pick a photo under 4 KB.",
+            reason: "size",
+            size: 5000,
+          },
+          {
             accept: ["image/png"],
             file: tiff,
             id: fileId,
@@ -277,6 +307,26 @@ describe("httpUpload(...).uploader", () => {
               "scan.tiff is not an accepted type. Accepted types: image/png.",
             reason: "type",
           },
+          {
+            file: grownPng,
+            id: fileId,
+            maxSize: 1000,
+            message: "grown.png is too big. Pick a photo under 1 KB.",
+            reason: "size",
+            size: 2000,
+          },
+        ]);
+        expect(transformed).toStrictEqual([
+          "photo.heic",
+          "scan.tiff",
+          "grown.heic",
+        ]);
+        expect(
+          untransformed
+            .getSnapshot()
+            .rejections.map(({ message, reason }) => [reason, message])
+        ).toStrictEqual([
+          ["size", "tiny.png is too big. Pick a photo under 0.01 KB."],
         ]);
         expect(
           result.completed.map(({ name, result: body, size, type }) => ({

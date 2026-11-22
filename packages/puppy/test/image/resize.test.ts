@@ -66,7 +66,7 @@ describe("resizeImage", () => {
 
         const uploader = uploaderOf({
           ...limits(1, ["image/webp"]),
-          sourceAccept: ["image/png"],
+          source: { accept: ["image/png"] },
           transform: (file, context) =>
             Promise.resolve(resize(file, context)).then((resized) => {
               produced.push(resized);

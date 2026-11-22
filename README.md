@@ -356,6 +356,8 @@ export const AvatarField = () => {
 
 With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
 
+`transform` runs on each added file before it uploads, as `resizeImage` does above. The handle's `accept` and `maxSize` check the file the transform returns. To check the picked file before its transform runs, pass `source: { accept, maxSize }` to the uploader, such as `source: { accept: ["image/*"], maxSize: "40MB" }`. A picked file that breaks `source` gets a `type` or `size` rejection and is never decoded. The file picker offers `source.accept` when it is set. Without a transform, a file must pass both `source` and the handle's restrictions.
+
 Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader.
 
 The uploader has a `status` of its own: `idle`, `uploading`, `success` or `error`. Canceled files do not count, and the first rule that matches wins:

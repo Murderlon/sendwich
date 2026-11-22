@@ -170,7 +170,10 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
   readonly retry?: { readonly attempts?: number };
   readonly transform?: Transform | readonly Transform[];
   readonly preview?: PreviewOption;
-  readonly sourceAccept?: readonly string[];
+  readonly source?: {
+    readonly accept?: readonly string[];
+    readonly maxSize?: Size;
+  };
   readonly meta?: (file: File) => Meta;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {

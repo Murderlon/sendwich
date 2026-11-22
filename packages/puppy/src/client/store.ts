@@ -14,12 +14,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { restrictionsOf } from "#protocol";
-import type { Restrictions } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, retrying, serverFailure } from "./failure.js";
 import type {
   Added,
+  Admission,
   Declared,
   Incoming,
   Snapshot,
@@ -78,7 +78,9 @@ export interface StoreOptions<Done, Meta, Input> {
   readonly attempts: number;
   readonly transforms: readonly Transform[];
   readonly preview?: PreviewOption | undefined;
-  readonly sourceAccept?: readonly string[] | undefined;
+  readonly source?:
+    | { readonly accept?: readonly string[]; readonly maxSize?: number }
+    | undefined;
   readonly metaOf: (file: File) => Partial<Meta>;
   readonly onBeforeAdd?: ((file: File) => File | false) | undefined;
   readonly onBeforeUpload?:
@@ -228,12 +230,20 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const loaded = new Map<string, number>();
   const start = initial<Done, Meta>();
 
-  const accept = options.sourceAccept ?? restrictions.accept;
+  const accept = options.source?.accept ?? restrictions.accept;
 
-  const admission: Restrictions =
-    options.transforms.length === 0
-      ? restrictions
-      : { ...restrictionsOf({ accept }), maxFiles: restrictions.maxFiles };
+  const sourceRules = restrictionsOf({ ...options.source, accept });
+
+  const admission: Admission = {
+    bound: options.autoUpload,
+    checks:
+      options.transforms.length === 0
+        ? [sourceRules, restrictions]
+        : [sourceRules],
+    maxFiles: restrictions.maxFiles,
+    messages: options.messages,
+    status: options.transforms.length === 0 ? "idle" : "preparing",
+  };
 
   const declared: Declared = { accept, maxFiles: restrictions.maxFiles };
 
@@ -686,17 +696,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         )
       );
 
-      yield* commit((state) =>
-        admit(
-          state,
-          admission,
-          options.messages,
-          incoming,
-          saved,
-          options.transforms.length === 0 ? "idle" : "preparing",
-          options.autoUpload
-        )
-      );
+      yield* commit((state) => admit(state, admission, incoming, saved));
 
       return new Set(incoming.map(({ id }) => id));
     });
