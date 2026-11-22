@@ -23,12 +23,41 @@ export const restrictionFields = {
   timeout: Schema.optionalKey(atLeastOne),
 };
 
+export const requestFields = {
+  credentials: Schema.optionalKey(
+    Schema.Literals(["include", "omit", "same-origin"])
+  ),
+  headers: Schema.optionalKey(
+    Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
+  ),
+};
+
 export const stringRecord = [
   Schema.Record(Schema.String, Schema.String),
   "it did not return an object of string values",
 ] as const;
 
 type Problem = (detail: string) => UploadFailure;
+
+export const headerRecord = (
+  problem: Problem,
+  ...layers: readonly Readonly<Record<string, string>>[]
+) =>
+  Effect.try({
+    catch: () =>
+      problem("a header name or value is not valid in an HTTP request"),
+    try: (): Readonly<Record<string, string>> => {
+      const headers = new Headers();
+
+      for (const layer of layers) {
+        for (const [name, value] of Object.entries(layer)) {
+          headers.set(name, value);
+        }
+      }
+
+      return Object.fromEntries(headers);
+    },
+  });
 
 export function called<A>(
   run: (signal: AbortSignal) => A | Promise<A>,

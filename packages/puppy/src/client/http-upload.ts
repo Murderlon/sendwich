@@ -12,9 +12,11 @@ import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
   called,
+  headerRecord,
   hook,
   perFile,
   randomKey,
+  requestFields,
   restrictionFields,
   stringRecord,
 } from "./shared.js";
@@ -36,15 +38,10 @@ const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     ...restrictionFields,
     body: Schema.optionalKey(Schema.Literals(["multipart", "raw"])),
-    credentials: Schema.optionalKey(
-      Schema.Literals(["include", "omit", "same-origin"])
-    ),
+    ...requestFields,
     errorMessage: Schema.optionalKey(hook),
     field: Schema.optionalKey(Schema.NonEmptyString),
     fields: Schema.optionalKey(hook),
-    headers: Schema.optionalKey(
-      Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
-    ),
     method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
     url: Schema.NonEmptyString,
   }).check(
@@ -254,25 +251,13 @@ export const httpUpload = <
       : Effect.succeed(options.headers ?? {})
     ).pipe(
       Effect.flatMap((custom) =>
-        Effect.try({
-          catch: () =>
-            headersProblem(
-              "a header name or value is not valid in an HTTP request"
-            ),
-          try: (): Fields => {
-            const headers = new Headers();
-
-            if (raw && context.file.type !== "") {
-              headers.set("content-type", context.file.type);
-            }
-
-            for (const [name, value] of Object.entries(custom)) {
-              headers.set(name, value);
-            }
-
-            return Object.fromEntries(headers);
-          },
-        })
+        headerRecord(
+          headersProblem,
+          raw && context.file.type !== ""
+            ? { "content-type": context.file.type }
+            : {},
+          custom
+        )
       )
     );
 

@@ -37,9 +37,11 @@ import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
   called,
+  headerRecord,
   hook,
   perFile,
   randomKey,
+  requestFields,
   restrictionFields,
   stringRecord,
 } from "./shared.js";
@@ -64,13 +66,8 @@ import type {
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     ...restrictionFields,
-    credentials: Schema.optionalKey(
-      Schema.Literals(["include", "omit", "same-origin"])
-    ),
+    ...requestFields,
     endpoint: Schema.optionalKey(Schema.NonEmptyString),
-    headers: Schema.optionalKey(
-      Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
-    ),
     key: Schema.optionalKey(hook),
     multipart: Schema.optionalKey(
       Schema.declare(Predicate.or(Predicate.isBoolean, Predicate.isFunction), {
@@ -453,31 +450,23 @@ export function s3Upload<Meta, Input>(
     );
   };
 
-  const routeHeaders = Effect.suspend(() => {
-    const { headers } = options;
+  const { headers: routeOption } = options;
 
-    return (
-      Predicate.isFunction(headers)
-        ? called((signal) => headers({ signal }), headersProblem, stringRecord)
-        : Effect.succeed(headers ?? {})
-    ).pipe(
-      Effect.flatMap((custom) =>
-        Effect.try({
-          catch: () =>
-            headersProblem(
-              "a header name or value is not valid in an HTTP request"
-            ),
-          try: () => {
-            const sent = new Headers(custom);
-
-            sent.set("content-type", "application/json");
-
-            return Object.fromEntries(sent);
-          },
-        })
-      )
-    );
-  });
+  const routeHeaders = (
+    Predicate.isFunction(routeOption)
+      ? called(
+          (signal) => routeOption({ signal }),
+          headersProblem,
+          stringRecord
+        )
+      : Effect.succeed(routeOption ?? {})
+  ).pipe(
+    Effect.flatMap((custom) =>
+      headerRecord(headersProblem, custom, {
+        "content-type": "application/json",
+      })
+    )
+  );
 
   const post = Effect.fnUntraced(function* post<A, E>(
     endpoint: string,
