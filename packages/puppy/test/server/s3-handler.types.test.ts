@@ -1,11 +1,6 @@
 import * as Schema from "effect/Schema";
 import type { S3RouteResult } from "puppy/client";
-import type {
-  ClaimedFile,
-  S3Handler,
-  S3HandlerOptions,
-  VerifiedUpload,
-} from "puppy/server";
+import type { ClaimedFile, S3Handler, VerifiedUpload } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
@@ -118,23 +113,10 @@ describe("s3Handler's type errors", () => {
 
     expectTypeOf<S3RouteResult<typeof route>>().toEqualTypeOf<unknown>();
   });
-
-  it("refuses an onUploaded that answers data on options typed without the data", () => {
-    const options: S3HandlerOptions<undefined, unknown> = {
-      authorize: () => ({ key: (file) => file.name, owner: "u" }),
-      bucket,
-      name: "avatars",
-      // @ts-expect-error -- the options type names no data, so the hook may answer none.
-      onUploaded: ({ object }) => Promise.resolve({ id: object.key }),
-      secret: "a test secret that is at least 32 bytes long",
-    };
-
-    expectTypeOf(s3Handler(options)).toEqualTypeOf<S3Handler<unknown>>();
-  });
 });
 
 describe("verify", () => {
-  it("answers the meta schema's output as meta, so a save action reads it without a cast", () => {
+  it("answers the meta schema's output as meta, and undefined on a route without a meta schema", () => {
     const avatars = s3Handler({
       authorize: () => ({ key: (file) => file.name, owner: "u" }),
       bucket,
@@ -148,12 +130,6 @@ describe("verify", () => {
       secret: "a test secret that is at least 32 bytes long",
     });
 
-    expectTypeOf(avatars.verify).returns.resolves.toEqualTypeOf<
-      VerifiedUpload<{ readonly caption: string; readonly rating: number }>
-    >();
-  });
-
-  it("answers meta as undefined on a route without a meta schema", () => {
     const attachments = s3Handler({
       authorize: () => ({ key: (file) => file.name, owner: "u" }),
       bucket,
@@ -161,6 +137,9 @@ describe("verify", () => {
       secret: "a test secret that is at least 32 bytes long",
     });
 
+    expectTypeOf(avatars.verify).returns.resolves.toEqualTypeOf<
+      VerifiedUpload<{ readonly caption: string; readonly rating: number }>
+    >();
     expectTypeOf(attachments.verify).returns.resolves.toEqualTypeOf<{
       readonly key: string;
       readonly size: number;

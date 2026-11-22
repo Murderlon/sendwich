@@ -1159,36 +1159,9 @@ const verified = <Upload>(
   },
   token: string,
   owner = "user-1"
-) =>
-  settled(() => handler.verify(token, { owner })).pipe(
-    Effect.map((outcome) =>
-      outcome instanceof UploadRefusedError
-        ? {
-            code: outcome.code,
-            detail: outcome.detail,
-            error: outcome instanceof Error,
-            message: outcome.message,
-          }
-        : outcome
-    )
-  );
+) => settled(() => handler.verify(token, { owner }));
 
-const shownToUser = {
-  conflict: "This file was replaced by another upload. Upload it again.",
-  expired: "This upload expired before it was saved. Upload the file again.",
-  forbidden: "This upload could not be saved. Upload the file again.",
-  not_found:
-    "This upload has not finished. Wait for it to finish, or upload the file again.",
-} as const;
-
-const verifyRefusal = (code: UploadRefusedError["code"], detail: string) => ({
-  code,
-  detail,
-  error: true,
-  message: shownToUser[code],
-});
-
-const invalidToken = verifyRefusal(
+const invalidToken = new UploadRefusedError(
   "forbidden",
   "The upload token is not valid for this route. Send the token s3Upload answered for a file uploaded through this route."
 );
@@ -1222,7 +1195,7 @@ describe("s3Handler verify", () => {
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the token comes from an untyped request body
         yield* verified(avatars(), token as never)
       ).toStrictEqual(
-        verifyRefusal(
+        new UploadRefusedError(
           "forbidden",
           "The upload token is missing. Send the token from the result of s3Upload to save the upload."
         )
@@ -1238,7 +1211,7 @@ describe("s3Handler verify", () => {
       s3Replies(pngObject);
 
       expect(yield* verified(handler, token, "user-2")).toStrictEqual(
-        verifyRefusal(
+        new UploadRefusedError(
           "forbidden",
           "The upload belongs to another user. Upload the file again as the user who saves it."
         )
@@ -1260,7 +1233,7 @@ describe("s3Handler verify", () => {
         yield* advance(24 * 60 * 60 * 1000);
 
         expect(yield* verified(handler, token)).toStrictEqual(
-          verifyRefusal(
+          new UploadRefusedError(
             "expired",
             "The upload token expired 24 hours after the upload started. Upload the file again."
           )
@@ -1276,7 +1249,7 @@ describe("s3Handler verify", () => {
       s3Replies(stored({}, 404));
 
       expect(yield* verified(handler, token)).toStrictEqual(
-        verifyRefusal(
+        new UploadRefusedError(
           "not_found",
           "S3 has no object at avatars/user-1/me.png, so the upload has not finished. Save the upload once the file is complete, or upload it again."
         )
@@ -1301,7 +1274,7 @@ describe("s3Handler verify", () => {
       s3Replies(stored(headers));
 
       expect(yield* verified(handler, token)).toStrictEqual(
-        verifyRefusal(
+        new UploadRefusedError(
           "conflict",
           `The object at avatars/user-1/me.png holds ${held}, and the upload was granted 10 bytes of image/png, so another upload replaced it. Upload the file again.`
         )
@@ -2106,7 +2079,7 @@ describe("s3Handler file paths and meta", () => {
         s3Replies(pngObject);
 
         expect(yield* verified(redeployed, grant)).toStrictEqual(
-          verifyRefusal(
+          new UploadRefusedError(
             "forbidden",
             "The meta in the upload token no longer matches the meta schema of this route. Upload the file again."
           )

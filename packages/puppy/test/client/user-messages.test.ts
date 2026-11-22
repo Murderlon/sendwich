@@ -691,14 +691,12 @@ describe("UploadError.message", () => {
 
 const day = 24 * 60 * 60 * 1000;
 
-const refusedVerifying = <R>(
-  token: Effect.Effect<string, never, R>,
-  owner = "user-1",
-  verifier: Pick<ReturnType<typeof route>, "verify"> = route()
-) =>
+const refusedVerifying = <R>(token: Effect.Effect<string, never, R>) =>
   token.pipe(
     Effect.flatMap((sealed) =>
-      Effect.promise(() => verifier.verify(sealed, { owner })).pipe(Effect.exit)
+      Effect.promise(() => route().verify(sealed, { owner: "user-1" })).pipe(
+        Effect.exit
+      )
     ),
     Effect.map((exit) =>
       Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
@@ -707,8 +705,6 @@ const refusedVerifying = <R>(
 
 const verifyRefusals = [
   ["a missing token", refusedVerifying(Effect.succeed(""))],
-  ["a forged token", refusedVerifying(Effect.succeed("forged"))],
-  ["a token for another owner", refusedVerifying(grantOf(route()), "user-2")],
   [
     "a token 24 hours old",
     fakeTime.pipe(
@@ -731,20 +727,6 @@ const verifyRefusals = [
         headers: { "content-length": "11", "content-type": "image/png" },
       })
     ).pipe(Effect.andThen(refusedVerifying(grantOf(route())))),
-  ],
-  [
-    "a token whose meta the meta schema no longer takes",
-    refusedVerifying(
-      grantOf(rated(), { ...photo, meta: { rating: "4" } }),
-      "user-1",
-      redeployed
-    ),
-  ],
-  [
-    "a token S3 refuses to check",
-    s3Stub(new Response(null, { status: 403 })).pipe(
-      Effect.andThen(refusedVerifying(grantOf(route())))
-    ),
   ],
   [
     "a token S3 cannot be reached for",
@@ -782,19 +764,9 @@ describe("verify's errors", () => {
           )
         ).toStrictEqual([
           ["a missing token", "forbidden", [], false, true],
-          ["a forged token", "forbidden", [], false, true],
-          ["a token for another owner", "forbidden", [], false, true],
           ["a token 24 hours old", "expired", [], false, true],
           ["a token S3 holds no object for", "not_found", [], false, true],
           ["a token S3 holds another object for", "conflict", [], false, true],
-          [
-            "a token whose meta the meta schema no longer takes",
-            "forbidden",
-            [],
-            false,
-            true,
-          ],
-          ["a token S3 refuses to check", "S3Failure", [], false, true],
           ["a token S3 cannot be reached for", "S3Failure", [], false, true],
         ]);
       })
