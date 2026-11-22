@@ -638,13 +638,17 @@ const sameProgress = (left: Progress, right: Progress) =>
 const statusOf = <Done, Meta>(
   views: readonly View<Done, Meta>[]
 ): Snapshot<Done, Meta>["status"] => {
-  if (views.some(isActive)) {
+  const kept = views.filter((view) => view.status !== "canceled");
+
+  if (kept.some(isActive)) {
     return "uploading";
   }
 
-  return views.length === 0 || views.some((view) => view.status === "idle")
-    ? "idle"
-    : "done";
+  if (kept.length === 0 || kept.some((view) => view.status === "idle")) {
+    return "idle";
+  }
+
+  return kept.some((view) => view.status === "failed") ? "error" : "success";
 };
 
 const failedOf = <Done, Meta>(

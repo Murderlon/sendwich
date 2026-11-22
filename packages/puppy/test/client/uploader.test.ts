@@ -8,6 +8,7 @@ import { vi } from "vitest";
 
 import {
   advance,
+  echo,
   endpoint,
   fakeTime,
   fileId,
@@ -111,6 +112,48 @@ describe("httpUpload(...).uploader", () => {
           resetter: [],
           sent: ["a.txt", "b.txt"],
         });
+      })
+  );
+
+  it.effect(
+    "reads status error while a file failed, success once every file left is stored, idle with a file waiting, and idle after cancel-all",
+    () =>
+      Effect.gen(function* statusReads() {
+        receiver((sent) =>
+          sent.name === "bad.png" ? { body: {}, status: 415 } : echo(sent)
+        );
+
+        const uploader = gallery().uploader();
+        const statuses: string[] = [];
+
+        uploader.subscribe(({ status }) => {
+          if (statuses.at(-1) !== status) {
+            statuses.push(status);
+          }
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("bad.png")]);
+        yield* run(uploader.upload);
+
+        uploader.remove(uploader.getSnapshot().failed[0]?.id ?? "");
+        uploader.add([pngFile("c.png")]);
+        yield* until(uploader, ({ files }) => files.length === 2);
+
+        const held = gallery().uploader();
+
+        receiver(() => "hold");
+        held.add([pngFile("d.png")]);
+
+        const pending = held.upload();
+
+        yield* until(held, ({ status }) => status === "uploading");
+        held.cancel();
+        yield* run(() => pending);
+
+        expect([statuses, held.getSnapshot().status]).toStrictEqual([
+          ["idle", "uploading", "error", "success", "idle"],
+          "idle",
+        ]);
       })
   );
 
@@ -790,7 +833,10 @@ describe("httpUpload(...).uploader", () => {
         uploader.cancel(uploader.getSnapshot().files[1]?.id);
         first.open(pngFile("a.png"));
 
-        const done = yield* until(uploader, ({ status }) => status === "done");
+        const done = yield* until(
+          uploader,
+          ({ status }) => status === "success"
+        );
 
         expect(named(done.files)).toStrictEqual([
           { name: "a.png", status: "complete" },
@@ -813,7 +859,7 @@ describe("httpUpload(...).uploader", () => {
         let after = "none";
 
         uploader.subscribe(({ status }) => {
-          if (status === "done") {
+          if (status === "success") {
             throw broke;
           }
         });
@@ -833,7 +879,7 @@ describe("httpUpload(...).uploader", () => {
           result.completed.map((file) => file.name),
           after,
           thrown,
-        ]).toStrictEqual([["a.png"], "done", [broke]]);
+        ]).toStrictEqual([["a.png"], "success", [broke]]);
       })
   );
 
@@ -930,7 +976,7 @@ describe("a saved file added to an uploader", () => {
           hooks,
         ]).toStrictEqual([
           [saved],
-          "done",
+          "success",
           [],
           [saved],
           ["photo-1.jpg", "new.png"],
@@ -983,7 +1029,7 @@ describe("a saved file added to an uploader", () => {
         expect([
           uploader.getSnapshot().files,
           uploader.getSnapshot().status,
-        ]).toStrictEqual([[saved], "done"]);
+        ]).toStrictEqual([[saved], "success"]);
       })
   );
 

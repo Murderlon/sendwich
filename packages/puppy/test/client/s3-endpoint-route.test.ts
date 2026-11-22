@@ -163,7 +163,7 @@ describe("s3Upload with endpoint", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        yield* until(uploader, ({ status }) => status === "done");
+        yield* until(uploader, ({ status }) => status === "success");
         expect(
           uploader.getSnapshot().files.map(({ status }) => status)
         ).toStrictEqual(["complete"]);

@@ -183,13 +183,19 @@ const active: ReadonlySet<Status> = new Set([
 ]);
 
 const statusOf = (files: readonly ModelFile[]) => {
-  if (files.some((file) => active.has(file.status))) {
+  const live = files.flatMap(({ status }) =>
+    status === "canceled" ? [] : [status]
+  );
+
+  if (live.some((status) => active.has(status))) {
     return "uploading";
   }
 
-  return files.length === 0 || files.some((file) => file.status === "idle")
-    ? "idle"
-    : "done";
+  if (live.length === 0 || live.includes("idle")) {
+    return "idle";
+  }
+
+  return live.includes("failed") ? "error" : "success";
 };
 
 const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {

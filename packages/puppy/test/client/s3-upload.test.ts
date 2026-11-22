@@ -589,7 +589,7 @@ describe("s3Upload's callbacks", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        yield* until(uploader, ({ status }) => status === "done");
+        yield* until(uploader, ({ status }) => status === "success");
         expect([
           named,
           seen.map(({ url }) => new URL(url).pathname),

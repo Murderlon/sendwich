@@ -251,7 +251,7 @@ describe("@puppy/svelte", () => {
       props.ticketId = "T-2";
       flushSync();
       yield* browser.click(uploadButton());
-      yield* until(() => uploader.status === "done");
+      yield* until(() => uploader.status === "success");
       flushSync();
 
       expect(states()).toStrictEqual(["complete", "complete"]);

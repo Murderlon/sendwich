@@ -111,7 +111,7 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly maxFiles: number | null;
   readonly files: readonly UploadFile<Result, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly status: "idle" | "uploading" | "done";
+  readonly status: "idle" | "uploading" | "success" | "error";
   readonly failed: readonly FailedFile<Meta>[];
   readonly progress: Progress;
 }
