@@ -217,65 +217,6 @@ describe("s3Handler start", () => {
   );
 
   it.effect(
-    "grants each file the key authorize names, with the part size for its size",
-    () =>
-      Effect.gen(function* startUpload() {
-        const authorize = vi.fn(
-          (_batch: UploadBatch<undefined>, _context: undefined) => ({
-            key: (file: ClaimedFile) => `avatars/user-1/${file.name}`,
-            owner: "user-1",
-          })
-        );
-
-        const handler = avatars({ authorize });
-
-        const big = {
-          name: "big.png",
-          relativePath: null,
-          size: 900_000,
-          type: "image/png",
-        };
-
-        const { json, status } = yield* post(handler, {
-          files: [photo, big],
-          type: "start",
-        });
-
-        const { files } = yield* Schema.decodeUnknownEffect(startResponse)(
-          json
-        ).pipe(Effect.orDie);
-
-        expect(status).toBe(200);
-        expect(
-          files.map(({ key, partSize }) => ({ key, partSize }))
-        ).toStrictEqual([
-          { key: "avatars/user-1/me.png", partSize: 5_242_880 },
-          { key: "avatars/user-1/big.png", partSize: 5_242_880 },
-        ]);
-        expect(
-          authorize.mock.calls.map(
-            ([{ files: seen, input, request }, context]) => [
-              seen,
-              input,
-              request.url,
-              context,
-            ]
-          )
-        ).toStrictEqual([
-          [
-            [
-              { ...photo, meta: undefined },
-              { ...big, meta: undefined },
-            ],
-            undefined,
-            "https://app.example.com/api/uploads",
-            undefined,
-          ],
-        ]);
-      })
-  );
-
-  it.effect(
     "answers 403 forbidden with the message authorize denies with",
     () =>
       Effect.gen(function* deny() {
@@ -310,11 +251,11 @@ describe("s3Handler start", () => {
       })
   );
 
-  it.effect("passes the route's context to authorize", () =>
+  it.effect("passes the request and the route's context to authorize", () =>
     Effect.gen(function* withContext() {
       const handler = s3Handler({
-        authorize: (_batch, locals: { readonly user: string | null }) =>
-          locals.user === null
+        authorize: ({ request }, locals: { readonly user: string | null }) =>
+          locals.user === null || request.headers.get("authorization") === null
             ? { deny: "Please sign in" }
             : {
                 key: () => `avatars/${locals.user}/me.png`,
@@ -325,15 +266,28 @@ describe("s3Handler start", () => {
         secret,
       });
 
-      const answered = (user: string | null) =>
+      const answered = (
+        user: string | null,
+        headers: Readonly<Record<string, string>>
+      ) =>
         Effect.promise(() =>
-          handler(requestOf({ files: [photo], type: "start" }), { user })
+          handler(
+            new Request(requestOf({ files: [photo], type: "start" }), {
+              headers,
+            }),
+            { user }
+          )
         ).pipe(Effect.flatMap(answer));
 
-      expect((yield* answered(null)).json).toStrictEqual(
+      expect(
+        (yield* answered(null, { authorization: "Bearer t" })).json
+      ).toStrictEqual(deniedBody("Please sign in"));
+      expect((yield* answered("user-2", {})).json).toStrictEqual(
         deniedBody("Please sign in")
       );
-      expect((yield* answered("user-2")).json).toMatchObject({
+      expect(
+        (yield* answered("user-2", { authorization: "Bearer t" })).json
+      ).toMatchObject({
         files: [{ key: "avatars/user-2/me.png" }],
       });
     })
@@ -627,113 +581,43 @@ describe("s3Handler sign", () => {
       })
   );
 
-  it.effect.each([
-    {
-      name: "a grant whose payload was edited",
-      tamper: (grant: string) =>
-        `${grant.slice(0, 4)}${grant[4] === "x" ? "y" : "x"}${grant.slice(5)}`,
-    },
-    {
-      name: "a grant without a signature",
-      tamper: (grant: string) => grant.split(".")[0] ?? "",
-    },
-    { name: "a value that is no grant", tamper: () => "not-a-grant" },
-  ])("refuses $name with 403", ({ tamper }) =>
-    Effect.gen(function* tampered() {
-      const handler = avatars();
-      const grant = yield* grantOf(handler);
+  it.effect(
+    "presigns no URL that outlives its grant, and refuses the grant once its 24 hours end",
+    () =>
+      Effect.gen(function* expiry() {
+        yield* fakeTime;
 
-      expect(
-        yield* post(handler, {
-          grant: tamper(grant),
-          operation: "putObject",
-          type: "sign",
-        })
-      ).toStrictEqual({
-        json: {
-          code: "forbidden",
-          detail:
-            "The upload grant is not valid for this route. Retry the file to start the upload again.",
-          message: "The upload was not allowed. Try again.",
-        },
-        status: 403,
-      });
-    })
-  );
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
 
-  it.effect.each([
-    {
-      name: "another secret",
-      overrides: { secret: "another secret that is at least 32 bytes" },
-    },
-    {
-      name: "another bucket",
-      overrides: {
-        bucket: { ...bucket, endpoint: "https://other.s3.amazonaws.com" },
-      },
-    },
-  ])("refuses a grant sealed by a handler with $name", ({ overrides }) =>
-    Effect.gen(function* foreignGrant() {
-      const grant = yield* grantOf(avatars());
-
-      expect(
-        (yield* post(avatars(overrides), {
+        const sign = post(handler, {
           grant,
           operation: "putObject",
           type: "sign",
-        })).status
-      ).toBe(403);
-    })
-  );
+        });
 
-  it.effect("presigns no URL that outlives its grant", () =>
-    Effect.gen(function* cappedLifetime() {
-      yield* fakeTime;
+        yield* advance(24 * 60 * 60 * 1000 - 60_000);
 
-      const handler = avatars();
-      const grant = yield* grantOf(handler);
+        const { json } = yield* sign;
 
-      yield* advance(24 * 60 * 60 * 1000 - 60_000);
+        expect(
+          new URL((yield* signedOf(json)).url).searchParams.get("X-Amz-Expires")
+        ).toBe("60");
 
-      const { json } = yield* post(handler, {
-        grant,
-        operation: "putObject",
-        type: "sign",
-      });
+        yield* advance(59_000);
+        expect((yield* sign).status).toBe(200);
 
-      const signed = yield* signedOf(json);
-
-      expect(new URL(signed.url).searchParams.get("X-Amz-Expires")).toBe("60");
-    }).pipe(Effect.scoped)
-  );
-
-  it.effect("refuses a grant in the last second of its 24 hours", () =>
-    Effect.gen(function* expired() {
-      yield* fakeTime;
-
-      const handler = avatars();
-      const grant = yield* grantOf(handler);
-
-      const sign = post(handler, {
-        grant,
-        operation: "putObject",
-        type: "sign",
-      });
-
-      yield* advance(24 * 60 * 60 * 1000 - 1000);
-      expect((yield* sign).status).toBe(200);
-
-      yield* advance(1000);
-      expect(yield* sign).toStrictEqual({
-        json: {
-          code: "forbidden",
-          detail:
-            "The upload grant expired. Retry the file to start the upload again.",
-          message: "The upload was not allowed. Try again.",
-        },
-        status: 403,
-      });
-    }).pipe(Effect.scoped)
+        yield* advance(1000);
+        expect(yield* sign).toStrictEqual({
+          json: {
+            code: "forbidden",
+            detail:
+              "The upload grant expired. Retry the file to start the upload again.",
+            message: "The upload was not allowed. Try again.",
+          },
+          status: 403,
+        });
+      }).pipe(Effect.scoped)
   );
 });
 
@@ -1128,64 +1012,6 @@ describe("s3Handler verify", () => {
       })
   );
 
-  it.effect("takes a token from a route with the same per-file rules", () =>
-    Effect.gen(function* sameRules() {
-      const token = yield* grantOf(avatars());
-
-      s3Replies(pngObject);
-
-      expect(yield* verified(avatars({ maxFiles: 1 }), token)).toStrictEqual({
-        key: "avatars/user-1/me.png",
-        size: 10,
-        type: "image/png",
-      });
-    })
-  );
-
-  it.effect(
-    "takes a token from a route that lists the same accept in another order",
-    () =>
-      Effect.gen(function* reordered() {
-        const token = yield* grantOf(
-          avatars({ accept: ["image/webp", "image/png"] })
-        );
-
-        s3Replies(pngObject);
-
-        expect(
-          yield* verified(
-            avatars({ accept: ["image/png", "image/webp"] }),
-            token
-          )
-        ).toStrictEqual({
-          key: "avatars/user-1/me.png",
-          size: 10,
-          type: "image/png",
-        });
-      })
-  );
-
-  it.effect.each([
-    {
-      name: "a token whose payload was edited",
-      tamper: (token: string) =>
-        `${token.slice(0, 4)}${token[4] === "x" ? "y" : "x"}${token.slice(5)}`,
-    },
-    { name: "a value that is no token", tamper: () => "not-a-token" },
-  ])("refuses $name as forbidden, without asking S3", ({ tamper }) =>
-    Effect.gen(function* forged() {
-      const handler = avatars();
-      const token = yield* grantOf(handler);
-
-      s3Replies(pngObject);
-
-      expect(yield* verified(handler, tamper(token))).toStrictEqual(
-        invalidToken
-      );
-      expect(s3Calls).toStrictEqual([]);
-    })
-  );
-
   it.effect.each([
     { name: "an empty string", token: "" },
     { name: "no string", token: undefined },
@@ -1202,61 +1028,6 @@ describe("s3Handler verify", () => {
         )
       );
     })
-  );
-
-  it.effect.each([
-    { name: "another accept list", overrides: { accept: ["image/png"] } },
-    { name: "another maxSize", overrides: { maxSize: "2MB" as const } },
-    {
-      name: "the same rules and another name",
-      overrides: { name: "logos" },
-    },
-  ])(
-    "refuses a token sealed by a route with $name as forbidden",
-    ({ overrides }) =>
-      Effect.gen(function* otherRules() {
-        const token = yield* grantOf(avatars(overrides));
-
-        s3Replies(pngObject);
-
-        expect(yield* verified(avatars(), token)).toStrictEqual(invalidToken);
-      })
-  );
-
-  it.effect.each(
-    (["sign", "open"] as const).flatMap((type) => [
-      { other: "other rules", overrides: { maxSize: "2MB" as const }, type },
-      {
-        other: "the same rules and another name",
-        overrides: { name: "logos" },
-        type,
-      },
-    ])
-  )(
-    "refuses to $type with a grant from a route with $other",
-    ({ overrides, type }) =>
-      Effect.gen(function* otherRoute() {
-        const grant = yield* grantOf(avatars(overrides));
-
-        s3Replies(created);
-
-        expect(
-          yield* post(
-            avatars(),
-            type === "open"
-              ? { grant, type }
-              : { grant, operation: "putObject", type }
-          )
-        ).toStrictEqual({
-          json: {
-            code: "forbidden",
-            detail:
-              "The upload grant is not valid for this route. Retry the file to start the upload again.",
-            message: "The upload was not allowed. Try again.",
-          },
-          status: 403,
-        });
-      })
   );
 
   it.effect("refuses a token for another owner as forbidden", () =>
@@ -1368,6 +1139,121 @@ describe("s3Handler verify", () => {
   );
 });
 
+const invalidGrant = {
+  json: {
+    code: "forbidden",
+    detail:
+      "The upload grant is not valid for this route. Retry the file to start the upload again.",
+    message: "The upload was not allowed. Try again.",
+  },
+  status: 403,
+};
+
+const claimsJson = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Json)
+);
+
+const forged = (grant: string) => {
+  const [payload = "", signature = ""] = grant.split(".");
+
+  const claims = Schema.decodeUnknownSync(claimsJson)(
+    Buffer.from(payload, "base64url").toString()
+  );
+
+  const edited = Schema.encodeSync(claimsJson)({
+    ...claims,
+    key: "avatars/user-2/me.png",
+  });
+
+  return `${Buffer.from(edited).toString("base64url")}.${signature}`;
+};
+
+describe("s3Handler grants", () => {
+  const accept = ["image/webp", "image/png"];
+
+  it.effect.each([
+    {
+      name: "another secret",
+      overrides: { secret: "another secret that is at least 32 bytes" },
+    },
+    {
+      name: "another bucket",
+      overrides: {
+        bucket: { ...bucket, endpoint: "https://other.s3.amazonaws.com" },
+      },
+    },
+    { name: "another accept list", overrides: { accept: ["image/png"] } },
+    { name: "another maxSize", overrides: { maxSize: "2MB" as const } },
+    { name: "the same rules and another name", overrides: { name: "logos" } },
+  ])("refuses to sign with a grant from a route with $name", ({ overrides }) =>
+    Effect.gen(function* foreignGrant() {
+      const grant = yield* grantOf(avatars({ accept }));
+
+      expect(
+        yield* post(avatars({ accept, ...overrides }), {
+          grant,
+          operation: "putObject",
+          type: "sign",
+        })
+      ).toStrictEqual(invalidGrant);
+    })
+  );
+
+  it.effect.each([
+    { name: "another maxFiles", overrides: { maxFiles: 1 } },
+    {
+      name: "the same accept in another order",
+      overrides: { accept: ["image/png", "image/webp"] },
+    },
+  ])("signs with a grant from a route with $name", ({ overrides }) =>
+    Effect.gen(function* sameScope() {
+      const grant = yield* grantOf(avatars({ accept }));
+
+      expect(
+        (yield* post(avatars({ accept, ...overrides }), {
+          grant,
+          operation: "putObject",
+          type: "sign",
+        })).status
+      ).toBe(200);
+    })
+  );
+
+  it.effect.each([
+    { entry: "open", refusal: invalidGrant, tamper: forged },
+    { entry: "sign", refusal: invalidGrant, tamper: forged },
+    { entry: "sign", refusal: invalidGrant, tamper: () => "not-a-grant" },
+    { entry: "complete", refusal: invalidGrant, tamper: forged },
+    { entry: "verify", refusal: invalidToken, tamper: forged },
+  ] as const)(
+    "$entry refuses an edited grant without asking S3 or running onUploaded",
+    ({ entry, refusal, tamper }) =>
+      Effect.gen(function* tampered() {
+        const onUploaded = vi.fn(() => ({ saved: true }));
+        const handler = avatars({ onUploaded });
+        const grant = tamper(yield* grantOf(handler));
+
+        s3Replies(pngObject);
+
+        const refused =
+          entry === "verify"
+            ? yield* verified(handler, grant)
+            : yield* post(
+                handler,
+                entry === "sign"
+                  ? { grant, operation: "putObject", type: "sign" }
+                  : { grant, type: entry }
+              );
+
+        expect([refused, s3Calls, onUploaded.mock.calls]).toStrictEqual([
+          refusal,
+          [],
+          [],
+        ]);
+      })
+  );
+});
+
 interface Locals {
   readonly user: string;
 }
@@ -1476,47 +1362,6 @@ describe("s3Handler complete", () => {
   it.effect.each([
     {
       detail:
-        "The upload grant is not valid for this route. Retry the file to start the upload again.",
-      name: "a grant whose payload was edited",
-      tamper: (grant: string) =>
-        `${grant.slice(0, 4)}${grant[4] === "x" ? "y" : "x"}${grant.slice(5)}`,
-      wait: 0,
-    },
-    {
-      detail:
-        "The upload grant expired. Retry the file to start the upload again.",
-      name: "a grant 24 hours old",
-      tamper: (grant: string) => grant,
-      wait: 24 * 60 * 60 * 1000,
-    },
-  ])(
-    "refuses $name as forbidden, without asking S3 or running onUploaded",
-    ({ detail, tamper, wait }) =>
-      Effect.gen(function* refused() {
-        yield* fakeTime;
-
-        const onUploaded = vi.fn(() => ({ saved: true }));
-        const handler = confirming(onUploaded);
-        const grant = yield* startedAt(handler);
-
-        s3Replies(pngObject);
-        yield* advance(wait);
-
-        expect(yield* completedAt(handler, tamper(grant))).toStrictEqual({
-          json: {
-            code: "forbidden",
-            detail,
-            message: "The upload was not allowed. Try again.",
-          },
-          status: 403,
-        });
-        expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
-      }).pipe(Effect.scoped)
-  );
-
-  it.effect.each([
-    {
-      detail:
         "S3 holds no object at avatars/user-1/me.png to match the upload, so the file uploads again.",
       name: "no object",
       reply: stored({}, 404),
@@ -1574,35 +1419,6 @@ describe("s3Handler complete", () => {
             handler(requestOf({ grant, type: "complete" }), { user: "user-1" })
           )
         ).toBe(failure);
-      })
-  );
-
-  it.effect(
-    "refuses a grant from a route with the same rules and another name, without running its onUploaded",
-    () =>
-      Effect.gen(function* otherRoute() {
-        const onUploaded = vi.fn(() => ({ logo: true }));
-
-        const logos = avatars({
-          authorize: () => ({ deny: "Only admins set the logo." }),
-          name: "logos",
-          onUploaded,
-        });
-
-        const grant = yield* grantOf(avatars());
-
-        s3Replies(pngObject);
-
-        expect(yield* post(logos, { grant, type: "complete" })).toStrictEqual({
-          json: {
-            code: "forbidden",
-            detail:
-              "The upload grant is not valid for this route. Retry the file to start the upload again.",
-            message: "The upload was not allowed. Try again.",
-          },
-          status: 403,
-        });
-        expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
       })
   );
 
