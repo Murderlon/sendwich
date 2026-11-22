@@ -241,6 +241,18 @@ const httpOwnCases = [
     ),
   ],
   [
+    "url answered an empty url",
+    Effect.sync(() => {
+      vi.stubGlobal("location", {
+        href: "https://app.example.com/albums",
+        origin: "https://app.example.com",
+      });
+    }).pipe(
+      Effect.andThen(answering(() => Response.json({}))),
+      Effect.andThen(failing(httpUpload({ url: () => "" })))
+    ),
+  ],
+  [
     "url answered no url",
     failing(
       httpUpload({
@@ -646,6 +658,7 @@ const expectedCodes = [
   ["fields answered no object", "server"],
   ["the url does not resolve", "server"],
   ["url threw", "server"],
+  ["url answered an empty url", "server"],
   ["url answered no url", "server"],
   ["fields rejected", "server"],
   ["errorMessage threw", "forbidden"],
