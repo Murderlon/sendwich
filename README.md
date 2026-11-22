@@ -33,7 +33,7 @@ const photos = httpUpload<{ id: string }>({
 const { completed, failed, rejections } = await photos.upload(input.files);
 ```
 
-Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `url` is a string, or a function of the file's context that returns its URL, such as ``({ file }) => `/api/files/${file.name}` ``. `url`, `fields` and `headers` may return a promise, and run before every attempt. When one of them throws, that file fails with a `server` error. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
+Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `url` is a string, or a function of the file's context that returns its URL, such as ``({ file }) => `/api/files/${encodeURIComponent(file.name)}` ``. `url`, `fields` and `headers` may return a promise, and run before every attempt. When one of them throws, that file fails with a `server` error. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
 
 A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
@@ -356,7 +356,7 @@ export const AvatarField = () => {
 
 `useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup through the returned object: `v-bind="dz.rootProps"` in Vue, and `{...dz.rootProps}` in Svelte.
 
-Every binding reads `input` at each batch, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
+Every binding reads `input` at each batch, `meta`, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
 
 In Vue and Svelte, keep the returned objects whole. `uploader.files` and `dz.rootProps` stay current, but a destructured value is a copy that stops updating. In Vue, `toRefs(uploader)` gives refs you can destructure. React renders again on each change, so destructuring works there.
 

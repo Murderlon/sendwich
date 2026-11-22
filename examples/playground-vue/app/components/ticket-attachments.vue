@@ -28,6 +28,7 @@ const dz = useDropzone(uploader, {
       <strong>{{ f.name }}</strong>
       <input
         :value="f.meta.caption ?? ''"
+        :disabled="f.status === 'queued' || f.status === 'uploading'"
         aria-label="Caption"
         @input="
           uploader.setMeta(f.id, {

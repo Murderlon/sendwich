@@ -26,7 +26,7 @@
     <li data-state={f.status}>
       {#if f.preview}<img src={f.preview} alt="" />{/if}
       {f.name}
-      <input value={f.meta.caption ?? ""} oninput={(e) => uploader.setMeta(f.id, { caption: e.currentTarget.value })} />
+      <input value={f.meta.caption ?? ""} disabled={f.status === "queued" || f.status === "uploading"} oninput={(e) => uploader.setMeta(f.id, { caption: e.currentTarget.value })} />
       {#if f.status === "uploading"}<progress value={f.progress.percent} max="100"></progress>{/if}
       {#if f.status === "failed"}<button onclick={() => uploader.retry(f.id)}>Retry</button>{/if}
       {#if f.status === "uploading" || f.status === "queued"}<button onclick={() => uploader.cancel(f.id)}>Cancel</button>{/if}
