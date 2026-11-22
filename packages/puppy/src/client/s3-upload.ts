@@ -17,6 +17,8 @@ import type {
 import {
   completeResponse,
   contentTypeOf,
+  keyClash,
+  labelOf,
   objectKey,
   openResponse,
   partSizeOf,
@@ -330,9 +332,6 @@ const endpointRefusal = (
     },
   });
 
-const labelOf = ({ file, relativePath }: PreparedFile<unknown>) =>
-  relativePath ?? file.name;
-
 const claimOf = (prepared: PreparedFile<unknown>) => ({
   meta: prepared.meta,
   name: prepared.file.name,
@@ -351,7 +350,7 @@ const unsendable = (
 
   const [what, field] = Arr.isReadonlyArrayNonEmpty(unsent)
     ? [
-        `the meta of ${unsent.map(({ name, relativePath }) => relativePath ?? name).join(" and ")}`,
+        `the meta of ${unsent.map((claim) => labelOf(claim)).join(" and ")}`,
         "meta",
       ]
     : ["the input", "input"];
@@ -947,43 +946,37 @@ export function s3Upload<Meta, Input>(
   ) {
     const name = named(batch.input);
 
-    const keyed = yield* Effect.all(
+    const targets = yield* Effect.all(
       batch.files.map((prepared) =>
-        Option.match(files.find(prepared), {
-          onNone: () =>
-            name(prepared).pipe(
-              Effect.map((target) => ({ prepared, target, unheld: true }))
-            ),
-          onSome: (held) =>
-            Effect.succeed({ prepared, target: held, unheld: false }),
-        })
+        Effect.map(
+          Option.match(files.find(prepared), {
+            onNone: () => name(prepared),
+            onSome: Effect.succeed<Granted>,
+          }),
+          (target) => [prepared, target] as const
+        )
       )
     );
 
-    const firstByKey = new Map<string, PreparedFile<Meta>>();
+    const clash = keyClash(
+      targets.map(([prepared, { key }]) => [claimOf(prepared), key] as const),
+      "the key option of s3Upload"
+    );
 
-    for (const { prepared, target } of keyed) {
-      const first = firstByKey.get(target.key);
-
-      if (first !== undefined) {
-        const labels = [labelOf(first), labelOf(prepared)];
-
-        return yield* failure({
-          code: "bad_input",
-          data: { files: labels, key: target.key },
-          message: `${labels.join(" and ")} would both upload to the key "${target.key}", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file's relativePath or a random id, so each file in a batch gets its own key.`,
-          retryable: false,
-        });
-      }
-
-      firstByKey.set(target.key, prepared);
+    if (Option.isSome(clash)) {
+      return yield* failure({
+        code: "bad_input",
+        data: { code: "bad_input", message: clash.value },
+        message: clash.value,
+        retryable: false,
+      });
     }
 
-    for (const { prepared, target, unheld } of keyed) {
-      if (unheld) {
-        yield* hold(prepared, Effect.succeed(target));
-      }
-    }
+    yield* Effect.all(
+      targets.map(([prepared, target]) =>
+        hold(prepared, Effect.succeed(target))
+      )
+    );
 
     return plansOf(batch, name);
   });

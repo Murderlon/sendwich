@@ -22,6 +22,8 @@ import {
   acceptList,
   completeRequest,
   contentTypeOf,
+  keyClash,
+  labelOf,
   mediaTypeOf,
   objectKey,
   objectUrl,
@@ -309,37 +311,10 @@ const parsedWith = <Output>(
 
 type Claim = StartRequest["files"][number];
 
-const labelOf = (file: Pick<Claim, "name" | "relativePath">) =>
-  file.relativePath ?? file.name;
-
 const jsonBytes = (value: Schema.Json | undefined) =>
   value === undefined
     ? 0
     : new TextEncoder().encode(JSON.stringify(value)).length;
-
-const distinctKeys = (
-  named: readonly (readonly [Claim, string])[]
-): Result.Result<void, Refusal> => {
-  const firstByKey = new Map<string, Claim>();
-
-  for (const [file, key] of named) {
-    const first = firstByKey.get(key);
-
-    if (first !== undefined) {
-      return Result.fail(
-        refuse(
-          400,
-          "bad_input",
-          `${labelOf(first)} and ${labelOf(file)} would both upload to the key "${key}", so one would overwrite the other. Return a key from authorize that includes the file's relativePath or a random id, so each file in a batch gets its own key.`
-        )
-      );
-    }
-
-    firstByKey.set(key, file);
-  }
-
-  return Result.void;
-};
 
 const checkFiles = (
   restrictions: Restrictions,
@@ -638,7 +613,11 @@ export const s3Handler = <
       )
     );
 
-    yield* Effect.fromResult(distinctKeys(named));
+    const clash = keyClash(named, "authorize");
+
+    if (Option.isSome(clash)) {
+      return yield* refuse(400, "bad_input", clash.value);
+    }
 
     const now = yield* Clock.currentTimeMillis;
 

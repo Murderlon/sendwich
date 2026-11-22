@@ -1,6 +1,8 @@
 export {
   completeRequest,
   completeResponse,
+  keyClash,
+  labelOf,
   objectKey,
   openRequest,
   openResponse,

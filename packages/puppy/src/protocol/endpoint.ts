@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const isWellFormed = (text: string) => !/\p{Surrogate}/u.test(text);
@@ -35,6 +36,35 @@ export const pathInFolder = Schema.String.check(
       `relativePath ${JSON.stringify(path.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most ${maxPathLength} characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`
   )
 );
+
+interface Labeled {
+  readonly name: string;
+  readonly relativePath: string | null;
+}
+
+export const labelOf = ({ name, relativePath }: Labeled) =>
+  relativePath ?? name;
+
+export const keyClash = (
+  named: readonly (readonly [file: Labeled, key: string])[],
+  namer: string
+): Option.Option<string> => {
+  const firstByKey = new Map<string, Labeled>();
+
+  for (const [file, key] of named) {
+    const first = firstByKey.get(key);
+
+    if (first !== undefined) {
+      return Option.some(
+        `${labelOf(first)} and ${labelOf(file)} would both upload to the key "${key}", so one would overwrite the other. Return a key from ${namer} that includes the file's relativePath or a random id, so each file in a batch gets its own key.`
+      );
+    }
+
+    firstByKey.set(key, file);
+  }
+
+  return Option.none();
+};
 
 const fileClaim = Schema.Struct({
   meta: Schema.optionalKey(Schema.Json),

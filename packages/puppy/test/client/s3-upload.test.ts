@@ -504,12 +504,14 @@ describe("s3Upload's callbacks", () => {
           ]
         );
 
+        const message =
+          'x/a.txt and y/a.txt would both upload to the key "notes/a.txt", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
+
         expect([outcome.error, sign.mock.calls, seen]).toStrictEqual([
           {
             code: "bad_input",
-            data: { files: ["x/a.txt", "y/a.txt"], key: "notes/a.txt" },
-            message:
-              'x/a.txt and y/a.txt would both upload to the key "notes/a.txt", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.',
+            data: { code: "bad_input", message },
+            message,
             retryable: false,
           },
           [],
