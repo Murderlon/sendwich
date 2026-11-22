@@ -97,6 +97,8 @@ Mount the route. This one is a Next route handler:
 export const POST = (request: Request) => avatars(request);
 ```
 
+The route reads at most 16 MiB of the request body. `s3Upload` sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, comes near that. It stops reading a larger body and answers `413` with a refusal before `authorize` runs.
+
 On `node:http` or Express, which pass `(req, res)` rather than a `Request`, wrap the handler in `toNodeHandler`:
 
 ```ts
@@ -109,7 +111,7 @@ createServer(toNodeHandler(avatars)).listen(3000);
 app.post("/api/uploads/avatar", toNodeHandler(avatars));
 ```
 
-The listener reads the body, builds a `Request` from the method, URL and headers, and writes the route's `Response` back. It reads at most 1 MiB, more than any request `s3Upload` sends, and answers a larger body with `413` and a refusal without running the route. It also reads a body that `express.json()` or `express.raw()` already parsed. A route that takes a context, as described under `authorize` below, needs `context`, a function of the Node request that returns the context or a promise of it, as in `toNodeHandler(avatars, { context: (req: express.Request) => ({ user: req.user }) })`. When the route throws, Express receives the error through `next`. On `node:http`, the listener answers `500` and passes the error to `onError`, which logs it with `console.error` unless you pass your own, as in `toNodeHandler(avatars, { onError: (error) => logger.error(error) })`. If `onError` throws, the listener logs the route's error and what `onError` threw with `console.error`, and the server stays up.
+The listener reads the body, builds a `Request` from the method, URL and headers, and writes the route's `Response` back. It stops reading past the same 16 MiB, so Node buffers no more than that, and answers `413` with the same refusal without running the route. It also reads a body that `express.json()` or `express.raw()` already parsed. A route that takes a context, as described under `authorize` below, needs `context`, a function of the Node request that returns the context or a promise of it, as in `toNodeHandler(avatars, { context: (req: express.Request) => ({ user: req.user }) })`. When the route throws, Express receives the error through `next`. On `node:http`, the listener answers `500` and passes the error to `onError`, which logs it with `console.error` unless you pass your own, as in `toNodeHandler(avatars, { onError: (error) => logger.error(error) })`. If `onError` throws, the listener logs the route's error and what `onError` threw with `console.error`, and the server stays up.
 
 Point `s3Upload` at it, and pass the handler's type. A type-only import ships no server code to the browser:
 

@@ -1,22 +1,14 @@
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 
-import { refusalMessages } from "./refusal-messages.js";
+import { BodyRefused, cappedBody, tooLarge } from "./body.js";
 import type {
   NodeHandlerArguments,
   NodeListener,
   NodeRequest,
   NodeResponse,
 } from "./types.js";
-
-const maxBodyBytes = 1024 ** 2;
-
-class BodyRefused extends Data.TaggedError("BodyRefused")<{
-  readonly reason: "unreadable" | "too_large";
-  readonly cause?: unknown;
-}> {}
 
 const headersOf = ({ headers }: NodeRequest) => {
   const forwarded = new Headers();
@@ -47,18 +39,6 @@ const urlOf = (incoming: NodeRequest) => {
   );
 };
 
-const joined = (chunks: Iterable<Uint8Array>, bytes: number) => {
-  const body = new Uint8Array(bytes);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return body;
-};
-
 const bodyOf = (incoming: NodeRequest) => {
   if (incoming.method === "GET" || incoming.method === "HEAD") {
     return Effect.succeed(null);
@@ -76,23 +56,10 @@ const bodyOf = (incoming: NodeRequest) => {
     );
   }
 
-  return Stream.fromAsyncIterable(
-    incoming,
-    (cause) => new BodyRefused({ cause, reason: "unreadable" })
-  ).pipe(
-    Stream.mapAccumEffect(
-      () => 0,
-      (bytes, chunk) =>
-        bytes + chunk.byteLength > maxBodyBytes
-          ? Effect.fail(new BodyRefused({ reason: "too_large" }))
-          : Effect.succeed([bytes + chunk.byteLength, [chunk]] as const)
-    ),
-    Stream.runCollect,
-    Effect.map((chunks) =>
-      joined(
-        chunks,
-        chunks.reduce((bytes, chunk) => bytes + chunk.byteLength, 0)
-      )
+  return cappedBody(
+    Stream.fromAsyncIterable(
+      incoming,
+      (cause) => new BodyRefused({ cause, reason: "unreadable" })
     )
   );
 };
@@ -105,21 +72,15 @@ const answerEmpty = (outgoing: NodeResponse, status: number) =>
     }
   });
 
-const tooLarge = new TextEncoder().encode(
-  JSON.stringify({
-    code: "bad_input",
-    detail: `puppy toNodeHandler stopped reading the request body past ${maxBodyBytes} bytes (1 MiB), and no request s3Upload sends is that large. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
-    message: refusalMessages.bad_input,
-  })
-);
+const tooLargeBody = new TextEncoder().encode(JSON.stringify(tooLarge.body));
 
 const answerTooLarge = (outgoing: NodeResponse) =>
   Effect.sync(() => {
-    outgoing.writeHead(413, {
+    outgoing.writeHead(tooLarge.status, {
       connection: "close",
       "content-type": "application/json",
     });
-    outgoing.end(tooLarge);
+    outgoing.end(tooLargeBody);
   });
 
 const reported = (report: (cause: unknown) => void, cause: unknown) =>

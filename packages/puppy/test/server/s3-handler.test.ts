@@ -98,6 +98,29 @@ const settled = <A>(promise: () => Promise<A>) =>
 const thrown = (handler: (request: Request) => Promise<Response>, body: Body) =>
   settled(() => handler(requestOf(body)));
 
+const streamed = (chunks: number) => {
+  const chunkBytes = 64 * 1024;
+  const read = { bytes: 0, canceled: false };
+
+  const body = new ReadableStream<Uint8Array>({
+    cancel: () => {
+      read.canceled = true;
+    },
+    pull: (controller) => {
+      if (read.bytes === chunks * chunkBytes) {
+        controller.close();
+
+        return;
+      }
+
+      read.bytes += chunkBytes;
+      controller.enqueue(new Uint8Array(chunkBytes).fill(32));
+    },
+  });
+
+  return { body, read };
+};
+
 const grantOf = Effect.fnUntraced(function* grantOf(
   handler: (request: Request) => Promise<Response>,
   file: Claim = photo
@@ -549,6 +572,95 @@ describe("s3Handler start", () => {
           json: {
             code: "bad_input",
             detail: `puppy/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+            message: "The upload was refused. Check the file and try again.",
+          },
+          status: 400,
+        });
+        expect(authorize).not.toHaveBeenCalled();
+      })
+  );
+
+  it.effect(
+    "stops reading a body streamed past 16 MiB and answers 413 bad_input before authorize runs",
+    () =>
+      Effect.gen(function* largeBody() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        const { body, read } = streamed(320);
+
+        const answered = yield* Effect.promise(() =>
+          avatars({ authorize })(
+            new Request("https://app.example.com/api/uploads", {
+              body,
+              duplex: "half",
+              method: "POST",
+            })
+          )
+        ).pipe(Effect.flatMap(answer));
+
+        expect([answered, read.canceled]).toStrictEqual([
+          {
+            json: {
+              code: "bad_input",
+              detail:
+                "puppy/server stopped reading the request body past 16777216 bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.",
+              message: "The upload was refused. Check the file and try again.",
+            },
+            status: 413,
+          },
+          true,
+        ]);
+        expect(read.bytes).toBeLessThan(17 * 1024 ** 2);
+        expect(authorize).not.toHaveBeenCalled();
+      })
+  );
+
+  it.effect("reads a body of exactly 16 MiB", () =>
+    Effect.gen(function* fullBody() {
+      const sent = JSON.stringify({ files: [photo], type: "start" });
+
+      const { json, status } = yield* post(avatars(), {
+        raw: `${sent}${" ".repeat(16 * 1024 ** 2 - sent.length)}`,
+      });
+
+      expect([status, json]).toMatchObject([
+        200,
+        { files: [{ key: "avatars/user-1/me.png" }] },
+      ]);
+    })
+  );
+
+  it.effect(
+    "answers 400 bad_input when the request body breaks off while it reads, before authorize runs",
+    () =>
+      Effect.gen(function* brokenBody() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        const answered = yield* Effect.promise(() =>
+          avatars({ authorize })(
+            new Request("https://app.example.com/api/uploads", {
+              body: new ReadableStream<Uint8Array>({
+                pull: (controller) => {
+                  controller.error(new Error("aborted"));
+                },
+              }),
+              duplex: "half",
+              method: "POST",
+            })
+          )
+        ).pipe(Effect.flatMap(answer));
+
+        expect(answered).toStrictEqual({
+          json: {
+            code: "bad_input",
+            detail:
+              "puppy/server could not read this request: the body broke off while it was read. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.",
             message: "The upload was refused. Check the file and try again.",
           },
           status: 400,

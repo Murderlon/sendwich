@@ -371,7 +371,7 @@ describe("toNodeHandler", () => {
   );
 
   it.live(
-    "stops reading a body past 1 MiB and answers 413 with a refusal, and never runs the route",
+    "stops reading a body past 16 MiB and answers 413 with a refusal, and never runs the route",
     () =>
       Effect.gen(function* largeBody() {
         const authorized: unknown[] = [];
@@ -386,7 +386,7 @@ describe("toNodeHandler", () => {
           )
         );
 
-        const answer = yield* posted(url, {}, "x".repeat(1024 ** 2 + 1));
+        const answer = yield* posted(url, {}, "x".repeat(16 * 1024 ** 2 + 1));
 
         expect([
           answer.status,
@@ -399,7 +399,7 @@ describe("toNodeHandler", () => {
           {
             code: "bad_input",
             detail:
-              "puppy toNodeHandler stopped reading the request body past 1048576 bytes (1 MiB), and no request s3Upload sends is that large. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.",
+              "puppy/server stopped reading the request body past 16777216 bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.",
             message: "The upload was refused. Check the file and try again.",
           },
           [],
@@ -407,7 +407,7 @@ describe("toNodeHandler", () => {
       }).pipe(Effect.scoped)
   );
 
-  it.live("reads a body of exactly 1 MiB", () =>
+  it.live("reads a body of exactly 16 MiB", () =>
     Effect.gen(function* fullBody() {
       const url = yield* serving(toNodeHandler(avatars(() => keyed("user-1"))));
 
@@ -418,7 +418,7 @@ describe("toNodeHandler", () => {
           (yield* posted(
             url,
             {},
-            `${body}${" ".repeat(1024 ** 2 - body.length)}`
+            `${body}${" ".repeat(16 * 1024 ** 2 - body.length)}`
           )).body
         )
       ).toStrictEqual(["avatars/user-1/me.png"]);

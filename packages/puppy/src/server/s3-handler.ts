@@ -6,6 +6,7 @@ import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import type {
   CompleteRequest,
@@ -39,6 +40,7 @@ import {
 } from "#protocol";
 import type { FileClaim } from "#protocol/types";
 
+import { BodyRefused, cappedBody, tooLarge } from "./body.js";
 import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
 import { refusalMessages } from "./refusal-messages.js";
@@ -128,6 +130,8 @@ const decodeOptions = Schema.decodeUnknownResult(
     ),
   })
 );
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
 const decodeType = Schema.decodeUnknownEffect(requestType);
 
@@ -743,10 +747,27 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
     request: Request,
     context: Context
   ) {
-    const body: unknown = yield* Effect.tryPromise({
-      catch: () => badBody("the body is not JSON"),
-      try: () => request.json(),
-    });
+    const sent = request.body;
+
+    const bytes = yield* cappedBody(
+      sent === null
+        ? Stream.empty
+        : Stream.fromReadableStream<Uint8Array, BodyRefused>({
+            evaluate: () => sent,
+            onError: (cause) =>
+              new BodyRefused({ cause, reason: "unreadable" }),
+          })
+    ).pipe(
+      Effect.mapError(({ reason }) =>
+        reason === "too_large"
+          ? new Refusal(tooLarge)
+          : badBody("the body broke off while it was read")
+      )
+    );
+
+    const body = yield* decodeJson(new TextDecoder().decode(bytes)).pipe(
+      Effect.mapError(() => badBody("the body is not JSON"))
+    );
 
     const unreadable = Effect.mapError(({ message }: Schema.SchemaError) =>
       badBody(message)

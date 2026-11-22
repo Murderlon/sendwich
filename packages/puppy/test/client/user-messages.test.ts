@@ -452,9 +452,10 @@ const postedToNode = (body: Uint8Array) =>
 const refusals = [
   ["a body that is not JSON", postedText(route(), "not json")],
   [
-    "a body over 1 MiB through toNodeHandler",
-    postedToNode(new Uint8Array(1024 ** 2 + 1)),
+    "a body over 16 MiB through toNodeHandler",
+    postedToNode(new Uint8Array(16 * 1024 ** 2 + 1)),
   ],
+  ["a body over 16 MiB", postedText(route(), " ".repeat(16 * 1024 ** 2 + 1))],
   ["a start without files", posted(route(), { type: "start" })],
   [
     "more files than maxFiles",
@@ -674,7 +675,8 @@ const expectedCodes = [
   ["the route's headers rejected", "server"],
   ["meta held a value JSON cannot carry", "server"],
   ["s3Handler refused a body that is not JSON", "bad_input"],
-  ["s3Handler refused a body over 1 MiB through toNodeHandler", "bad_input"],
+  ["s3Handler refused a body over 16 MiB through toNodeHandler", "bad_input"],
+  ["s3Handler refused a body over 16 MiB", "bad_input"],
   ["s3Handler refused a start without files", "bad_input"],
   ["s3Handler refused more files than maxFiles", "bad_input"],
   ["s3Handler refused a type accept leaves out", "invalid_type"],
