@@ -591,6 +591,18 @@ export const fail = <Done, Meta>(
         }
   );
 
+export const backedOff = <Done, Meta>(
+  state: State<Done, Meta>,
+  id: string,
+  due: number
+): State<Done, Meta> =>
+  edit(
+    state,
+    (tracked) =>
+      among(new Set([id]), ["queued"])(tracked) && tracked.due === due,
+    (tracked) => ({ ...tracked, due: 0 })
+  );
+
 export const reprepare = <Done, Meta>(
   state: State<Done, Meta>,
   id: string

@@ -5,7 +5,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
-import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -34,6 +33,7 @@ import {
   admit,
   asFile,
   awaitPreparing,
+  backedOff,
   cancel,
   complete,
   dismissRejection,
@@ -428,7 +428,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
       if (due > now) {
         yield* FiberSet.run(
           tasks,
-          Effect.sleep(due - now).pipe(Effect.andThen(commit(identity)))
+          Effect.sleep(due - now).pipe(
+            Effect.andThen(commit((state) => backedOff(state, id, due)))
+          )
         );
       }
     });
