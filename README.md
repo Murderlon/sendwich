@@ -354,7 +354,11 @@ export const AvatarField = () => {
 };
 ```
 
-`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup: `v-bind="rootProps"` in Vue, and `{...dz.rootProps}` in Svelte. Options take effect when they change. In Vue, pass each option as a value, a ref or a getter. In Svelte, pass the options as a getter, such as `useDropzone(uploader, () => ({ disabled }))`.
+`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup through the returned object: `v-bind="dz.rootProps"` in Vue, and `{...dz.rootProps}` in Svelte.
+
+Every binding reads `input` at each batch, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
+
+In Vue and Svelte, keep the returned objects whole. `uploader.files` and `dz.rootProps` stay current, but a destructured value is a copy that stops updating. In Vue, `toRefs(uploader)` gives refs you can destructure. React renders again on each change, so destructuring works there.
 
 With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
 
