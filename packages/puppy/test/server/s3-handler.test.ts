@@ -655,9 +655,11 @@ describe("s3Handler start", () => {
           )
         ).pipe(Effect.flatMap(answer));
 
-        expect([answered.status, authorize.mock.calls.length]).toStrictEqual([
-          400, 0,
-        ]);
+        expect([
+          answered.status,
+          answered.json,
+          authorize.mock.calls.length,
+        ]).toMatchObject([400, { code: "bad_input" }, 0]);
       })
   );
 
