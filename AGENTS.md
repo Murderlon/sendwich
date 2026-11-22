@@ -27,7 +27,7 @@ puppy is a client library for uploading files over HTTP to the app's own backend
 
 | Entry | Home | Job | May import |
 | --- | --- | --- | --- |
-| `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. The rules every end must agree on: restriction matching and size parsing, the S3 request shapes and part layout, SigV4 presigning | nothing |
+| `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. The rules every end must agree on: restriction matching and size parsing, the S3 request shapes and part layout, SigV4 presigning. `#protocol/types` holds the types public declarations name, and imports no Effect | nothing |
 | `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, retries, progress | `#protocol` |
 | `puppy/server` | `packages/puppy/src/server/` | `s3Handler`: the route that authorizes a batch, seals a grant per file, presigns each S3 request within it, and confirms each finished upload, plus `verify` and `url` for the app's backend | `#protocol` |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
@@ -37,11 +37,12 @@ puppy is a client library for uploading files over HTTP to the app's own backend
 Rules the table implies:
 
 - **Read browser globals late.** `puppy/client` and the bindings are imported during SSR, so they read `window`, `document`, and friends only inside the function that needs them.
+- **Public declarations need only ES2022 and DOM.** An app may typecheck with `skipLibCheck` off, a `lib` Effect's types do not build under, and no `@types/node`. Put each type a public export names in a module that imports no Effect, such as `#protocol/types`, `client/types.ts` or `server/types.ts`, and import it with `import type`. `packages/puppy/test/declarations.test.ts` typechecks an app that imports every entry from `dist` with `skipLibCheck` off, `lib` ES2022 and DOM, and no `@types/node`, and fails on any error or any declaration file outside puppy.
 - **Nothing imports `puppy/image`.** Users pass a transform in, so apps without images ship no canvas code.
 - **Bindings stay thin.** A binding subscribes to the uploader store and returns framework-native state and prop getters. Upload behavior (state transitions, restrictions, retries, messages) lives in `puppy/client`. When a binding needs new behavior, add it to the client so all four frameworks get it.
 - **The backend is the authority.** The restrictions declared on `httpUpload` are a courtesy check that saves a request. The app's backend checks them again.
 - **Code lives in the entry that uses it.** Code that more than one end must agree on lives in `#protocol`, which never reads a browser global. A file outside an entry directory fails `puppy-boundaries/known-zone`.
-- **Workspace code resolves to source.** Every `exports` entry lists the `@puppy/source` condition first, pointing at `src/<entry>/index.ts`, and every package names it in its tsconfig `customConditions` and its Vitest `resolve.conditions` and `ssr.resolve.conditions`. Typecheck and tests then never read a stale `dist`. The tarball ships only `dist`, so consumers resolve `types` and `default`.
+- **Workspace code resolves to source.** Every `exports` entry lists the `@puppy/source` condition first, pointing at `src/<entry>/index.ts`, and every package names it in its tsconfig `customConditions` and its Vitest `resolve.conditions` and `ssr.resolve.conditions`. Typecheck and tests then never read a stale `dist`. The one test that reads `dist` is `packages/puppy/test/declarations.test.ts`, which typechecks the published declarations and fails when `dist` is older than `src`. The tarball ships only `dist`, so consumers resolve `types` and `default`.
 - Tests live in `packages/<package>/test/` and may import anything.
 
 ## Terms

@@ -10,17 +10,8 @@ import { objectUrl, presign } from "#protocol";
 import type { Grant } from "./grant.js";
 import { openGrant } from "./grant.js";
 import { headObject } from "./s3.js";
+import type { StoredObject, VerifiedUpload } from "./types.js";
 import type { UploadRefusedError } from "./upload-refused.js";
-
-export interface StoredObject {
-  readonly key: string;
-  readonly size: number;
-  readonly type: string;
-}
-
-export interface VerifiedUpload<Meta = undefined> extends StoredObject {
-  readonly meta: Meta;
-}
 
 interface Bucket {
   readonly endpoint: URL;

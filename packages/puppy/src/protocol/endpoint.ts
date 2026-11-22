@@ -161,14 +161,6 @@ export const completeResponse = Schema.Struct({
   data: Schema.optionalKey(Schema.Unknown),
 });
 
-export interface RouteTypes<Input, Data, Meta = never> {
-  readonly "~puppy"?: {
-    readonly input: Input;
-    readonly data: Data;
-    readonly meta: Meta;
-  };
-}
-
 const refusalCodes = [
   "bad_input",
   "forbidden",

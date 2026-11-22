@@ -1,4 +1,4 @@
-import type { RouteTypes, S3Request, Size } from "#protocol";
+import type { RouteTypes, S3Request, Size } from "#protocol/types";
 
 export interface Progress {
   readonly loaded: number;

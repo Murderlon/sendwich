@@ -155,6 +155,30 @@ const fixtures: readonly Fixture[] = [
     source: 'import { x } from "#protocol";\nexport { x };\n',
   },
   {
+    file: "packages/puppy/src/client/protocol-types-import.ts",
+    findings: [],
+    source:
+      'import type { Size } from "#protocol/types";\nexport type { Size };\n',
+  },
+  {
+    file: "packages/puppy/src/dom/protocol-types-import.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import type { Size } from "#protocol/types";\nexport type { Size };\n',
+  },
+  {
+    file: "packages/puppy/src/protocol/types-self-import.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import type { Size } from "#protocol/types";\nexport type { Size };\n',
+  },
+  {
+    file: "packages/puppy/src/server/protocol-unknown-subpath.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import type { Size } from "#protocol/internal";\nexport type { Size };\n',
+  },
+  {
     file: "packages/puppy/src/protocol/client-import.ts",
     findings: [["zone-imports", 1]],
     source:

@@ -1,32 +1,6 @@
 import * as Option from "effect/Option";
 
-export type S3Request =
-  | {
-      readonly operation: "putObject";
-      readonly key: string;
-      readonly contentType: string;
-    }
-  | {
-      readonly operation: "createMultipartUpload";
-      readonly key: string;
-      readonly contentType: string;
-    }
-  | {
-      readonly operation: "uploadPart";
-      readonly key: string;
-      readonly uploadId: string;
-      readonly partNumber: number;
-    }
-  | {
-      readonly operation: "completeMultipartUpload";
-      readonly key: string;
-      readonly uploadId: string;
-    }
-  | {
-      readonly operation: "abortMultipartUpload";
-      readonly key: string;
-      readonly uploadId: string;
-    };
+import type { S3Request } from "./types.js";
 
 export interface RequestLine {
   readonly method: "DELETE" | "POST" | "PUT";

@@ -6,7 +6,7 @@ export { signWithCredentials } from "./sigv4.js";
 
 export type { S3Credentials, SignWithCredentialsOptions } from "./sigv4.js";
 
-export type { S3Request, Size } from "#protocol";
+export type { S3Request, Size } from "#protocol/types";
 
 export type {
   BatchUploadOptions,

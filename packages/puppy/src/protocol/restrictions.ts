@@ -8,19 +8,11 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-export type SizeUnit = "B" | "KB" | "MB" | "GB" | "KiB" | "MiB" | "GiB";
-
-export type Size = number | `${number}${SizeUnit}`;
+import type { FileClaim } from "./types.js";
 
 export type FileRejection =
   | { readonly reason: "type" }
   | { readonly reason: "size"; readonly maxSize: number };
-
-export interface FileClaim {
-  readonly name: string;
-  readonly size: number;
-  readonly type: string;
-}
 
 export interface Restrictions {
   readonly accept: readonly string[];
