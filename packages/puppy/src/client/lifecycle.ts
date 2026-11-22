@@ -516,6 +516,15 @@ export const cancel = <Done, Meta>(
     moveTo("canceled")
   );
 
+export const abandon = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> =>
+  edit(
+    state,
+    among(null, ["idle", "preparing", "queued", "uploading"]),
+    moveTo("canceled")
+  );
+
 export const remove = <Done, Meta>(
   state: State<Done, Meta>,
   id: string

@@ -45,6 +45,7 @@ describe("httpUpload(...).upload", () => {
         );
 
         expect(result).toStrictEqual({
+          canceled: [],
           completed: ["a.png", "b.png"].map((name, index) => ({
             id: fileId,
             meta: {},
@@ -80,6 +81,7 @@ describe("httpUpload(...).upload", () => {
         const result = yield* run(photos().upload, [big]);
 
         expect(result).toStrictEqual({
+          canceled: [],
           completed: [],
           failed: [],
           rejections: [
@@ -98,7 +100,7 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
-    "rejects with the caller's AbortError when the signal aborts mid-request",
+    "resolves with the file canceled when the signal aborts mid-request",
     () =>
       Effect.gen(function* uploadAborted() {
         const controller = new AbortController();
@@ -111,14 +113,74 @@ describe("httpUpload(...).upload", () => {
           return Promise.resolve(Response.json({}));
         });
 
-        const exit = yield* Effect.exit(
-          run(photos().upload, [pngFile()], { signal: controller.signal })
+        const outcome = yield* run(photos().upload, [pngFile()], {
+          signal: controller.signal,
+        });
+
+        expect([
+          outcome.canceled.map(({ name, status }) => [name, status]),
+          outcome.completed,
+          outcome.failed,
+          signals.map((signal) => signal.aborted),
+        ]).toStrictEqual([[["me.png", "canceled"]], [], [], [true]]);
+      })
+  );
+
+  it.effect(
+    "keeps a file the backend stored in completed when the signal aborts a later one",
+    () =>
+      Effect.gen(function* uploadAbortedAfterOne() {
+        const controller = new AbortController();
+
+        const backend = receiver((sent) => {
+          if (sent.name === "a.png") {
+            return echo(sent);
+          }
+
+          controller.abort();
+
+          return "hold";
+        });
+
+        const outcome = yield* run(
+          photos().upload,
+          [pngFile("a.png"), pngFile("b.png")],
+          { concurrency: 1, signal: controller.signal }
         );
 
         expect([
-          Exit.isFailure(exit) && Cause.squash(exit.cause),
-          signals.map((signal) => signal.aborted),
-        ]).toMatchObject([{ name: "AbortError" }, [true]]);
+          outcome.completed.map(({ name, result }) => [name, result]),
+          outcome.canceled.map(({ name }) => name),
+          backend.sent.map((sent) => [sent.name, sent.state()]),
+        ]).toStrictEqual([
+          [["a.png", { name: "a.png" }]],
+          ["b.png"],
+          [
+            ["a.png", 200],
+            ["b.png", "aborted"],
+          ],
+        ]);
+      })
+  );
+
+  it.effect(
+    "sends nothing and resolves with every file canceled when the signal aborted before the call",
+    () =>
+      Effect.gen(function* uploadAbortedBefore() {
+        const backend = receiver();
+
+        const outcome = yield* run(
+          photos().upload,
+          [pngFile("a.png"), pngFile("b.png")],
+          { signal: AbortSignal.abort() }
+        );
+
+        expect([
+          outcome.canceled.map(({ name }) => name),
+          outcome.completed,
+          outcome.failed,
+          backend.sent,
+        ]).toStrictEqual([["a.png", "b.png"], [], [], []]);
       })
   );
 
@@ -148,14 +210,14 @@ describe("httpUpload(...).upload", () => {
           )
         );
 
-        const exit = yield* Effect.exit(
-          run(photos().upload, [pngFile()], { signal: controller.signal })
-        );
+        const outcome = yield* run(photos().upload, [pngFile()], {
+          signal: controller.signal,
+        });
 
         expect([
-          Exit.isFailure(exit) && Cause.squash(exit.cause),
+          outcome.canceled.map(({ name }) => name),
           cancelled.length,
-        ]).toMatchObject([{ name: "AbortError" }, 1]);
+        ]).toStrictEqual([["me.png"], 1]);
       })
   );
 

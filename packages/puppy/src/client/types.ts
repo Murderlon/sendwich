@@ -119,6 +119,7 @@ export interface UploaderSnapshot<Result, Meta> {
 export interface UploadResult<Result, Meta> {
   readonly completed: readonly CompletedFile<Result, Meta>[];
   readonly failed: readonly FailedFile<Meta>[];
+  readonly canceled: readonly CanceledFile<Meta>[];
   readonly rejections: readonly Rejection[];
 }
 

@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { acceptList } from "#protocol";
 
-import { addedOf } from "./lifecycle.js";
+import { abandon, addedOf } from "./lifecycle.js";
 import { atLeastOne } from "./shared.js";
 import type { StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
@@ -117,10 +117,10 @@ const progressReporter = (onProgress: (progress: Progress) => void) => {
   };
 };
 
-const abortedBy = (signal: AbortSignal) =>
-  Effect.callback<never>((resume) => {
+const aborted = (signal: AbortSignal) =>
+  Effect.callback<AbortSignal>((resume) => {
     const abort = () => {
-      resume(Effect.die(signal.reason));
+      resume(Effect.succeed(signal));
     };
 
     signal.addEventListener("abort", abort, { once: true });
@@ -134,12 +134,6 @@ const abortedBy = (signal: AbortSignal) =>
     });
   });
 
-const withSignal = <A, E, R>(
-  program: Effect.Effect<A, E, R>,
-  signal: AbortSignal | undefined
-): Effect.Effect<A, E, R> =>
-  signal === undefined ? program : Effect.raceFirst(abortedBy(signal), program);
-
 export const looseHandle = <Done, Meta, Input>({
   attempts: defaultAttempts,
   messages,
@@ -150,37 +144,43 @@ export const looseHandle = <Done, Meta, Input>({
     batch: BatchSettings<Meta, Input> = {}
   ) =>
     Effect.runPromise(
-      withSignal(
-        Effect.scoped(
-          Effect.gen(function* uploadOnce() {
-            const { attempts, concurrency } = limits(
-              "upload",
-              defaultAttempts,
-              batch
+      Effect.scoped(
+        Effect.gen(function* uploadOnce() {
+          const { attempts, concurrency } = limits(
+            "upload",
+            defaultAttempts,
+            batch
+          );
+
+          const store = yield* openStore({
+            attempts,
+            autoUpload: false,
+            concurrency,
+            input: readerOf(batch.input),
+            messages,
+            metaOf: batch.meta ?? noMeta,
+            strategy,
+            transforms: [],
+          });
+
+          if (batch.onProgress !== undefined) {
+            store.listeners.add(progressReporter(batch.onProgress));
+          }
+
+          yield* store.add(Array.from(files, addedOf<Done, Meta>));
+
+          if (batch.signal !== undefined) {
+            yield* Effect.forkScoped(
+              aborted(batch.signal).pipe(
+                Effect.andThen(store.command(abandon))
+              ),
+              { startImmediately: true }
             );
+          }
 
-            const store = yield* openStore({
-              attempts,
-              autoUpload: false,
-              concurrency,
-              input: readerOf(batch.input),
-              messages,
-              metaOf: batch.meta ?? noMeta,
-              strategy,
-              transforms: [],
-            });
-
-            if (batch.onProgress !== undefined) {
-              store.listeners.add(progressReporter(batch.onProgress));
-            }
-
-            yield* store.add(Array.from(files, addedOf<Done, Meta>));
-
-            return yield* store.upload;
-          })
-        ).pipe(Effect.orDie),
-        batch.signal
-      )
+          return yield* store.upload;
+        })
+      ).pipe(Effect.orDie)
     ),
   uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
     const { attempts, concurrency, preview, sourceAccept } = limits(

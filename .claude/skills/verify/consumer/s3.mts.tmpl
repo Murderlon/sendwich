@@ -59,7 +59,7 @@ if (
   result.completed.length !== files.length ||
   result.failed.length > 0 ||
   result.rejections.length > 0 ||
-  result.error !== null
+  result.canceled.length > 0
 ) {
   process.exitCode = 1;
 }

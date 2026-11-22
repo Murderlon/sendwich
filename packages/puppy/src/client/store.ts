@@ -199,6 +199,7 @@ const settled = (map: FiberMap.FiberMap<string>, id: string) =>
 const outcomeOf = <Done, Meta>(
   snapshot: Snapshot<Done, Meta>
 ): UploadResult<Done, Meta> => ({
+  canceled: snapshot.files.filter((view) => view.status === "canceled"),
   completed: snapshot.files.filter((view) => view.status === "complete"),
   failed: snapshot.failed,
   rejections: snapshot.rejections,

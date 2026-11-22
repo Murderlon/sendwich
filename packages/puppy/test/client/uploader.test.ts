@@ -507,7 +507,7 @@ describe("httpUpload(...).uploader", () => {
         const result = yield* run(uploader.upload);
 
         expect([declined, declinedStatuses]).toStrictEqual([
-          { completed: [], failed: [], rejections: [] },
+          { canceled: [], completed: [], failed: [], rejections: [] },
           ["idle", "idle"],
         ]);
         expect(result.completed.map((file) => file.meta)).toStrictEqual([
@@ -728,13 +728,15 @@ describe("httpUpload(...).uploader", () => {
 
         expect({
           aborted: signals.map((signal) => signal.aborted),
+          canceled: result.canceled.map(({ name }) => name),
           files: uploader.getSnapshot().files.map((file) => file.status),
-          result,
+          result: [result.completed, result.failed, result.rejections],
           sent: backend.sent.length,
         }).toStrictEqual({
           aborted: [true],
+          canceled: command === "cancel" ? ["a.png"] : [],
           files: command === "cancel" ? ["canceled"] : [],
-          result: { completed: [], failed: [], rejections: [] },
+          result: [[], [], []],
           sent: 0,
         });
       })
@@ -766,12 +768,12 @@ describe("httpUpload(...).uploader", () => {
         uploader.retry();
         yield* quiet;
 
-        expect(result).toStrictEqual({
-          completed: [],
-          failed: [],
-          rejections: [],
-        });
-        expect(uploader.getSnapshot().files[0]?.status).toBe("canceled");
+        expect([
+          result.canceled.map(({ name, status }) => [name, status]),
+          result.completed,
+          result.failed,
+          uploader.getSnapshot().files[0]?.status,
+        ]).toStrictEqual([[["a.png", "canceled"]], [], [], "canceled"]);
         expect(hooked).toStrictEqual([]);
         expect(backend.sent).toStrictEqual([]);
       })
@@ -910,7 +912,7 @@ describe("httpUpload(...).uploader", () => {
           uploader.getSnapshot().files.map(({ status }) => status),
           thrown,
         ]).toStrictEqual([
-          { completed: [], failed: [], rejections: [] },
+          { canceled: [], completed: [], failed: [], rejections: [] },
           ["idle"],
           [broke],
         ]);
