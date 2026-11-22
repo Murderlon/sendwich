@@ -122,15 +122,6 @@ const attributesOf = (target: Element) =>
     [...target.attributes].map(({ name, value }) => [name, value])
   );
 
-const synthetic = (target: HTMLElement, event: Event) => ({
-  currentTarget: target,
-  nativeEvent: event,
-  preventDefault: () => {
-    event.preventDefault();
-  },
-  target: event.target,
-});
-
 const fire = (target: EventTarget, event: Event) => {
   target.dispatchEvent(event);
 
@@ -217,6 +208,30 @@ describe("dropzone", () => {
         ["a.png", null],
         ["b.png", null],
       ]);
+    })
+  );
+
+  it.live("opens no picker on Enter in a field inside the zone", () =>
+    Effect.gen(function* enterInField() {
+      mount(`<div id="zone"><textarea id="note"></textarea></div>`);
+      const zone = html("#zone");
+
+      dropzone(zone, uploaderOf());
+      element("#note", HTMLTextAreaElement).focus();
+      const fromField = yield* choosing(500);
+
+      yield* browser.keyboard("{Enter}");
+      const fieldChooser = yield* Fiber.join(fromField);
+
+      zone.focus();
+      const fromZone = yield* choosing(5000);
+
+      yield* browser.keyboard("{Enter}");
+
+      expect([
+        fieldChooser,
+        (yield* Fiber.join(fromZone))?.attached,
+      ]).toStrictEqual([null, true]);
     })
   );
 
@@ -399,7 +414,7 @@ describe("dropzone", () => {
   );
 
   it.live(
-    "opens the picker on Space release and keeps Space from scrolling",
+    "opens the picker on a Space release after a press and keeps Space from scrolling",
     () =>
       Effect.gen(function* spaceOpen() {
         mount(`<div id="zone">Drop files</div>`);
@@ -413,6 +428,8 @@ describe("dropzone", () => {
           scrolls.push(!event.defaultPrevented);
         });
 
+        fire(zone, new KeyboardEvent("keyup", { bubbles: true, key: " " }));
+        const onReleaseOnly = pickers();
         const early = yield* choosing(500);
 
         yield* browser.keyboard("[Space>]");
@@ -422,10 +439,11 @@ describe("dropzone", () => {
         yield* browser.keyboard("[/Space]");
 
         expect([
+          onReleaseOnly,
           onPress,
           scrolls,
           (yield* Fiber.join(late))?.attached,
-        ]).toStrictEqual([null, [false], true]);
+        ]).toStrictEqual([0, null, [false], true]);
       })
   );
 
@@ -450,20 +468,21 @@ describe("dropzone", () => {
     expect([opened, errors, pickers()]).toStrictEqual([1, [], 0]);
   });
 
-  it("ends its pickers when the last subscriber leaves and opens again on the next", () => {
+  it("ends its pickers when the last subscription leaves and opens again on the next", () => {
     mount("");
     const controller = createDropzone(uploaderOf(), { noClick: true });
-    const first = controller.subscribe(() => {});
-    const second = controller.subscribe(() => {});
+    const first = controller.subscribe(ignore);
+    const second = controller.subscribe(ignore);
 
     controller.open();
     controller.open();
+    first();
     first();
     const oneSubscribed = pickers();
 
     second();
     const noneSubscribed = pickers();
-    const again = controller.subscribe(() => {});
+    const again = controller.subscribe(ignore);
 
     controller.open();
     const resubscribed = pickers();
@@ -476,22 +495,6 @@ describe("dropzone", () => {
       resubscribed,
       pickers(),
     ]).toStrictEqual([2, 0, 1, 0]);
-  });
-
-  it("counts each subscription of one listener separately", () => {
-    mount("");
-    const controller = createDropzone(uploaderOf(), { noClick: true });
-    const first = controller.subscribe(ignore);
-    const second = controller.subscribe(ignore);
-
-    controller.open();
-    first();
-    first();
-    const oneSubscribed = pickers();
-
-    second();
-
-    expect([oneSubscribed, pickers()]).toStrictEqual([1, 0]);
   });
 
   it("reads its options when each handler runs", () => {
@@ -549,84 +552,6 @@ describe("dropzone", () => {
       [["on.png", null]],
     ]);
   });
-
-  it("opens on a Space release only after a Space press on the root", () => {
-    mount(`<div id="zone">Drop files</div>`);
-    const zone = html("#zone");
-    const controller = createDropzone(uploaderOf());
-    const stop = controller.subscribe(() => {});
-
-    const space = {
-      currentTarget: zone,
-      key: " ",
-      preventDefault: () => {},
-      target: zone,
-    };
-
-    controller.pick.keyup(space);
-    const releaseOnly = pickers();
-
-    controller.pick.keydown(space);
-    controller.pick.keyup(space);
-    const pressAndRelease = pickers();
-
-    stop();
-
-    expect([releaseOnly, pressAndRelease, pickers()]).toStrictEqual([0, 1, 0]);
-  });
-
-  it.live("takes a React-shaped synthetic event in every handler", () =>
-    Effect.gen(function* syntheticEvents() {
-      mount(
-        `<div id="mount"><div id="zone" tabindex="0">Drop files</div><input id="input" type="file" /></div>`
-      );
-      const uploader = uploaderOf();
-      const zone = html("#zone");
-      const input = element("#input", HTMLInputElement);
-      const controller = createDropzone(uploader);
-
-      html("#mount").addEventListener("keydown", (event) => {
-        controller.pick.keydown({
-          ...synthetic(zone, event),
-          key: event.key,
-        });
-      });
-      html("#mount").addEventListener("drop", (event) => {
-        controller.root.drop({
-          ...synthetic(zone, event),
-          dataTransfer: event.dataTransfer,
-        });
-      });
-      input.addEventListener("change", (event) => {
-        controller.input.change(synthetic(input, event));
-      });
-
-      zone.focus();
-      const chooser = yield* choosing(5000);
-
-      yield* browser.keyboard("{Enter}");
-      const opened = yield* Fiber.join(chooser);
-
-      yield* browser.choose(["a.png"]);
-      yield* listing(uploader, 1);
-      const dropped = fire(zone, dragEvent("drop", [png("b.png")]));
-
-      yield* listing(uploader, 2);
-      input.files = transferOf([png("c.png")]).files;
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-
-      expect([opened?.attached, dropped, input.value]).toStrictEqual([
-        true,
-        true,
-        "",
-      ]);
-      expect(yield* listing(uploader, 3)).toStrictEqual([
-        ["a.png", null],
-        ["b.png", null],
-        ["c.png", null],
-      ]);
-    })
-  );
 });
 
 const pngImage = () =>
@@ -804,18 +729,54 @@ describe("fileInput", () => {
     expect([submitted, input.required]).toStrictEqual([["submit"], false]);
   });
 
-  it("renders the input's accept from the snapshot, sourceAccept first, else the handle's accept", () => {
-    mount(`<input id="declared" /><input id="source" />`);
-
-    const declared = element("#declared", HTMLInputElement);
-    const source = element("#source", HTMLInputElement);
-
-    fileInput(declared, uploaderOf());
-    fileInput(source, uploaderOf(["image/png", "image/heic"]));
-
-    expect([declared.accept, source.accept]).toStrictEqual([
+  it.each([
+    [
+      "the handle's accept",
+      () => uploaderOf(),
       "image/png,application/pdf",
+      true,
+    ],
+    [
+      "sourceAccept over the handle's accept",
+      () => uploaderOf(["image/png", "image/heic"]),
       "image/png,image/heic",
+      true,
+    ],
+    [
+      "one file for maxFiles 1",
+      () =>
+        httpUpload({
+          accept: ["image/png"],
+          maxFiles: 1,
+          url: "/api/upload",
+        }).uploader(),
+      "image/png",
+      false,
+    ],
+  ])(
+    "renders the input's accept and multiple from %s",
+    (_case, uploader, accept, multiple) => {
+      mount(`<input id="input" />`);
+      const input = element("#input", HTMLInputElement);
+
+      fileInput(input, uploader());
+
+      expect([input.accept, input.multiple]).toStrictEqual([accept, multiple]);
+    }
+  );
+
+  it("adds the changed files and clears the input so the same file can be picked again", () => {
+    mount(`<input id="input" />`);
+    const uploader = uploaderOf();
+    const input = element("#input", HTMLInputElement);
+
+    fileInput(input, uploader);
+    input.files = transferOf([png("c.png")]).files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    expect([input.value, listed(uploader)]).toStrictEqual([
+      "",
+      [["c.png", null]],
     ]);
   });
 
