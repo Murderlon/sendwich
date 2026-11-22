@@ -360,8 +360,8 @@ Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `up
 
 The uploader has a `status` of its own: `idle`, `uploading`, `success` or `error`. Canceled files do not count, and the first rule that matches wins:
 
-- `uploading`: a file is preparing, queued or uploading.
-- `idle`: a file waits for `upload()`, or no file is left.
+- `uploading`: a file is queued or uploading, or a file is preparing and will upload once its transform ends. A preparing file will upload with `autoUpload`, after `retry(id)`, or while an `upload()` call waits for it.
+- `idle`: a file waits for `upload()`, including a preparing file that nothing will upload yet, or no file is left.
 - `error`: a file failed. `uploader.failed` lists the failed files.
 - `success`: every file left is stored.
 

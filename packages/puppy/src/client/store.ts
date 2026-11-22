@@ -32,6 +32,7 @@ import {
   addedOf,
   admit,
   asFile,
+  awaitPreparing,
   cancel,
   complete,
   dismissRejection,
@@ -53,6 +54,7 @@ import {
   sameView,
   setMeta,
   snapshotOf,
+  stopAwaiting,
   unqueue,
 } from "./lifecycle.js";
 import { randomKey } from "./shared.js";
@@ -691,7 +693,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
           options.messages,
           incoming,
           saved,
-          options.transforms.length === 0 ? "idle" : "preparing"
+          options.transforms.length === 0 ? "idle" : "preparing",
+          options.autoUpload
         )
       );
 
@@ -743,10 +746,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
     });
 
   const upload = Effect.gen(function* uploadAll() {
+    yield* commit(awaitPreparing);
     yield* waitFor(
       ({ state }) =>
         !state.files.some(({ view }) => view.status === "preparing")
     );
+    yield* commit(stopAwaiting);
 
     const waiting = new Set(
       current().snapshot.files.flatMap((view) =>

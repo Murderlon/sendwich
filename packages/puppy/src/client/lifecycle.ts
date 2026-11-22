@@ -36,6 +36,7 @@ export interface Tracked<Done, Meta> {
   readonly view: View<Done, Meta>;
   readonly source: Source;
   readonly transformed: boolean;
+  readonly bound: boolean;
   readonly plan: Plan<Done> | null;
   readonly started: number;
 }
@@ -43,6 +44,7 @@ export interface Tracked<Done, Meta> {
 export interface State<Done, Meta> {
   readonly files: readonly Tracked<Done, Meta>[];
   readonly rejections: readonly Rejection[];
+  readonly awaited: boolean;
 }
 
 export interface Picked {
@@ -66,6 +68,7 @@ export interface Started<Done> {
 }
 
 export const initial = <Done, Meta>(): State<Done, Meta> => ({
+  awaited: false,
   files: [],
   rejections: [],
 });
@@ -81,15 +84,6 @@ export const defaultMessages: Messages = {
   type: ({ accept, file }) =>
     `${file.name} is not an accepted type. Accepted types: ${accept.join(", ")}.`,
 };
-
-const active: ReadonlySet<Status> = new Set([
-  "preparing",
-  "queued",
-  "uploading",
-]);
-
-const isActive = <Done, Meta>(view: View<Done, Meta>) =>
-  active.has(view.status);
 
 const decodePath = Schema.decodeOption(pathInFolder);
 
@@ -236,7 +230,8 @@ export const admit = <Done, Meta>(
   messages: Messages,
   incoming: readonly Incoming<Meta>[],
   saved: readonly CompletedFile<Done, Meta>[],
-  status: "idle" | "preparing"
+  status: "idle" | "preparing",
+  bound: boolean
 ): State<Done, Meta> => {
   const fresh = unseen(state, saved);
 
@@ -279,6 +274,7 @@ export const admit = <Done, Meta>(
     files: [
       ...(replace ? [] : state.files),
       ...restored.map((view): Tracked<Done, Meta> => ({
+        bound: false,
         plan: null,
         source: { kind: "saved" },
         started: 0,
@@ -287,6 +283,7 @@ export const admit = <Done, Meta>(
       })),
       ...accepted.map(
         ({ file, id, meta, relativePath }): Tracked<Done, Meta> => ({
+          bound,
           plan: null,
           source: { file, kind: "local" },
           started: 0,
@@ -508,8 +505,19 @@ export const reprepare = <Done, Meta>(
     (tracked) =>
       among(new Set([id]), ["canceled", "failed"])(tracked) &&
       !tracked.transformed,
-    moveTo("preparing")
+    (tracked) => ({ ...moveTo("preparing")(tracked), bound: true })
   );
+
+export const awaitPreparing = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> =>
+  !state.awaited && state.files.some(({ view }) => view.status === "preparing")
+    ? { ...state, awaited: true }
+    : state;
+
+export const stopAwaiting = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => (state.awaited ? { ...state, awaited: false } : state);
 
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
@@ -650,20 +658,33 @@ const sameProgress = (left: Progress, right: Progress) =>
   left.bytesPerSecond === right.bytesPerSecond &&
   left.eta === right.eta;
 
-const statusOf = <Done, Meta>(
-  views: readonly View<Done, Meta>[]
-): Snapshot<Done, Meta>["status"] => {
-  const kept = views.filter((view) => view.status !== "canceled");
+const statusOf = <Done, Meta>({
+  awaited,
+  files,
+}: State<Done, Meta>): Snapshot<Done, Meta>["status"] => {
+  const kept = files.filter(({ view }) => view.status !== "canceled");
 
-  if (kept.some(isActive)) {
+  const sending = ({ bound, view }: Tracked<Done, Meta>) =>
+    view.status === "queued" ||
+    view.status === "uploading" ||
+    (view.status === "preparing" && (bound || awaited));
+
+  if (kept.some(sending)) {
     return "uploading";
   }
 
-  if (kept.length === 0 || kept.some((view) => view.status === "idle")) {
+  if (
+    kept.length === 0 ||
+    kept.some(
+      ({ view }) => view.status === "idle" || view.status === "preparing"
+    )
+  ) {
     return "idle";
   }
 
-  return kept.some((view) => view.status === "failed") ? "error" : "success";
+  return kept.some(({ view }) => view.status === "failed")
+    ? "error"
+    : "success";
 };
 
 const failedOf = <Done, Meta>(
@@ -684,7 +705,10 @@ const failedOf = <Done, Meta>(
 export const sameView = <Done, Meta>(
   left: State<Done, Meta>,
   right: State<Done, Meta>
-) => left.files === right.files && left.rejections === right.rejections;
+) =>
+  left.files === right.files &&
+  left.rejections === right.rejections &&
+  left.awaited === right.awaited;
 
 export interface Declared {
   readonly accept: readonly string[];
@@ -709,7 +733,7 @@ export const snapshotOf = <Done, Meta>(
         ? previous.progress
         : progress,
     rejections: state.rejections,
-    status: statusOf(files),
+    status: statusOf(state),
   };
 };
 

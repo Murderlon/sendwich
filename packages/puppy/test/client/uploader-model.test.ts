@@ -182,20 +182,31 @@ const active: ReadonlySet<Status> = new Set([
   "uploading",
 ]);
 
-const statusOf = (files: readonly ModelFile[]) => {
-  const live = files.flatMap(({ status }) =>
-    status === "canceled" ? [] : [status]
-  );
+const statusOf = ({ files, waiting }: Model) => {
+  const live = files.filter(({ status }) => status !== "canceled");
 
-  if (live.some((status) => active.has(status))) {
+  if (
+    live.some(
+      ({ retrying, status }) =>
+        status === "queued" ||
+        status === "uploading" ||
+        (status === "preparing" && (waiting || retrying))
+    )
+  ) {
     return "uploading";
   }
 
-  if (live.length === 0 || live.includes("idle")) {
+  const statuses = live.map(({ status }) => status);
+
+  if (
+    statuses.length === 0 ||
+    statuses.includes("idle") ||
+    statuses.includes("preparing")
+  ) {
     return "idle";
   }
 
-  return live.includes("failed") ? "error" : "success";
+  return statuses.includes("failed") ? "error" : "success";
 };
 
 const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
@@ -419,7 +430,7 @@ const expected = (model: Model) => ({
     status: file.status,
   })),
   rejections: model.rejections,
-  status: statusOf(model.files),
+  status: statusOf(model),
 });
 
 const transforming = (model: Model) =>
@@ -847,7 +858,7 @@ const runSequence = (sequence: Sequence) =>
         `${label}: saved files take no share of the progress total`
       ).toBe(progressTotal(model));
       expect(
-        statusOf(model.files) === "uploading" || model.waiting ? 0 : unsettled,
+        statusOf(model) === "uploading" || model.waiting ? 0 : unsettled,
         `${label}: upload() settles once nothing is uploading`
       ).toBe(0);
     }

@@ -298,6 +298,49 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "reads idle while a transform runs with no upload waiting for it, and uploading once autoUpload or an upload() call waits for it",
+    () =>
+      Effect.gen(function* statusWhilePreparing() {
+        receiver();
+        const ready = gate<File>();
+        const transform = () => ready.promise;
+        const manual = gallery().uploader({ transform });
+        const auto = gallery().uploader({ autoUpload: true, transform });
+
+        manual.add([pngFile("a.png")]);
+        auto.add([pngFile("b.png")]);
+        yield* quiet;
+
+        const picked = [manual.getSnapshot(), auto.getSnapshot()];
+        const sending = manual.upload();
+
+        yield* quiet;
+
+        const waiting = manual.getSnapshot();
+
+        ready.open(pngFile("ready.png"));
+
+        const result = yield* run(() => sending);
+
+        expect({
+          completed: result.completed.map(({ name }) => name),
+          picked: picked.map(({ files, status }) => [
+            status,
+            files.map((file) => file.status),
+          ]),
+          waiting: [waiting.status, waiting.files.map((file) => file.status)],
+        }).toStrictEqual({
+          completed: ["ready.png"],
+          picked: [
+            ["idle", ["preparing"]],
+            ["uploading", ["preparing"]],
+          ],
+          waiting: ["uploading", ["preparing"]],
+        });
+      })
+  );
+
+  it.effect(
     "keeps the retry's transform running when the add that brought the file reaches it later",
     () =>
       Effect.gen(function* retryBeforeAddReaches() {

@@ -31,7 +31,7 @@ The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, stat
 
 Every transition checks the file's current status and does nothing when it does not match. A response that lands after a cancel finds the file `canceled` and changes nothing (**Make Operations Idempotent**).
 
-`status` leaves `canceled` files out, and the first rule that matches wins. It is `uploading` while any file is `preparing`, `queued` or `uploading`. It is `idle` when a file waits in `idle` or no file is left. It is `error` when a file failed, and `success` otherwise, so `status === "success"` is the whole ready check and a cancel of every file reads `idle`. There is no uploader-wide error: a refused batch fails each of its files with the batch error, so per-file UI shows it and `retry` reaches it. `failed` lists the files whose status is `failed`, and keeps its reference while those files do not change.
+`status` leaves `canceled` files out, and the first rule that matches wins. It is `uploading` while any file is `queued` or `uploading`, or `preparing` with an upload waiting for it: `autoUpload`, a `retry(id)` that reran the transform, or an `upload()` call that waits for transforms to finish. It is `idle` when a file waits in `idle`, when a file is `preparing` with nothing waiting for it, or when no file is left. It is `error` when a file failed, and `success` otherwise, so `status === "success"` is the whole ready check and a cancel of every file reads `idle`. There is no uploader-wide error: a refused batch fails each of its files with the batch error, so per-file UI shows it and `retry` reaches it. `failed` lists the files whose status is `failed`, and keeps its reference while those files do not change.
 
 ## Commands
 
