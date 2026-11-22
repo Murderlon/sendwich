@@ -41,6 +41,7 @@ import type { FileClaim } from "#protocol/types";
 
 import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
+import { refusalMessages } from "./refusal-messages.js";
 import { createUpload } from "./s3.js";
 import type {
   StandardSchemaV1,
@@ -175,14 +176,6 @@ class Refusal extends Data.TaggedError("Refusal")<{
   readonly status: number;
   readonly body: RefusalBody;
 }> {}
-
-const refusalMessages: Readonly<Record<RefusalBody["code"], string>> = {
-  bad_input: "The upload was refused. Check the file and try again.",
-  forbidden: "The upload was not allowed. Try again.",
-  invalid_type: "This type of file is not accepted.",
-  not_stored: "The upload did not finish. Try again.",
-  too_large: "This file is too large to upload.",
-};
 
 const invalidDetailsMessage =
   "Some details for this upload are missing or not valid.";

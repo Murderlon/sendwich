@@ -100,3 +100,42 @@ export interface S3Handler<
   ) => Promise<VerifiedUpload<Meta>>;
   readonly url: ReadUrl;
 }
+
+export interface NodeRequest extends AsyncIterable<Uint8Array> {
+  readonly method?: string | undefined;
+  readonly url?: string | undefined;
+  readonly originalUrl?: string | undefined;
+  readonly headers: Readonly<
+    Record<string, string | readonly string[] | undefined>
+  >;
+  readonly socket?: object | undefined;
+  readonly readableEnded?: boolean | undefined;
+  readonly body?: unknown;
+}
+
+export interface NodeResponse {
+  readonly headersSent: boolean;
+  readonly writeHead: (
+    status: number,
+    headers: Readonly<Record<string, string | string[]>>
+  ) => void;
+  readonly end: (body?: Uint8Array) => void;
+}
+
+export interface NodeHandlerOptions<Context, Incoming extends NodeRequest> {
+  readonly context: (incoming: Incoming) => Context | Promise<Context>;
+  readonly onError?: (cause: unknown) => void;
+}
+
+export type NodeHandlerArguments<
+  Context,
+  Incoming extends NodeRequest,
+> = undefined extends Context
+  ? [options?: Partial<NodeHandlerOptions<Context, Incoming>>]
+  : [options: NodeHandlerOptions<Context, Incoming>];
+
+export type NodeListener<Incoming extends NodeRequest = NodeRequest> = (
+  incoming: Incoming,
+  outgoing: NodeResponse,
+  next?: (cause: unknown) => void
+) => void;

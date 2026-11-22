@@ -1,6 +1,9 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test checks the adapter's listener against node:http's own types
+import type { IncomingMessage, RequestListener } from "node:http";
+
 import * as Schema from "effect/Schema";
 import type { ClaimedFile, S3Handler, VerifiedUpload } from "puppy/server";
-import { s3Handler } from "puppy/server";
+import { s3Handler, toNodeHandler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Locals {
@@ -116,5 +119,44 @@ describe("verify", () => {
       readonly type: string;
       readonly meta: undefined;
     }>();
+  });
+});
+
+describe("toNodeHandler", () => {
+  const open = s3Handler({
+    authorize: () => ({ key: (file) => file.name, owner: "u" }),
+    bucket,
+    name: "open",
+    secret: "a test secret that is at least 32 bytes long",
+  });
+
+  const signedIn = s3Handler({
+    authorize: (_batch, { user }: Locals) => ({
+      key: (file) => file.name,
+      owner: user,
+    }),
+    bucket,
+    name: "signed-in",
+    secret: "a test secret that is at least 32 bytes long",
+  });
+
+  it("returns a node:http request listener", () => {
+    expectTypeOf(toNodeHandler(open)).toExtend<RequestListener>();
+    expectTypeOf(
+      toNodeHandler(signedIn, {
+        context: (incoming: IncomingMessage) => ({
+          user: String(incoming.headers["x-user"]),
+        }),
+      })
+    ).toExtend<RequestListener>();
+  });
+
+  it("requires a context for a route whose context is required, of the route's type", () => {
+    // @ts-expect-error -- the route's authorize reads the user, so the adapter must say where it comes from.
+    expectTypeOf(() => toNodeHandler(signedIn)).toBeFunction();
+    expectTypeOf(() =>
+      // @ts-expect-error -- the context must be the route's Locals.
+      toNodeHandler(signedIn, { context: () => ({ name: "u" }) })
+    ).toBeFunction();
   });
 });

@@ -97,6 +97,20 @@ Mount the route. This one is a Next route handler:
 export const POST = (request: Request) => avatars(request);
 ```
 
+On `node:http` or Express, which pass `(req, res)` rather than a `Request`, wrap the handler in `toNodeHandler`:
+
+```ts
+import { createServer } from "node:http";
+
+import { toNodeHandler } from "puppy/server";
+
+createServer(toNodeHandler(avatars)).listen(3000);
+
+app.post("/api/uploads/avatar", toNodeHandler(avatars));
+```
+
+The listener reads the body, builds a `Request` from the method, URL and headers, and writes the route's `Response` back. It reads at most 1 MiB, more than any request `s3Upload` sends, and answers a larger body with `413` and a refusal without running the route. It also reads a body that `express.json()` or `express.raw()` already parsed. A route that takes a context, as described under `authorize` below, needs `context`, a function of the Node request that returns the context or a promise of it, as in `toNodeHandler(avatars, { context: (req: express.Request) => ({ user: req.user }) })`. When the route throws, Express receives the error through `next`. On `node:http`, the listener answers `500` and passes the error to `onError`, which logs it with `console.error` unless you pass your own, as in `toNodeHandler(avatars, { onError: (error) => logger.error(error) })`. If `onError` throws, the listener logs the route's error and what `onError` threw with `console.error`, and the server stays up.
+
 Point `s3Upload` at it, and pass the handler's type. A type-only import ships no server code to the browser:
 
 ```ts
