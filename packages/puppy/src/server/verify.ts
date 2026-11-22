@@ -9,8 +9,8 @@ import { objectUrl, presign } from "#protocol";
 
 import type { Grant } from "./grant.js";
 import { openGrant } from "./grant.js";
+import type { StoredObject, VerifiedUpload } from "./s3-handler.js";
 import { headObject } from "./s3.js";
-import type { StoredObject, VerifiedUpload } from "./types.js";
 import type { UploadRefusedError } from "./upload-refused.js";
 
 interface Bucket {
