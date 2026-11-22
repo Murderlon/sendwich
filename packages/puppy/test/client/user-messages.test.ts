@@ -231,6 +231,21 @@ const httpOwnCases = [
   ],
   ["the url does not resolve", failing(httpUpload({ url: "/photos" }))],
   [
+    "errorMessage threw",
+    answering(() => Response.json({}, { status: 403 })).pipe(
+      Effect.andThen(
+        failing(
+          httpUpload({
+            errorMessage: () => {
+              throw new Error("the copy at https://cms.example.com is gone");
+            },
+            url: endpoint,
+          })
+        )
+      )
+    ),
+  ],
+  [
     "the input getter threw",
     Effect.gen(function* inputThrew() {
       const uploader = httpUpload({ url: endpoint }).uploader({
@@ -600,6 +615,7 @@ const expectedCodes = [
   ["headers threw", "server"],
   ["fields answered no object", "server"],
   ["the url does not resolve", "server"],
+  ["errorMessage threw", "forbidden"],
   ["the input getter threw", "server"],
   ["the transform threw", "transform"],
   ["S3 answered 403 AccessDenied", "forbidden"],

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { constUndefined } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -7,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { restrictionsOf } from "#protocol";
 
 import type { ErrorFacts, UploadFailure } from "./failure.js";
-import { failure, serverFailure } from "./failure.js";
+import { failure, messageOf, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
@@ -110,14 +111,28 @@ const named = (data: Schema.Json): Option.Option<string> => {
     : Option.none();
 };
 
+interface Wording {
+  readonly appWorded: boolean;
+  readonly threw: Option.Option<string>;
+}
+
 const refusalOf = (
   status: number,
   data: Schema.Json,
-  place: string
+  place: string,
+  { appWorded, threw }: Wording
 ): ErrorFacts => {
   const said = (sentence: string) =>
     [
       `The upload endpoint ${place} ${sentence}`,
+      ...Option.toArray(
+        threw.pipe(
+          Option.map(
+            (reason) =>
+              `The errorMessage option threw: ${reason}, so puppy showed its own message. Fix errorMessage, or return undefined to keep puppy's message.`
+          )
+        )
+      ),
       ...Option.toArray(
         named(data).pipe(Option.map((text) => `It said: ${text}`))
       ),
@@ -142,7 +157,9 @@ const refusalOf = (
         code: "forbidden",
         data,
         detail: said(
-          `refused the upload (status ${status}). Check that the headers option sends the credentials the endpoint expects.`
+          appWorded
+            ? `refused the upload (status ${status}).`
+            : `refused the upload (status ${status}). Check that the headers option sends the credentials the endpoint expects.`
         ),
         retryable: false,
       };
@@ -210,7 +227,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   const transport = transportFor();
   const keys = perFile<string>();
 
-  const { errorMessage } = options;
+  const { errorMessage = constUndefined } = options;
 
   const read = (reply: Reply): Result =>
     // SAFETY: Result is what the caller states its own backend answers, and puppy cannot check that, so the parsed body stands as a Result.
@@ -221,29 +238,27 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
 
   const refused = (reply: Reply, url: URL) =>
     Effect.gen(function* refuse() {
-      const data = jsonOf(reply.text);
+      const custom = yield* Effect.tryPromise(() =>
+        Promise.resolve(errorMessage(responseOf(reply)))
+      ).pipe(Effect.result);
+
+      const message = Result.getOrUndefined(custom);
+      const appWorded = Predicate.isString(message) && message !== "";
 
       const facts = refusalOf(
         reply.status,
-        Option.getOrNull(data),
-        placeOf(url)
+        Option.getOrNull(jsonOf(reply.text)),
+        placeOf(url),
+        {
+          appWorded,
+          threw: Result.match(custom, {
+            onFailure: ({ cause }) => Option.some(messageOf(cause)),
+            onSuccess: () => Option.none(),
+          }),
+        }
       );
 
-      const custom =
-        errorMessage === undefined
-          ? Option.none<string | undefined>()
-          : yield* Effect.tryPromise(() =>
-              Promise.resolve(errorMessage(responseOf(reply)))
-            ).pipe(Effect.option);
-
-      const message = custom.pipe(
-        Option.filter(
-          (text): text is string => Predicate.isString(text) && text !== ""
-        ),
-        Option.getOrUndefined
-      );
-
-      return yield* failure(facts, message);
+      return yield* failure(facts, appWorded ? message : undefined);
     });
 
   const headersFor = (context: Context<Meta, Input>) =>
