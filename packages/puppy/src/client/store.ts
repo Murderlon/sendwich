@@ -343,13 +343,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
       const change = yield* SubscriptionRef.modify(
         held,
         (before): readonly [Change<Done, Meta>, Held<Done, Meta>] => {
-          const [next, started] = pump(
-            transition(before.state, now),
-            options.concurrency,
-            now
-          );
+          const changed = transition(before.state, now);
 
-          if (next === before.state) {
+          if (changed === before.state) {
             return [
               {
                 before: before.state,
@@ -361,6 +357,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
               before,
             ];
           }
+
+          const [next, started] = pump(changed, options.concurrency, now);
 
           return [
             {
@@ -430,7 +428,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         yield* FiberSet.run(
           tasks,
           Effect.sleep(Math.max(0, due - now)).pipe(
-            Effect.andThen(commit((state) => backedOff(state, id, due)))
+            Effect.andThen(commit((state) => backedOff(state, due)))
           )
         );
       }
@@ -680,42 +678,37 @@ export const openStore = Effect.fnUntraced(function* openStore<
         added.kind === "saved" ? [added.view] : []
       );
 
-      const [fresh, repeated] = screen(
-        current().state,
-        files.flatMap((added) => (added.kind === "local" ? [added] : []))
-      );
-
-      const picked = yield* Effect.sync(() =>
-        fresh.flatMap(({ file, picked: print, relativePath }) => {
-          const kept = options.onBeforeAdd?.(file) ?? file;
-
-          return kept === false
-            ? []
-            : [
-                {
-                  file: kept,
-                  meta: options.metaOf(kept),
-                  picked: print,
-                  relativePath,
-                },
-              ];
-        })
-      );
-
-      const incoming = yield* Effect.all(
-        picked.map((entry) =>
-          randomKey.pipe(
-            Effect.map((key): Incoming<Meta> => ({
-              ...entry,
-              id: `file-${key}`,
-            }))
-          )
+      const keyed = yield* Effect.all(
+        files.flatMap((added) =>
+          added.kind === "local"
+            ? [
+                randomKey.pipe(
+                  Effect.map((key) => ({ ...added, id: `file-${key}` }))
+                ),
+              ]
+            : []
         )
       );
 
-      const duplicates = yield* Effect.all(
-        repeated.map((file) =>
-          randomKey.pipe(Effect.map((key) => ({ file, id: `file-${key}` })))
+      const [fresh, duplicates] = screen(current().state, keyed);
+
+      const incoming = yield* Effect.sync(() =>
+        fresh.flatMap(
+          ({ file, id, picked, relativePath }): Incoming<Meta>[] => {
+            const kept = options.onBeforeAdd?.(file) ?? file;
+
+            return kept === false
+              ? []
+              : [
+                  {
+                    file: kept,
+                    id,
+                    meta: options.metaOf(kept),
+                    picked,
+                    relativePath,
+                  },
+                ];
+          }
         )
       );
 

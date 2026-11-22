@@ -67,10 +67,6 @@ export interface Incoming<Meta> extends Omit<Picked, "kind"> {
   readonly picked: string;
 }
 
-export interface Screened extends Picked {
-  readonly picked: string;
-}
-
 export interface Started<Done> {
   readonly id: string;
   readonly plan: Plan<Done>;
@@ -144,9 +140,9 @@ export const addedOf = <Done, Meta>(
 const fingerprintOf = ({ file, relativePath }: Picked) =>
   JSON.stringify([file.name, file.size, file.lastModified, relativePath]);
 
-export const screen = <Done, Meta>(
+export const screen = <Done, Meta, Entry extends Picked>(
   state: State<Done, Meta>,
-  picks: readonly Picked[]
+  picks: readonly Entry[]
 ) => {
   const present = new Set(
     state.files.flatMap(({ picked, view }) =>
@@ -154,11 +150,11 @@ export const screen = <Done, Meta>(
     )
   );
 
-  return Array.partition(picks, (pick): Result.Result<Screened, File> => {
+  return Array.partition(picks, (pick) => {
     const picked = fingerprintOf(pick);
 
     if (present.has(picked)) {
-      return Result.fail(pick.file);
+      return Result.fail(pick);
     }
 
     present.add(picked);
@@ -504,7 +500,7 @@ export const pump = <Done, Meta>(
     state.files
       .filter(
         ({ due, plan, view }) =>
-          view.status === "queued" && plan !== null && due <= now
+          view.status === "queued" && plan !== null && due === 0
       )
       .slice(0, Math.max(0, concurrency - uploading))
   );
@@ -594,13 +590,12 @@ export const fail = <Done, Meta>(
 
 export const backedOff = <Done, Meta>(
   state: State<Done, Meta>,
-  id: string,
   due: number
 ): State<Done, Meta> =>
   edit(
     state,
     (tracked) =>
-      among(new Set([id]), ["queued"])(tracked) && tracked.due === due,
+      tracked.view.status === "queued" && tracked.due > 0 && tracked.due <= due,
     (tracked) => ({ ...tracked, due: 0 })
   );
 

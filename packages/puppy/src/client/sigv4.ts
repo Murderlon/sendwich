@@ -1,7 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
@@ -86,37 +85,30 @@ export const signWithCredentials = (
           )
         );
 
-        if (
-          parsed.expiration !== undefined &&
-          DateTime.toEpochMillis(parsed.expiration) <=
-            (yield* Clock.currentTimeMillis)
-        ) {
+        const expires =
+          parsed.expiration === undefined
+            ? Number.POSITIVE_INFINITY
+            : DateTime.toEpochMillis(parsed.expiration);
+
+        if (expires <= (yield* Clock.currentTimeMillis)) {
           return yield* new CredentialsFailure({
             message:
               "The credentials option of signWithCredentials returned expired credentials. Fetch fresh credentials and return their future ISO 8601 expiration.",
           });
         }
 
-        return parsed;
+        return { ...parsed, expires };
       });
 
       // oxlint-disable-next-line puppy-patterns/no-shared-pending-cache -- the cache lives as long as this signer, and every sign call runs it in its own root fiber that no file cancel interrupts
-      return yield* Effect.cachedWithTTL(fetchCredentials, (exit) => {
-        if (Exit.isFailure(exit)) {
-          return 0;
-        }
-
-        const { expiration } = exit.value;
-
-        return expiration === undefined
-          ? Duration.infinity
-          : Math.max(
+      return yield* Effect.cachedWithTTL(fetchCredentials, (exit) =>
+        Exit.isSuccess(exit)
+          ? Math.max(
               0,
-              DateTime.toEpochMillis(expiration) -
-                clock.currentTimeMillisUnsafe() -
-                300_000
-            );
-      });
+              exit.value.expires - clock.currentTimeMillisUnsafe() - 300_000
+            )
+          : 0
+      );
     })
   );
 
