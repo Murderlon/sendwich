@@ -617,6 +617,54 @@ describe("s3Upload with endpoint, paths and meta", () => {
   );
 
   it.effect(
+    "fails each file with the issues of a meta refusal in data, and a message that does not blame the file",
+    () =>
+      Effect.gen(function* refusedMeta() {
+        const route = captionedRoute;
+        const seen = serve(route);
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")],
+          {
+            // @ts-expect-error -- the test leaves out a caption the meta type requires, as a JavaScript caller could, so the route refuses it.
+            meta: (file) => ({
+              ...(file.name === "b.txt" && { caption: "about b" }),
+              rating: "4",
+            }),
+            retry: { attempts: 1 },
+          }
+        );
+
+        expect([
+          outcome.failed.map(({ error, name }) => [
+            name,
+            error.code,
+            error.message,
+            "data" in error ? error.data : null,
+          ]),
+          s3Log(seen),
+        ]).toStrictEqual([
+          ["a.txt", "b.txt"].map((name) => [
+            name,
+            "bad_input",
+            "Some details for this upload are missing or not valid.",
+            {
+              code: "bad_input",
+              detail:
+                "The meta of a.txt is not valid: caption: Missing key. Set meta that matches the meta schema of this route.",
+              issues: [
+                { file: "a.txt", message: "Missing key", path: ["caption"] },
+              ],
+              message: "Some details for this upload are missing or not valid.",
+            },
+          ]),
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
     "sends each file's relativePath and meta to the route, which keys the file by its folder and hands the meta to onUploaded",
     () =>
       Effect.gen(function* pathsAndMeta() {

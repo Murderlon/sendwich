@@ -12,6 +12,7 @@ import type {
   FileClaim,
   OpenRequest,
   RefusalBody,
+  RefusalIssue,
   Restrictions,
   RouteTypes,
   SignRequest,
@@ -266,12 +267,21 @@ const refusalMessages: Readonly<Record<RefusalBody["code"], string>> = {
   too_large: "This file is too large to upload.",
 };
 
+const invalidDetailsMessage =
+  "Some details for this upload are missing or not valid.";
+
 const refuse = (
   status: number,
   code: RefusalBody["code"],
   detail: string,
   message: string = refusalMessages[code]
 ) => new Refusal({ body: { code, detail, message }, status });
+
+const refuseDetails = (detail: string, issues: readonly RefusalIssue[]) =>
+  new Refusal({
+    body: { code: "bad_input", detail, issues, message: invalidDetailsMessage },
+    status: 400,
+  });
 
 const badBody = (detail: string) =>
   refuse(
@@ -284,19 +294,23 @@ const misuse = (message: string) =>
   Effect.die(new TypeError(`puppy s3Handler: ${message}`));
 
 const pathOf = (path: StandardSchemaV1Issue["path"]) =>
-  (path ?? [])
-    .map((segment) =>
-      String(Predicate.isObject(segment) ? segment.key : segment)
-    )
-    .join(".");
+  (path ?? []).map((segment) => {
+    const key = Predicate.isObject(segment) ? segment.key : segment;
 
-const issuesText = (issues: readonly StandardSchemaV1Issue[]) =>
+    return Predicate.isNumber(key) ? key : String(key);
+  });
+
+const issuesOf = (
+  file: string | null,
+  issues: readonly StandardSchemaV1Issue[]
+): readonly RefusalIssue[] =>
+  issues.map(({ message, path }) => ({ file, message, path: pathOf(path) }));
+
+const issuesText = (issues: readonly RefusalIssue[]) =>
   issues
-    .map(({ message, path }) => {
-      const at = pathOf(path);
-
-      return at === "" ? message : `${at}: ${message}`;
-    })
+    .map(({ message, path }) =>
+      path.length === 0 ? message : `${path.join(".")}: ${message}`
+    )
     .join("; ");
 
 const parsedWith = <Output>(
@@ -506,22 +520,29 @@ export const s3Handler = <
     const bytes = jsonBytes(meta);
 
     if (bytes > maxMetaBytes) {
-      return yield* refuse(
-        400,
-        "bad_input",
-        `The meta of ${label} is ${bytes} bytes of JSON, and this route takes at most ${maxMetaBytes}. Keep large values out of meta, and send an id the backend can look up instead.`
+      return yield* refuseDetails(
+        `The meta of ${label} is ${bytes} bytes of JSON, and this route takes at most ${maxMetaBytes}. Keep large values out of meta, and send an id the backend can look up instead.`,
+        [
+          {
+            file: file.name,
+            message: `The meta is ${bytes} bytes of JSON, over the limit of ${maxMetaBytes} bytes.`,
+            path: [],
+          },
+        ]
       );
     }
 
     const parsedMeta = yield* parsedWith(
       options.meta,
       structuredClone(meta),
-      (issues) =>
-        refuse(
-          400,
-          "bad_input",
-          `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`
-        )
+      (schemaIssues) => {
+        const issues = issuesOf(file.name, schemaIssues);
+
+        return refuseDetails(
+          `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`,
+          issues
+        );
+      }
     );
 
     return { ...file, meta: parsedMeta };
@@ -582,12 +603,17 @@ export const s3Handler = <
 
     yield* Effect.fromResult(checkFiles(restrictions, files));
 
-    const input = yield* parsedWith(options.input, message.input, (issues) =>
-      refuse(
-        400,
-        "bad_input",
-        `The upload input is not valid: ${issuesText(issues)}. Pass input that matches the input schema of this route.`
-      )
+    const input = yield* parsedWith(
+      options.input,
+      message.input,
+      (schemaIssues) => {
+        const issues = issuesOf(null, schemaIssues);
+
+        return refuseDetails(
+          `The upload input is not valid: ${issuesText(issues)}. Pass input that matches the input schema of this route.`,
+          issues
+        );
+      }
     );
 
     const claims = yield* Effect.all(

@@ -20,6 +20,7 @@ export type {
   EndpointRequest,
   OpenRequest,
   RefusalBody,
+  RefusalIssue,
   RouteTypes,
   SignRequest,
   StartRequest,
