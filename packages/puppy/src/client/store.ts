@@ -32,7 +32,7 @@ import {
   addedOf,
   admit,
   asFile,
-  awaitPreparing,
+  awaitUpload,
   backedOff,
   cancel,
   complete,
@@ -769,22 +769,31 @@ export const openStore = Effect.fnUntraced(function* openStore<
       }
     });
 
+  const queueWaiting = waitFor(
+    ({ state }) => !state.files.some(({ view }) => view.status === "preparing")
+  ).pipe(
+    Effect.andThen(() => {
+      const waiting = new Set(
+        current().snapshot.files.flatMap((view) =>
+          view.status === "idle" || view.status === "failed" ? [view.id] : []
+        )
+      );
+
+      return waiting.size === 0
+        ? Effect.succeedNone
+        : startBatch(waiting, ["idle", "failed"]).pipe(Effect.map(Option.some));
+    })
+  );
+
   const upload = Effect.gen(function* uploadAll() {
-    yield* commit(awaitPreparing);
-    yield* waitFor(
-      ({ state }) =>
-        !state.files.some(({ view }) => view.status === "preparing")
-    );
-    yield* commit(stopAwaiting);
-
-    const waiting = new Set(
-      current().snapshot.files.flatMap((view) =>
-        view.status === "idle" || view.status === "failed" ? [view.id] : []
-      )
+    const started = yield* Effect.acquireUseRelease(
+      commit(awaitUpload),
+      () => queueWaiting,
+      () => commit(stopAwaiting)
     );
 
-    if (waiting.size > 0) {
-      yield* Fiber.join(yield* startBatch(waiting, ["idle", "failed"]));
+    if (Option.isSome(started)) {
+      yield* Fiber.join(started.value);
     }
 
     const { snapshot } = yield* waitFor(

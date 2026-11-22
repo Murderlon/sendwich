@@ -1177,6 +1177,20 @@ const examples: [Sequence][] = [
       transform: true,
     },
   ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind: "reset", via: "direct" },
+        { files: ["ok"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind: "succeed", pick: 0 },
+      ],
+      maxFiles: 1,
+      transform: true,
+    },
+  ],
 ];
 
 describe("generated uploader model", () => {

@@ -53,6 +53,8 @@ const gallery = () =>
     maxFiles: 3,
   });
 
+const refuse = () => false as const;
+
 const failedRows = (files: readonly FailedFile<unknown>[]) =>
   files.map(({ attempts, error, name, status }) => [
     name,
@@ -390,6 +392,66 @@ describe("httpUpload(...).uploader", () => {
             ["uploading", ["preparing"]],
           ],
           waiting: ["uploading", ["preparing"]],
+        });
+      })
+  );
+
+  it.effect(
+    "keeps reading uploading from the moment a transform ends until the batch sends the file, and reads idle again when onBeforeUpload refuses the batch",
+    () =>
+      Effect.gen(function* statusAcrossTransformEnd() {
+        receiver();
+        const ready = gate<File>();
+        const transform = () => ready.promise;
+
+        const uploaders = {
+          auto: gallery().uploader({ autoUpload: true, transform }),
+          autoRefused: gallery().uploader({
+            autoUpload: true,
+            onBeforeUpload: refuse,
+            transform,
+          }),
+          manual: gallery().uploader({ transform }),
+          manualRefused: gallery().uploader({
+            onBeforeUpload: refuse,
+            transform,
+          }),
+        };
+
+        const statuses = Object.fromEntries(
+          Object.entries(uploaders).map(([name, uploader]) => {
+            const seen: string[] = [];
+
+            uploader.subscribe(({ status }) => {
+              if (seen.at(-1) !== status) {
+                seen.push(status);
+              }
+            });
+
+            return [name, seen];
+          })
+        );
+
+        for (const uploader of Object.values(uploaders)) {
+          uploader.add([pngFile("a.png")]);
+        }
+
+        const sending = [
+          uploaders.manual.upload(),
+          uploaders.manualRefused.upload(),
+        ];
+
+        yield* quiet;
+        ready.open(pngFile("ready.png"));
+        yield* run(() => Promise.all(sending));
+        yield* until(uploaders.auto, ({ status }) => status === "success");
+        yield* quiet;
+
+        expect(statuses).toStrictEqual({
+          auto: ["uploading", "success"],
+          autoRefused: ["uploading", "idle"],
+          manual: ["idle", "uploading", "success"],
+          manualRefused: ["idle", "uploading", "idle"],
         });
       })
   );
