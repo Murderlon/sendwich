@@ -870,8 +870,8 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
               )
             : Effect.succeed([bytes + chunk.byteLength, [chunk]] as const)
       ),
-      Stream.decodeText,
-      Stream.mkString
+      Stream.mkUint8Array,
+      Effect.map((bytes) => new TextDecoder().decode(bytes))
     );
 
     const body = yield* decodeJson(text).pipe(

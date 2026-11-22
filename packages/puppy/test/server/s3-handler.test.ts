@@ -634,6 +634,34 @@ describe("s3Handler start", () => {
   );
 
   it.effect(
+    "answers 400 bad_input for a start request followed by a cut-off UTF-8 character, before authorize runs",
+    () =>
+      Effect.gen(function* cutOffCharacter() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        const sent = new TextEncoder().encode(
+          JSON.stringify({ files: [photo], type: "start" })
+        );
+
+        const answered = yield* Effect.promise(() =>
+          avatars({ authorize })(
+            new Request("https://app.example.com/api/uploads", {
+              body: new Uint8Array([...sent, 0xe2]),
+              method: "POST",
+            })
+          )
+        ).pipe(Effect.flatMap(answer));
+
+        expect([answered.status, authorize.mock.calls.length]).toStrictEqual([
+          400, 0,
+        ]);
+      })
+  );
+
+  it.effect(
     "answers 400 bad_input when the request body breaks off while it reads, before authorize runs",
     () =>
       Effect.gen(function* brokenBody() {
