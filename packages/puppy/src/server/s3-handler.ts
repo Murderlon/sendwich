@@ -309,9 +309,11 @@ const issuesOf = (
 
 const issuesText = (issues: readonly RefusalIssue[]) =>
   issues
-    .map(({ message, path }) =>
-      path.length === 0 ? message : `${path.join(".")}: ${message}`
-    )
+    .map(({ message, path }) => {
+      const sentence = message.replace(/\.$/u, "");
+
+      return path.length === 0 ? sentence : `${path.join(".")}: ${sentence}`;
+    })
     .join("; ");
 
 const parsedWith = <Output>(
@@ -623,11 +625,16 @@ export const s3Handler = <
       }
     );
 
-    const claims = yield* Effect.all(
-      files.map((claim) =>
-        Effect.map(claimedOf(claim), (file) => [claim, file] as const)
-      )
+    const [claims, refusals] = yield* Effect.partition(files, (claim) =>
+      Effect.map(claimedOf(claim), (file) => [claim, file] as const)
     );
+
+    if (refusals.length > 0) {
+      return yield* refuseDetails(
+        refusals.map(({ body }) => body.detail).join(" "),
+        refusals.flatMap(({ body }) => body.issues ?? [])
+      );
+    }
 
     const answer = yield* Effect.promise(() =>
       Promise.resolve(

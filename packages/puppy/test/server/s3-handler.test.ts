@@ -1689,6 +1689,72 @@ describe("s3Handler file paths and meta", () => {
   );
 
   it.effect(
+    "names every file whose meta the schema refuses in one refusal, in batch order",
+    () =>
+      Effect.gen(function* everyBadMeta() {
+        expect(
+          yield* post(
+            ratedRoute({
+              authorize: () => ({ key: () => "never", owner: "user-1" }),
+            }),
+            {
+              files: [
+                { ...inFolder(null, "one.png"), meta: { rating: 1 } },
+                { ...inFolder(null, "good.png"), meta: { rating: "4" } },
+                { ...inFolder(null, "two.png"), meta: { rating: 2 } },
+              ],
+              type: "start",
+            }
+          )
+        ).toStrictEqual({
+          json: {
+            code: "bad_input",
+            detail:
+              "The meta of one.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route. The meta of two.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route.",
+            issues: [
+              { file: "one.png", message: "Expected string", path: ["rating"] },
+              { file: "two.png", message: "Expected string", path: ["rating"] },
+            ],
+            message: "Some details for this upload are missing or not valid.",
+          },
+          status: 400,
+        });
+      })
+  );
+
+  it.effect(
+    "ends each issue in the detail with one period when the schema's message has its own",
+    () =>
+      Effect.gen(function* periodOnce() {
+        const handler = s3Handler({
+          authorize: () => ({ key: () => "never", owner: "user-1" }),
+          bucket,
+          meta: {
+            "~standard": {
+              validate: () => ({
+                issues: [{ message: "Add a caption.", path: ["caption"] }],
+              }),
+              vendor: "test",
+              version: 1,
+            },
+          },
+          name: "captioned",
+          secret,
+        });
+
+        const { json } = yield* post(handler, {
+          files: [{ ...photo, meta: {} }],
+          type: "start",
+        });
+
+        expect(json).toMatchObject({
+          detail:
+            "The meta of me.png is not valid: caption: Add a caption. Set meta that matches the meta schema of this route.",
+        });
+      })
+  );
+
+  it.effect(
     "drops the meta the browser sends to a route without a meta schema, however large",
     () =>
       Effect.gen(function* dropMeta() {
