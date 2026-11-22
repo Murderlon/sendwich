@@ -22,7 +22,7 @@ Four JSON messages reach one route. `#protocol` (`packages/puppy/src/protocol/en
   - parses `input` with the optional Standard Schema;
   - runs `authorize` once for the batch.
 
-  `authorize` returns `{ owner, key }` or `{ deny }`. Each file gets `{ key, grant, partSize }`, and the answer says `complete: true` when the route has `onUploaded`.
+  `authorize` returns `{ owner, key }` or `{ deny }`. Each file gets `{ key, grant, partSize }`, and the answer says `complete: true` when the route has `onUploaded`. A refusal answers `{ code, detail, message }`. A refused input or meta adds `issues: { file, path, message }[]`, with `file` the file's name for a meta issue and `null` for an input issue, so the app can point at the field to fix.
 - **Open.** `{ type: "open", grant }`. The route creates the multipart upload at S3 itself, with the granted content type, and answers `{ uploadId, grant }`. The new grant also names the upload id.
 - **Sign.** `{ type: "sign", grant, operation, uploadId?, partNumber? }`. The route verifies the grant and presigns one operation on the granted key, for 15 minutes or the grant's remaining life, whichever is shorter. It answers `{ url, headers }`. Parts, completion and abort need a grant that names their `uploadId`.
 - **Complete.** `{ type: "complete", grant }`, sent only when the start answer said `complete: true`, after S3 accepts the bytes. The route opens the grant, sends one `HEAD`, compares the size and type, and calls `onUploaded` with the stored object, the grant's owner, the request, and `url`. It answers `{ data }` with what the hook returned. An invalid or expired grant answers 403 `forbidden`. A missing or replaced object answers 409 `not_stored`. A route without the hook answers 400 `bad_input`.
