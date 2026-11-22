@@ -562,7 +562,8 @@ export const setMeta = <Done, Meta>(
 ): State<Done, Meta> =>
   edit(
     state,
-    ({ view }) => view.id === id,
+    ({ view }) =>
+      view.id === id && view.status !== "queued" && view.status !== "uploading",
     (tracked) => ({
       ...tracked,
       view: { ...tracked.view, meta: { ...tracked.view.meta, ...meta } },

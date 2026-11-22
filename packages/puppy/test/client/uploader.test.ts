@@ -622,6 +622,73 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "ignores setMeta on a queued or uploading file and on an unknown id, and applies it to a failed or complete file, so the next upload() sends it",
+    () =>
+      Effect.gen(function* metaAtBatchStart() {
+        const backend = receiver(() => "hold");
+        const uploader = gallery().uploader({ concurrency: 1 });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+
+        const [first, second] = (yield* until(
+          uploader,
+          ({ files }) => files.length === 2
+        )).files;
+
+        const a = first?.id ?? "";
+        const b = second?.id ?? "";
+
+        const sending = uploader.upload();
+
+        yield* poll(() => backend.open().length === 1);
+
+        const busy = uploader.getSnapshot();
+
+        uploader.setMeta(a, { caption: "Late" });
+        uploader.setMeta(b, { caption: "Late" });
+        uploader.setMeta("file-unknown", { caption: "Late" });
+        yield* quiet;
+
+        const ignored = uploader.getSnapshot();
+
+        backend.open()[0]?.respond(422, { error: "caption required" });
+        yield* poll(() => backend.open().length === 1);
+        backend.open()[0]?.respond(200, { name: "b.png" });
+        yield* run(() => sending);
+
+        uploader.setMeta(a, { caption: "Fixed" });
+        uploader.setMeta(b, { caption: "Edited" });
+
+        const again = uploader.upload();
+
+        yield* poll(() => backend.open().length === 1);
+        backend.open()[0]?.respond(200, { name: "a.png" });
+        yield* run(() => again);
+
+        expect({
+          busy: busy.files.map(({ status }) => status),
+          ignored: ignored === busy,
+          meta: uploader
+            .getSnapshot()
+            .files.map(({ meta, name, status }) => [name, status, meta]),
+          sent: backend.sent.map(({ fields, name }) => [name, fields]),
+        }).toStrictEqual({
+          busy: ["uploading", "queued"],
+          ignored: true,
+          meta: [
+            ["a.png", "complete", { caption: "Fixed" }],
+            ["b.png", "complete", { caption: "Edited" }],
+          ],
+          sent: [
+            ["a.png", {}],
+            ["b.png", {}],
+            ["a.png", { caption: "Fixed" }],
+          ],
+        });
+      })
+  );
+
+  it.effect(
     "fails each file of the batch with the batch error when its requests cannot be built, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {

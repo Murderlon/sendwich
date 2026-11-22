@@ -741,7 +741,11 @@ const runSequence = (sequence: Sequence) =>
     const harness: Harness = {
       perform: (via, action) =>
         Effect.gen(function* performCommand() {
-          const id = uploader.getSnapshot().files[0]?.id;
+          const id = uploader
+            .getSnapshot()
+            .files.find(
+              ({ status }) => status !== "queued" && status !== "uploading"
+            )?.id;
 
           if (via === "listener" && id !== undefined) {
             armed = action;
