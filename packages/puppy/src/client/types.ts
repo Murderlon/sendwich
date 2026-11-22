@@ -239,9 +239,9 @@ export interface UploadHandle<Result, Meta, Input> {
   ) => Uploader<Result, Meta>;
 }
 
-export type CompletedFileOf<Handle> =
+export type SavedFileOf<Handle> =
   Handle extends UploadHandle<infer Result, infer Meta, infer _Input>
-    ? CompletedFile<Result, Meta>
+    ? SavedFile<Result, Meta>
     : never;
 
 type MaybePromise<T> = T | Promise<T>;

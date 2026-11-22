@@ -1,12 +1,12 @@
 "use client";
 
 import { useDropzone, useUploader } from "@puppy/react";
-import type { CompletedFileOf } from "puppy/client";
+import type { SavedFileOf } from "puppy/client";
 import { resizeImage } from "puppy/image";
 
 import { avatar } from "../lib/upload";
 
-export type SavedAvatar = CompletedFileOf<typeof avatar>;
+export type SavedAvatar = SavedFileOf<typeof avatar>;
 
 export const AvatarField = ({
   saved,

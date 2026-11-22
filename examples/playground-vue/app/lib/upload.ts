@@ -1,5 +1,5 @@
 import { httpUpload, s3Upload } from "puppy/client";
-import type { CompletedFileOf } from "puppy/client";
+import type { SavedFileOf } from "puppy/client";
 
 import { avatarRules } from "#shared/rules";
 
@@ -10,7 +10,7 @@ export const avatar = s3Upload<typeof avatars>({
   endpoint: "/api/uploads/avatar",
 });
 
-export type SavedAvatar = CompletedFileOf<typeof avatar>;
+export type SavedAvatar = SavedFileOf<typeof avatar>;
 
 export const attachments = httpUpload<
   unknown,

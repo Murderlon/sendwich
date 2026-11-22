@@ -14,7 +14,7 @@ export type {
   BoundUploader,
   CanceledFile,
   CompletedFile,
-  CompletedFileOf,
+  SavedFileOf,
   DroppedFile,
   FailedFile,
   FileBase,

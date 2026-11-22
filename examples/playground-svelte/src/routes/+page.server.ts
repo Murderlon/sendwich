@@ -21,7 +21,6 @@ export const load: PageServerLoad = async ({ locals }) => {
     relativePath: null,
     result: { key: object.key, url },
     size: object.size,
-    status: "complete",
     type: object.type,
   };
 

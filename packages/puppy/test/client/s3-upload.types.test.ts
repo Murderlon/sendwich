@@ -2,12 +2,12 @@ import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type {
   CompletedFile,
-  CompletedFileOf,
   NoMeta,
   S3EndpointObject,
   S3Object,
   S3RouteMeta,
   SavedFile,
+  SavedFileOf,
   UploadHandle,
 } from "puppy/client";
 import { s3Handler } from "puppy/server";
@@ -160,7 +160,7 @@ describe("s3Upload", () => {
     >();
   });
 
-  it("names a completed file of a handle by the handle alone", () => {
+  it("names a saved file of a handle by the handle alone", () => {
     const captioned = s3Handler({
       ...routeOptions,
       meta: Schema.toStandardSchemaV1(
@@ -170,8 +170,8 @@ describe("s3Upload", () => {
 
     const attachments = s3Upload<typeof captioned>({ endpoint: "/api" });
 
-    expectTypeOf<CompletedFileOf<typeof attachments>>().toEqualTypeOf<
-      CompletedFile<S3EndpointObject, { readonly caption: string }>
+    expectTypeOf<SavedFileOf<typeof attachments>>().toEqualTypeOf<
+      SavedFile<S3EndpointObject, { readonly caption: string }>
     >();
     expectTypeOf<S3RouteMeta<typeof captioned>>().toEqualTypeOf<{
       readonly caption: string;

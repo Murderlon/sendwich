@@ -2,10 +2,10 @@ import { httpUpload } from "puppy/client";
 import type {
   BatchUploadResult,
   CompletedFile,
-  CompletedFileOf,
   FailedFile,
   NoMeta,
   SavedFile,
+  SavedFileOf,
   UploadError,
   UploadHandle,
   Uploader,
@@ -62,16 +62,16 @@ describe("httpUpload's handle", () => {
     >();
   });
 
-  it("names a completed file of a handle by the handle alone, whether or not it takes input", () => {
-    expectTypeOf<CompletedFileOf<typeof photos>>().toEqualTypeOf<
-      CompletedFile<Photo, Caption>
+  it("names a saved file of a handle by the handle alone, whether or not it takes input", () => {
+    expectTypeOf<SavedFileOf<typeof photos>>().toEqualTypeOf<
+      SavedFile<Photo, Caption>
     >();
-    expectTypeOf<CompletedFileOf<typeof albums>>().toEqualTypeOf<
-      CompletedFile<Photo, Caption>
+    expectTypeOf<SavedFileOf<typeof albums>>().toEqualTypeOf<
+      SavedFile<Photo, Caption>
     >();
     expectTypeOf<
-      CompletedFileOf<ReturnType<typeof httpUpload<Photo>>>
-    >().toEqualTypeOf<CompletedFile<Photo, NoMeta>>();
+      SavedFileOf<ReturnType<typeof httpUpload<Photo>>>
+    >().toEqualTypeOf<SavedFile<Photo, NoMeta>>();
   });
 
   it("keeps the options argument and its input property required when the handle takes input", () => {
