@@ -289,7 +289,7 @@ const videos = s3Upload({
 });
 ```
 
-`credentials` returns `{ accessKeyId, secretAccessKey, sessionToken?, expiration }`, with `expiration` as an ISO 8601 date. puppy reuses them until 5 minutes before `expiration`, then calls `credentials` again.
+`credentials` returns `{ accessKeyId, secretAccessKey, sessionToken?, expiration? }`, with `expiration` as an ISO 8601 date. puppy reuses them until 5 minutes before `expiration`, then calls `credentials` again. Without `expiration`, puppy treats the credentials as static: it calls `credentials` once and never refreshes them.
 
 ### Configure the bucket
 

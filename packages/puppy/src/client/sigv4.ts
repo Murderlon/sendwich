@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
@@ -17,7 +18,7 @@ export interface S3Credentials {
   readonly accessKeyId: string;
   readonly secretAccessKey: string;
   readonly sessionToken?: string;
-  readonly expiration: string;
+  readonly expiration?: string;
 }
 
 export interface SignWithCredentialsOptions {
@@ -37,7 +38,7 @@ const decodeOptions = Schema.decodeUnknownResult(
 const decodeCredentials = Schema.decodeUnknownEffect(
   Schema.Struct({
     accessKeyId: Schema.NonEmptyString,
-    expiration: Schema.DateTimeUtcFromString,
+    expiration: Schema.optionalKey(Schema.DateTimeUtcFromString),
     secretAccessKey: Schema.NonEmptyString,
     sessionToken: Schema.optionalKey(Schema.NonEmptyString),
   })
@@ -80,14 +81,15 @@ export const signWithCredentials = (
               new CredentialsFailure({
                 cause,
                 message:
-                  "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration } with non-empty strings and an ISO 8601 expiration.",
+                  "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration? } with non-empty strings, and expiration as an ISO 8601 date when the credentials expire.",
               })
           )
         );
 
         if (
+          parsed.expiration !== undefined &&
           DateTime.toEpochMillis(parsed.expiration) <=
-          (yield* Clock.currentTimeMillis)
+            (yield* Clock.currentTimeMillis)
         ) {
           return yield* new CredentialsFailure({
             message:
@@ -99,16 +101,22 @@ export const signWithCredentials = (
       });
 
       // oxlint-disable-next-line puppy-patterns/no-shared-pending-cache -- the cache lives as long as this signer, and every sign call runs it in its own root fiber that no file cancel interrupts
-      return yield* Effect.cachedWithTTL(fetchCredentials, (exit) =>
-        Exit.isSuccess(exit)
-          ? Math.max(
+      return yield* Effect.cachedWithTTL(fetchCredentials, (exit) => {
+        if (Exit.isFailure(exit)) {
+          return 0;
+        }
+
+        const { expiration } = exit.value;
+
+        return expiration === undefined
+          ? Duration.infinity
+          : Math.max(
               0,
-              DateTime.toEpochMillis(exit.value.expiration) -
+              DateTime.toEpochMillis(expiration) -
                 clock.currentTimeMillisUnsafe() -
                 300_000
-            )
-          : 0
-      );
+            );
+      });
     })
   );
 
