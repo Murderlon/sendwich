@@ -693,6 +693,47 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.live(
+    "holds each retried file for its own full backoff when the system clock steps back between two failures",
+    () =>
+      Effect.gen(function* backoffAcrossClockRollback() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          concurrency: 2,
+          retry: { attempts: 2 },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* poll(() => backend.sent.length === 2);
+
+        backend.sent[0]?.respond(503, { message: "busy" });
+        yield* quiet;
+        yield* advance(800);
+        vi.setSystemTime((yield* Clock.currentTimeMillis) - 900);
+        backend.sent[1]?.respond(503, { message: "busy" });
+        yield* quiet;
+        yield* advance(200);
+
+        const afterFirstBackoff = backend.log();
+
+        yield* advance(800);
+
+        expect([afterFirstBackoff, backend.log()]).toStrictEqual([
+          ["POST a.png 503", "POST b.png 503", "POST a.png open"],
+          [
+            "POST a.png 503",
+            "POST b.png 503",
+            "POST a.png open",
+            "POST b.png open",
+          ],
+        ]);
+      })
+  );
+
+  it.live(
     "resends a file whose retry backoff ran out while a listener handled the snapshot that queued it",
     () =>
       resendAfterBackoff((uploader, answer) =>

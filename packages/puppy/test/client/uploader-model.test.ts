@@ -103,6 +103,7 @@ interface ModelFile {
   readonly tries: number;
   readonly code: string | null;
   readonly due: number;
+  readonly failure: number;
   readonly transformed: boolean;
   readonly retrying: boolean;
 }
@@ -116,6 +117,7 @@ interface Model {
   readonly groups: readonly (readonly string[])[];
   readonly waiting: boolean;
   readonly now: number;
+  readonly failures: number;
 }
 
 const fileOf = (kind: Kind, name: string): File => {
@@ -210,15 +212,12 @@ const statusOf = ({ files, waiting }: Model) => {
   return statuses.includes("failed") ? "error" : "success";
 };
 
-const pump = (
-  files: readonly ModelFile[],
-  now: number
-): readonly ModelFile[] => {
+const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
   let free =
     concurrency - files.filter((file) => file.status === "uploading").length;
 
   return files.map((file) => {
-    if (file.status !== "queued" || file.due > now || free === 0) {
+    if (file.status !== "queued" || file.due > 0 || free === 0) {
       return file;
     }
 
@@ -231,18 +230,18 @@ const pump = (
 const elapsed = (model: Model, millis: number): Model => {
   const end = model.now + millis;
 
-  const dues = [
-    ...new Set(
-      model.files.flatMap(({ due, status }) =>
-        status === "queued" && due > model.now && due <= end ? [due] : []
-      )
-    ),
-  ].toSorted((left, right) => left - right);
+  const wakes = model.files
+    .filter(({ due, status }) => status === "queued" && due > 0 && due <= end)
+    .toSorted(
+      (left, right) => left.due - right.due || left.failure - right.failure
+    );
 
   let { files } = model;
 
-  for (const due of dues) {
-    files = pump(files, due);
+  for (const { name } of wakes) {
+    files = pump(
+      files.map((file) => (file.name === name ? { ...file, due: 0 } : file))
+    );
   }
 
   return { ...model, files, now: end };
@@ -282,7 +281,7 @@ const finish = (model: Model): Model => {
 
   return {
     ...started,
-    files: pump(started.files, started.now),
+    files: pump(started.files),
     groups: started.groups
       .map((group) => unpassed(started, group))
       .filter((group) => group.length > 0),
@@ -300,12 +299,23 @@ const change = (
 
 const retryable = (code: string | null) => code !== "invalid_type";
 
-const failed =
-  (code: string, now: number) =>
-  (file: ModelFile): ModelFile =>
+const failed = (
+  model: Model,
+  name: string | undefined,
+  code: string
+): Model => ({
+  ...change(model, name, (file) =>
     file.tries < attempts && retryable(code)
-      ? { ...file, due: now + 1000 * 2 ** (file.tries - 1), status: "queued" }
-      : { ...file, code, status: "failed" };
+      ? {
+          ...file,
+          due: model.now + 1000 * 2 ** (file.tries - 1),
+          failure: model.failures,
+          status: "queued",
+        }
+      : { ...file, code, status: "failed" }
+  ),
+  failures: model.failures + 1,
+});
 
 const added = (
   model: Model,
@@ -331,6 +341,7 @@ const added = (
       ...accepted.map(({ kind, name }) => ({
         code: null,
         due: 0,
+        failure: 0,
         kind,
         name,
         retrying: false,
@@ -379,6 +390,7 @@ const restored = (
       ...(maxFiles === 1 ? fresh.slice(-1) : fresh).map((name): ModelFile => ({
         code: null,
         due: 0,
+        failure: 0,
         kind: "saved",
         name,
         retrying: false,
@@ -581,17 +593,14 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
     }
 
     case "network": {
-      return change(model, sending, failed("network", model.now));
+      return failed(model, sending, "network");
     }
 
     case "server": {
-      return change(
+      return failed(
         model,
         sending,
-        failed(
-          step.command.status === 503 ? "server" : "invalid_type",
-          model.now
-        )
+        step.command.status === 503 ? "server" : "invalid_type"
       );
     }
 
@@ -807,6 +816,7 @@ const runSequence = (sequence: Sequence) =>
     };
 
     let model: Model = {
+      failures: 0,
       files: [],
       groups: [],
       now: 0,

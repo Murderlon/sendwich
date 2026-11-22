@@ -428,7 +428,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         yield* FiberSet.run(
           tasks,
           Effect.sleep(Math.max(0, due - now)).pipe(
-            Effect.andThen(commit((state) => backedOff(state, due)))
+            Effect.andThen(commit((state) => backedOff(state, id, due)))
           )
         );
       }

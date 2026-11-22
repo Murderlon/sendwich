@@ -590,12 +590,13 @@ export const fail = <Done, Meta>(
 
 export const backedOff = <Done, Meta>(
   state: State<Done, Meta>,
+  id: string,
   due: number
 ): State<Done, Meta> =>
   edit(
     state,
     (tracked) =>
-      tracked.view.status === "queued" && tracked.due > 0 && tracked.due <= due,
+      among(new Set([id]), ["queued"])(tracked) && tracked.due === due,
     (tracked) => ({ ...tracked, due: 0 })
   );
 
