@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
@@ -529,6 +531,30 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "rejects upload() with the error the input getter threw, and sends nothing",
+    () =>
+      Effect.gen(function* throwingInput() {
+        const backend = receiver();
+        const broke = new Error("input getter failed");
+
+        const uploader = gallery().uploader({
+          input: () => {
+            throw broke;
+          },
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const exit = yield* Effect.exit(run(uploader.upload));
+
+        expect([
+          Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit,
+          backend.sent,
+        ]).toStrictEqual([broke, []]);
+      })
+  );
+
+  it.effect(
     "starts from a snapshot with the handle's restrictions, or none for a handle that declares none, and sends nothing until upload",
     () =>
       Effect.gen(function* firstSnapshot() {
@@ -986,7 +1012,7 @@ describe("a saved file added to an uploader", () => {
   );
 
   it.effect(
-    "keeps a saved file's relativePath inside a folder, and drops one that is not a path inside a folder, as it does for a dropped file",
+    "keeps a saved or dropped file's relativePath inside a folder, and drops an empty one or one that is not a path inside a folder",
     () =>
       Effect.sync(() => {
         const uploader = gallery().uploader({
@@ -997,14 +1023,31 @@ describe("a saved file added to an uploader", () => {
           ],
         });
 
+        const dropped = gallery().uploader();
+
+        dropped.add([
+          { file: pngFile("a.png"), relativePath: "" },
+          { file: pngFile("b.png"), relativePath: "/home/b.png" },
+          { file: pngFile("c.png"), relativePath: "trip/c.png" },
+        ]);
+
         expect(
-          uploader
-            .getSnapshot()
-            .files.map(({ id, relativePath }) => [id, relativePath])
+          [uploader, dropped].map((each) =>
+            each
+              .getSnapshot()
+              .files.map(({ name, relativePath }) => [name, relativePath])
+          )
         ).toStrictEqual([
-          ["photo-1", "trip/photo-1.jpg"],
-          ["photo-2", null],
-          ["photo-3", null],
+          [
+            ["photo-1.jpg", "trip/photo-1.jpg"],
+            ["photo-2.jpg", null],
+            ["photo-3.jpg", null],
+          ],
+          [
+            ["a.png", null],
+            ["b.png", null],
+            ["c.png", "trip/c.png"],
+          ],
         ]);
       })
   );
