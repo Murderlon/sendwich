@@ -417,6 +417,11 @@ export function s3Upload<Meta, Input>(
 
   type Context = Omit<S3UploadContext<Meta, Input>, "signal">;
 
+  const contextOf = (
+    { file, meta, relativePath }: PreparedFile<Meta>,
+    input: Input
+  ): Context => ({ file, input, meta, relativePath });
+
   const signer =
     options.endpoint === undefined
       ? "the sign option"
@@ -629,8 +634,8 @@ export function s3Upload<Meta, Input>(
     input: Input,
     onLoaded: (loaded: number) => void
   ) {
-    const { file, meta, relativePath } = prepared;
-    const context: Context = { file, input, meta, relativePath };
+    const { file } = prepared;
+    const context = contextOf(prepared, input);
     const stage = yield* Ref.get(held.stage);
     const contentType = contentTypeOf(file.type);
 
@@ -802,12 +807,7 @@ export function s3Upload<Meta, Input>(
         held.value,
         grant,
         { key: held.value.key, operation: "abortMultipartUpload", uploadId },
-        {
-          file: prepared.file,
-          input,
-          meta: prepared.meta,
-          relativePath: prepared.relativePath,
-        },
+        contextOf(prepared, input),
         ""
       ).pipe(Effect.ignore);
     }
@@ -839,12 +839,7 @@ export function s3Upload<Meta, Input>(
   const named = (input: Input) => (prepared: PreparedFile<Meta>) => {
     const { key } = options;
 
-    const context: Context = {
-      file: prepared.file,
-      input,
-      meta: prepared.meta,
-      relativePath: prepared.relativePath,
-    };
+    const context = contextOf(prepared, input);
 
     const naming =
       key === undefined
