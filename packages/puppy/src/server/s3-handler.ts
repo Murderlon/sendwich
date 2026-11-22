@@ -1,4 +1,3 @@
-import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -319,13 +318,12 @@ const jsonBytes = (value: Schema.Json | undefined) =>
     : new TextEncoder().encode(JSON.stringify(value)).length;
 
 const distinctKeys = (
-  files: readonly ClaimedFile<unknown>[],
-  keys: readonly string[]
+  named: readonly (readonly [Claim, string])[]
 ): Result.Result<void, Refusal> => {
-  const named = new Map<string, ClaimedFile<unknown>>();
+  const firstByKey = new Map<string, Claim>();
 
-  for (const [file, key] of Arr.zip(files, keys)) {
-    const first = named.get(key);
+  for (const [file, key] of named) {
+    const first = firstByKey.get(key);
 
     if (first !== undefined) {
       return Result.fail(
@@ -337,7 +335,7 @@ const distinctKeys = (
       );
     }
 
-    named.set(key, file);
+    firstByKey.set(key, file);
   }
 
   return Result.void;
@@ -605,11 +603,18 @@ export const s3Handler = <
       )
     );
 
-    const claimed = yield* Effect.all(files.map(claimedOf));
+    const claims = yield* Effect.all(
+      files.map((claim) =>
+        Effect.map(claimedOf(claim), (file) => [claim, file] as const)
+      )
+    );
 
     const answer = yield* Effect.promise(() =>
       Promise.resolve(
-        options.authorize({ files: claimed, input, request }, context)
+        options.authorize(
+          { files: claims.map(([, file]) => file), input, request },
+          context
+        )
       )
     );
 
@@ -626,16 +631,19 @@ export const s3Handler = <
     }
 
     const { key, owner } = authorization.success;
-    const keys = yield* Effect.all(claimed.map((file) => keyFor(key, file)));
 
-    yield* Effect.fromResult(distinctKeys(claimed, keys));
+    const named = yield* Effect.all(
+      claims.map(([claim, file]) =>
+        Effect.map(keyFor(key, file), (fileKey) => [claim, fileKey] as const)
+      )
+    );
+
+    yield* Effect.fromResult(distinctKeys(named));
 
     const now = yield* Clock.currentTimeMillis;
 
     const granted = yield* Effect.all(
-      Arr.zipWith(files, keys, (file, named) =>
-        grantFile(file, named, owner, now)
-      )
+      named.map(([claim, fileKey]) => grantFile(claim, fileKey, owner, now))
     );
 
     return { complete: options.onUploaded !== undefined, files: granted };
