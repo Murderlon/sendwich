@@ -381,6 +381,70 @@ After a cancel of every file, `status` is `idle`, so the form cannot submit with
 
 `upload()` sends the idle files and the failed ones, so a person who fixes what the backend refused, such as a missing caption, can press Upload again. `upload()` resolves like the one-shot `upload`, with each file in `completed`, `failed` or `canceled`. `retry()` sends again only the failed files whose `error.retryable` is true. `retry(id)` sends any failed or canceled file again. A file whose transform failed is prepared again only by `retry(id)`. `cancel()` never queues a file again: a cancel is the person's choice, so `retry()` and `upload()` leave canceled files alone.
 
+### Keep uploads running across pages
+
+The component that calls `useUploader` owns the uploader. When it unmounts, puppy cancels the open files, tells the listeners once, and resolves every pending `upload()` with the files in `canceled`, the result `cancel()` gives. A `finally` or a global spinner that awaited it always settles.
+
+To keep an upload running when a modal closes or the route changes, call `useUploader` in a component that stays mounted: the page that owns the modal, or a layout. Pass the uploader down with your framework's context, and call `useDropzone` where the zone is. Layouts in Next.js, Nuxt and SvelteKit stay mounted across navigation. Do not create an uploader at module scope in a server-rendered app, because the server would share it between requests.
+
+In React:
+
+```tsx
+"use client";
+
+const useAttachments = () => useUploader(attachments, { autoUpload: true });
+
+const Uploads = createContext<ReturnType<typeof useAttachments> | null>(null);
+
+export const UploadsProvider = ({ children }: { children: ReactNode }) => (
+  <Uploads value={useAttachments()}>{children}</Uploads>
+);
+
+export const useUploads = () => {
+  const uploader = use(Uploads);
+
+  if (uploader === null) {
+    throw new Error("useUploads needs an UploadsProvider above it");
+  }
+
+  return uploader;
+};
+```
+
+In Vue, put the hook and an injection key in a module:
+
+```ts
+export const useAttachments = () =>
+  useUploader(attachments, { autoUpload: true });
+
+export const uploadsKey: InjectionKey<ReturnType<typeof useAttachments>> =
+  Symbol("uploads");
+```
+
+Then `provide(uploadsKey, useAttachments())` in the layout, and in the page:
+
+```ts
+const uploader = inject(uploadsKey);
+
+if (uploader === undefined) {
+  throw new Error("This page needs the layout that provides the uploads");
+}
+
+const dz = useDropzone(uploader);
+```
+
+In Svelte, make a typed context in a module:
+
+```ts
+export const useAttachments = () =>
+  useUploader(attachments, () => ({ autoUpload: true }));
+
+export const [getUploads, setUploads] =
+  createContext<ReturnType<typeof useAttachments>>();
+```
+
+Then `setUploads(useAttachments())` in `+layout.svelte`, and `const dz = useDropzone(getUploads())` in the page.
+
 ## Errors
 
 A failed file carries `error: { code, message, detail, retryable }`. When the backend refuses a whole batch, or puppy cannot build its requests, each file of the batch fails with the batch's error. `message` is safe to show the person who uploads: it names no option, URL or status. puppy writes it, unless the app did. `errorMessage` on `httpUpload` returns the text to show for a refused response, a `deny` from `authorize` is the message of an `s3Handler` refusal, and a `deny` from `sign` is the message of a refused S3 request. When `errorMessage` throws, puppy shows its own message, and `detail` says that `errorMessage` threw and why. `detail` is for you: it names the endpoint, what it answered and how to fix it. Log it, and do not show it. The `message` or `error` field of a JSON body your backend answers goes in `detail` too. To show it, return it from `errorMessage`. The backend's status code picks the code:
