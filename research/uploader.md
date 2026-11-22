@@ -59,7 +59,7 @@ The transport reports bytes per file. Those land in a map that is not part of th
 
 ## One-shot and uploader share one path
 
-`handle.upload(files, options)` builds the same store in a scope with `autoUpload: false`, `concurrency: 3` and the handle's default attempts. It runs `add` and `upload`, and closes the scope. An abort of its signal cancels every file that has not settled, which interrupts its request, and `upload` resolves with those files in `canceled`. A file the backend stored before the abort stays in `completed`, so the caller can record it. The rejection messages and the error mapping therefore exist once. `onProgress` fires whenever the aggregate bytes change, so it inherits the 100 ms tick.
+`handle.upload(files, options)` builds the same store in a scope with `autoUpload: false`, `concurrency: 3` and the handle's default attempts. It runs `add` and `upload`, and closes the scope. An abort of its signal cancels every file that has not settled, which interrupts its request, and `upload` resolves with those files in `canceled`. A file whose answer arrived before the abort stays in `completed`, so the caller can record it. A file whose answer had not arrived is in `canceled`, even when the backend stored it. The rejection messages and the error mapping therefore exist once. `onProgress` fires whenever the aggregate bytes change, so it inherits the 100 ms tick.
 
 ## Rules worth knowing
 
