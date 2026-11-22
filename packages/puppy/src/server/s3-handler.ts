@@ -875,8 +875,8 @@ export const s3Handler = <
           token,
           check
         ).pipe(
-          Effect.catchTag("Unverified", ({ code, message }) =>
-            Effect.fail(new UploadRefusedError(code, message))
+          Effect.catchTag("Unverified", ({ code, detail }) =>
+            Effect.fail(new UploadRefusedError(code, detail))
           )
         )
       ),

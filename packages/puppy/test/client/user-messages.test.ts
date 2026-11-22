@@ -1,12 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { httpUpload, s3Upload } from "puppy/client";
 import type { UploadError, UploadHandle, UploadResult } from "puppy/client";
-import { s3Handler } from "puppy/server";
+import { s3Handler, UploadRefusedError } from "puppy/server";
 import { vi } from "vitest";
 
-import { presignedFor, run, textFile } from "./fixtures.js";
+import { advance, fakeTime, presignedFor, run, textFile } from "./fixtures.js";
 
 const endpoint = "https://api.example.com/photos";
 
@@ -34,7 +36,7 @@ const leaks = [
   { name: "a code identifier", pattern: /\b[a-z]+_[a-z]+\b|\b[a-z]+[A-Z]\w*/u },
 ];
 
-const leaksOf = ({ message }: UploadError) =>
+const leaksOf = ({ message }: { readonly message: string }) =>
   leaks.flatMap(({ name, pattern }) => (pattern.test(message) ? [name] : []));
 
 const errorOf = <Result, Meta>({
@@ -680,6 +682,100 @@ describe("UploadError.message", () => {
           error?.code ?? "no error",
           error === null ? [] : leaksOf(error),
         ]).toStrictEqual([codeOf.get(name), []]);
+      })
+  );
+});
+
+const day = 24 * 60 * 60 * 1000;
+
+const refusedVerifying = <R>(
+  token: Effect.Effect<string, never, R>,
+  owner = "user-1"
+) =>
+  token.pipe(
+    Effect.flatMap((sealed) =>
+      Effect.promise(() => route().verify(sealed, { owner })).pipe(Effect.exit)
+    ),
+    Effect.map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
+    )
+  );
+
+const verifyRefusals = [
+  ["a missing token", refusedVerifying(Effect.succeed(""))],
+  ["a forged token", refusedVerifying(Effect.succeed("forged"))],
+  ["a token for another owner", refusedVerifying(grantOf(route()), "user-2")],
+  [
+    "a token 24 hours old",
+    fakeTime.pipe(
+      Effect.andThen(grantOf(route())),
+      Effect.tap(() => advance(day)),
+      (token) => refusedVerifying(token),
+      Effect.scoped
+    ),
+  ],
+  [
+    "a token S3 holds no object for",
+    s3Stub(new Response(null, { status: 404 })).pipe(
+      Effect.andThen(refusedVerifying(grantOf(route())))
+    ),
+  ],
+  [
+    "a token S3 holds another object for",
+    s3Stub(
+      new Response(null, {
+        headers: { "content-length": "11", "content-type": "image/png" },
+      })
+    ).pipe(Effect.andThen(refusedVerifying(grantOf(route())))),
+  ],
+] as const;
+
+describe("UploadRefusedError.message", () => {
+  it.live(
+    "names no URL, status, option, key or code in any refusal verify throws, and every detail says what happened",
+    () =>
+      Effect.gen(function* everyRefusal() {
+        const seen: (readonly [string, unknown])[] = [];
+
+        for (const [name, build] of verifyRefusals) {
+          seen.push([name, yield* build]);
+        }
+
+        expect(
+          seen.map(([name, error]) =>
+            error instanceof UploadRefusedError
+              ? [
+                  name,
+                  error.code,
+                  error instanceof Error,
+                  leaksOf(error),
+                  error.message.includes("me.png"),
+                  error.detail.length > 0,
+                ]
+              : [name, error]
+          )
+        ).toStrictEqual([
+          ["a missing token", "forbidden", true, [], false, true],
+          ["a forged token", "forbidden", true, [], false, true],
+          ["a token for another owner", "forbidden", true, [], false, true],
+          ["a token 24 hours old", "expired", true, [], false, true],
+          [
+            "a token S3 holds no object for",
+            "not_found",
+            true,
+            [],
+            false,
+            true,
+          ],
+          [
+            "a token S3 holds another object for",
+            "conflict",
+            true,
+            [],
+            false,
+            true,
+          ],
+        ]);
       })
   );
 });

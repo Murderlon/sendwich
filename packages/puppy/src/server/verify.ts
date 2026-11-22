@@ -30,7 +30,7 @@ interface Verifier extends Bucket {
 
 class Unverified extends Data.TaggedError("Unverified")<{
   readonly code: UploadRefusedError["code"];
-  readonly message: string;
+  readonly detail: string;
 }> {}
 
 const headLifetime = 60;
@@ -41,8 +41,8 @@ const decodeCheck = Schema.decodeUnknownResult(
   Schema.Struct({ owner: Schema.NonEmptyString })
 );
 
-const unverified = (code: UploadRefusedError["code"], message: string) =>
-  new Unverified({ code, message });
+const unverified = (code: UploadRefusedError["code"], detail: string) =>
+  new Unverified({ code, detail });
 
 export const storedUpload = Effect.fnUntraced(function* storedUpload(
   { endpoint, signingKey }: Bucket,
