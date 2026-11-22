@@ -75,7 +75,7 @@ The browser picks the paste target. Chromium targets the focused element. Firefo
 
 ## Vanilla attachments
 
-`dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element, write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader, and restores each attribute it wrote to its value before the attach (`role`, `tabindex` and `data-state` on the root; `type`, `accept`, `multiple`, `required`, `disabled`, `tabindex` and `style` on the input). The `dropzone` cleanup unsubscribes the controller's last listener, which ends a picker its root opened, so a file chosen afterwards is not added. `paste` returns the same kind of cleanup.
+`dropzone(element, uploader, options)` and `fileInput(element, uploader, options)` build a controller, add its handlers to the element, write the snapshot's attributes on every change, and return a cleanup. The cleanup removes every listener, unsubscribes from the uploader, and restores each attribute it wrote to its value before the attach (`role`, `tabindex` and `data-state` on the root; `type`, `accept`, `multiple`, `required` and `disabled` on the input). `fileInput` leaves the input's look and tab order to the page, so a visible picker stays visible and keeps its place in the tab order. The `dropzone` cleanup unsubscribes the controller's last listener, which ends a picker its root opened, so a file chosen afterwards is not added. `paste` returns the same kind of cleanup.
 
 ## Public pieces worth knowing
 

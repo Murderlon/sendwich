@@ -109,8 +109,6 @@ export const fileInput = (
     "multiple",
     "required",
     "disabled",
-    "tabindex",
-    "style",
   ]);
 
   const zone = createDropzone(uploader, options);
@@ -126,8 +124,6 @@ export const fileInput = (
     element.multiple = input.multiple;
     element.required = input.required;
     element.disabled = input.disabled;
-    element.tabIndex = input.tabIndex;
-    Object.assign(element.style, input.style);
   });
 
   render();
