@@ -122,7 +122,7 @@ describe("published declarations", () => {
 
   it("report each misuse once, in words that name the mistake", () => {
     const misuses = [
-      'import { s3Upload } from "puppy/client";',
+      'import { httpUpload, s3Upload } from "puppy/client";',
       'import { s3Handler } from "puppy/server";',
       "declare const secret: string | undefined;",
       "export const route = s3Handler({",
@@ -135,6 +135,7 @@ describe("published declarations", () => {
       'export const keyed = s3Upload({ endpoint: "/api", key: () => "k" });',
       'export const captioned = s3Upload<{ caption: string }>({ endpoint: "/api" });',
       'export const signed = s3Upload({ headers: { a: "b" }, sign: () => ({ url: "https://b.example.com" }) });',
+      'export const spaced = httpUpload({ maxSize: "8 MB", url: "/api" });',
     ];
 
     expect(typecheckApp("misuses", misuses.join("\n"))).toStrictEqual({
@@ -150,6 +151,7 @@ describe("published declarations", () => {
         "app.ts(13,34): error TS2769: No overload matches this call.",
         "  The last overload gave the following error.",
         `    Type '{ a: string; }' is not assignable to type '"headers go to an s3Handler route through endpoint. With sign, return each S3 request's headers from sign"'.`,
+        `app.ts(14,36): error TS2322: Type '"8 MB"' is not assignable to type 'Size | undefined'.`,
       ],
       foreign: [],
       status: 1,

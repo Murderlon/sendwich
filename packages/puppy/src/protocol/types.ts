@@ -1,6 +1,11 @@
 export type SizeUnit = "B" | "KB" | "MB" | "GB" | "KiB" | "MiB" | "GiB";
 
-export type Size = number | `${number}${SizeUnit}`;
+type Fraction = `${"" | "0" | "00"}${bigint}`;
+
+export type Size =
+  | number
+  | `${bigint}${SizeUnit}`
+  | `${bigint}.${Fraction}${SizeUnit}`;
 
 export interface FileClaim {
   readonly name: string;

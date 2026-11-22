@@ -41,7 +41,7 @@ A complete file's `result` is what the backend answered: the parsed JSON body, t
 
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
-`accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
+`maxSize` is a byte count, such as `8000000`, or a size such as `"8MB"`, `"1.5GiB"` or `"512KiB"`. A size is a number in plain digits, then one of `B`, `KB`, `MB`, `GB`, `KiB`, `MiB` and `GiB` with no space between. Its decimal part may start with at most two zeros, and it must come to a whole number of bytes. `"8 MB"` fails to typecheck, and so does a size built in a template such as `` `${n}MB` ``, so pass a computed size as a byte count, such as `n * 1_000_000`. `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
 puppy has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.
 
