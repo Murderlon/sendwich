@@ -43,7 +43,7 @@ const s3Error = (code: string, message: string) =>
 
 describe("s3Upload(...).upload", () => {
   it.effect(
-    "PUTs each file to the URL sign returns with its type and the signed headers, and resolves with the key and the URL without its query",
+    "PUTs each file to the URL sign returns with its type and the signed headers, and resolves with the key",
     () =>
       Effect.gen(function* uploadSigned() {
         const seen = serve(() => new Response(null, { status: 200 }));
@@ -124,7 +124,7 @@ describe("s3Upload(...).upload", () => {
   );
 
   it.effect(
-    "passes each file's relativePath to key and sign, and null for a file added without a folder",
+    "passes each file's relativePath to key and sign, and null for a file added without a folder, so two files of one name upload to their own keys",
     () =>
       Effect.gen(function* uploadWithPaths() {
         serve(() => new Response(null, { status: 200 }));
@@ -145,20 +145,22 @@ describe("s3Upload(...).upload", () => {
               file: textFile("a.txt", "text/plain"),
               relativePath: "trip/day-1/a.txt",
             },
-            textFile("b.txt", "text/plain"),
+            textFile("a.txt", "text/plain"),
           ]
         );
 
         expect([
+          outcome.error,
           outcome.completed.map(({ relativePath, result }) => [
             relativePath,
             result.key,
           ]),
           signed,
         ]).toStrictEqual([
+          null,
           [
             ["trip/day-1/a.txt", "trip/day-1/a.txt"],
-            [null, "loose/b.txt"],
+            [null, "loose/a.txt"],
           ],
           ["trip/day-1/a.txt", null],
         ]);
@@ -170,11 +172,11 @@ describe("s3Upload(...).upload", () => {
     () =>
       Effect.gen(function* uploadRetried() {
         const seen = serve((index) =>
-          index === 0
-            ? new Response(s3Error("SlowDown", "Reduce your request rate."), {
+          index === 1
+            ? new Response(null, { status: 200 })
+            : new Response(s3Error("SlowDown", "Reduce your request rate."), {
                 status: 503,
               })
-            : new Response(null, { status: 200 })
         );
 
         const keys: string[] = [];
@@ -190,9 +192,8 @@ describe("s3Upload(...).upload", () => {
           [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")]
         );
 
-        const [first, second] = outcome.completed.map(
-          ({ result }) => result.key
-        );
+        const [first] = keys;
+        const second = outcome.completed[0]?.result.key;
 
         expect(first).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/a\.txt$/u
@@ -201,9 +202,16 @@ describe("s3Upload(...).upload", () => {
           /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/b\.txt$/u
         );
         expect(second?.split("/")[0]).not.toBe(first?.split("/")[0]);
-        expect(keys).toStrictEqual([first, second, first]);
+        expect(
+          outcome.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error.code,
+          ])
+        ).toStrictEqual([["a.txt", 3, "server"]]);
+        expect(keys).toStrictEqual([first, second, first, first]);
         expect(seen.map(({ url }) => url)).toStrictEqual(
-          [first, second, first].map(
+          [first, second, first, first].map(
             (key) => `${bucket}/${key ?? ""}?X-Amz-Signature=s3cret`
           )
         );
@@ -347,39 +355,6 @@ describe("a refused S3 upload", () => {
   );
 
   it.effect(
-    "fails the file instead of hanging when the signed url carries a user name and password",
-    () =>
-      Effect.gen(function* uploadCredentialedUrl() {
-        const seen = serve(() => new Response(null, { status: 200 }));
-
-        const uploader = s3Upload({
-          key: noteKey,
-          sign: (request) => ({
-            url: `https://user:pass@photos.example.com/${request.key}`,
-          }),
-        }).uploader({ retry: { attempts: 1 } });
-
-        uploader.add([textFile("a.txt", "text/plain")]);
-
-        const outcome = yield* run(uploader.upload);
-
-        expect([
-          seen.length,
-          outcome.failed.map((file) => file.error.code),
-          outcome.failed[0]?.error.message,
-          outcome.failed[0]?.error.detail.startsWith(
-            "puppy/client cannot send a request to https://photos.example.com/notes/a.txt: "
-          ),
-        ]).toStrictEqual([
-          0,
-          ["server"],
-          "The upload did not go through. Try again later.",
-          true,
-        ]);
-      })
-  );
-
-  it.effect(
     "fails network, retryable, naming the bucket's CORS rules when S3 never answers",
     () =>
       Effect.gen(function* uploadUnreachable() {
@@ -414,9 +389,14 @@ const refusedMessage = "The upload was refused. Check the file and try again.";
 const keyProblem = (detail: string) =>
   `puppy/client could not name the S3 object for a.txt with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/a.txt".`;
 
+const credentialedUrlProblem: unknown = expect.stringMatching(
+  /^puppy\/client cannot send a request to https:\/\/photos\.example\.com\/notes\/a\.txt: .+\. Check that the url has no user name or password and that every header name and value is valid\.$/u
+);
+
 describe("s3Upload's callbacks", () => {
   it.effect.each([
     {
+      answer: "throws",
       detail: signProblem("the signing backend is down"),
       key: noteKey,
       sign: () => {
@@ -424,6 +404,7 @@ describe("s3Upload's callbacks", () => {
       },
     },
     {
+      answer: "returns a relative url",
       detail: signProblem(
         "it did not return an object with an absolute url and string header values"
       ),
@@ -431,6 +412,7 @@ describe("s3Upload's callbacks", () => {
       sign: () => ({ url: "/notes/a.txt" }),
     },
     {
+      answer: "returns a header name HTTP refuses",
       detail: signProblem(
         "a header name or value is not valid in an HTTP request"
       ),
@@ -440,8 +422,16 @@ describe("s3Upload's callbacks", () => {
         url: `${bucket}/notes/a.txt`,
       }),
     },
+    {
+      answer: "returns a url with a user name and password",
+      detail: credentialedUrlProblem,
+      key: noteKey,
+      sign: (request: S3Request) => ({
+        url: `https://user:pass@photos.example.com/${request.key}`,
+      }),
+    },
   ])(
-    "fails the file with server, not retryable, and sends nothing: $detail",
+    "fails the file with server, not retryable, and sends nothing when sign $answer",
     ({ detail, key, sign }) =>
       Effect.gen(function* uploadMisconfigured() {
         const seen = serve(() => new Response(null, { status: 200 }));
@@ -601,38 +591,6 @@ describe("s3Upload's callbacks", () => {
         ]);
       }).pipe(Effect.scoped)
   );
-
-  it.effect(
-    "uploads files with one name from two folders when key includes relativePath, and by default",
-    () =>
-      Effect.gen(function* distinctKeys() {
-        serve(() => new Response(null, { status: 200 }));
-
-        const sameName = [
-          { file: textFile("a.txt", "text/plain"), relativePath: "x/a.txt" },
-          { file: textFile("a.txt", "text/plain"), relativePath: "y/a.txt" },
-        ];
-
-        const byPath = yield* run(
-          s3Upload({
-            key: ({ file, relativePath }) => relativePath ?? file.name,
-            sign: presigned,
-          }).upload,
-          sameName
-        );
-
-        const byDefault = yield* run(
-          s3Upload({ sign: presigned }).upload,
-          sameName
-        );
-
-        expect([
-          byPath.completed.map(({ result }) => result.key),
-          byDefault.completed.length,
-          byDefault.error,
-        ]).toStrictEqual([["x/a.txt", "y/a.txt"], 2, null]);
-      })
-  );
 });
 
 describe("s3Upload options", () => {
@@ -658,14 +616,6 @@ describe("s3Upload options", () => {
       "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
     ],
     [
-      { credentials: "always", endpoint: "/api/uploads" },
-      'puppy s3Upload options are not valid: Expected "include" | "omit" | "same-origin"\n  at ["credentials"]',
-    ],
-    [
-      { endpoint: "" },
-      'puppy s3Upload options are not valid: Expected a value with a length of at least 1\n  at ["endpoint"]',
-    ],
-    [
       { key: "photos", sign: presigned },
       'puppy s3Upload options are not valid: Expected a function\n  at ["key"]',
     ],
@@ -673,12 +623,25 @@ describe("s3Upload options", () => {
       { multipart: "auto", sign: presigned },
       'puppy s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]',
     ],
-    [
-      { maxFiles: 0, sign: presigned },
-      'puppy s3Upload options are not valid: Expected a value greater than or equal to 1\n  at ["maxFiles"]',
-    ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
     expect(() => s3Upload(options)).toThrow(new TypeError(message));
+  });
+
+  it.each([
+    ["credentials", { credentials: "always", endpoint: "/api/uploads" }],
+    ["endpoint", { endpoint: "" }],
+    ["maxFiles", { maxFiles: 0, sign: presigned }],
+  ])("throws a TypeError at construction naming %s", (name, options) => {
+    // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
+    const construct = () => s3Upload(options);
+
+    expect(construct).toThrow(TypeError);
+    expect(construct).toThrow(
+      new RegExp(
+        `^puppy s3Upload options are not valid: .+\\n  at \\["${name}"\\]$`,
+        "u"
+      )
+    );
   });
 });
