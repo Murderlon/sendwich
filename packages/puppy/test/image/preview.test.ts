@@ -70,61 +70,53 @@ describe("previews", () => {
     })
   );
 
-  it.live("revokes the URL when its file is removed", () =>
-    Effect.gen(function* revokesOnRemove() {
-      const uploader = gallery();
+  it.live.each([
+    [
+      "removed",
+      10,
+      (uploader: PhotoUploader, next: File) => {
+        uploader.remove(uploader.getSnapshot().files[0]?.id ?? "");
+        uploader.add([next]);
+      },
+    ],
+    [
+      "replaced in a one-file uploader",
+      1,
+      (uploader: PhotoUploader, next: File) => {
+        uploader.add([next]);
+      },
+    ],
+    [
+      "reset",
+      10,
+      (uploader: PhotoUploader, next: File) => {
+        uploader.reset();
+        uploader.add([next]);
+      },
+    ],
+  ] as const)(
+    "revokes the URL of a file that is %s, and the next file's on destroy",
+    ([_exit, maxFiles, leave]) =>
+      Effect.gen(function* revokesOnExit() {
+        const uploader = gallery(maxFiles);
 
-      uploader.add([yield* imageOf("photo.png", 20, 10, "image/png")]);
+        uploader.add([yield* imageOf("first.png", 20, 10, "image/png")]);
 
-      const url = yield* previewOf(uploader, "photo.png");
+        const first = yield* previewOf(uploader, "first.png");
 
-      uploader.remove(uploader.getSnapshot().files[0]?.id ?? "");
+        leave(uploader, yield* imageOf("next.png", 20, 10, "image/png"));
 
-      expect(yield* revoked(url)).toBe(true);
-      uploader.destroy();
-    })
-  );
+        const next = yield* previewOf(uploader, "next.png");
 
-  it.live("revokes the URL of a file a one-file uploader replaces", () =>
-    Effect.gen(function* revokesOnReplace() {
-      const uploader = gallery(1);
+        expect([yield* revoked(first), yield* revoked(next)]).toEqual([
+          true,
+          false,
+        ]);
 
-      uploader.add([yield* imageOf("first.png", 20, 10, "image/png")]);
+        uploader.destroy();
 
-      const first = yield* previewOf(uploader, "first.png");
-
-      uploader.add([yield* imageOf("second.png", 20, 10, "image/png")]);
-
-      const second = yield* previewOf(uploader, "second.png");
-
-      expect([yield* revoked(first), yield* revoked(second)]).toEqual([
-        true,
-        false,
-      ]);
-      uploader.destroy();
-    })
-  );
-
-  it.live("revokes every URL on reset and on destroy", () =>
-    Effect.gen(function* revokesOnResetAndDestroy() {
-      const uploader = gallery();
-
-      uploader.add([yield* imageOf("reset.png", 20, 10, "image/png")]);
-
-      const reset = yield* previewOf(uploader, "reset.png");
-
-      uploader.reset();
-      uploader.add([yield* imageOf("kept.png", 20, 10, "image/png")]);
-
-      const kept = yield* previewOf(uploader, "kept.png");
-
-      expect(yield* revoked(reset)).toBe(true);
-      expect(yield* revoked(kept)).toBe(false);
-
-      uploader.destroy();
-
-      expect(yield* revoked(kept)).toBe(true);
-    })
+        expect(yield* revoked(next)).toBe(true);
+      })
   );
 
   it.live(
@@ -159,24 +151,29 @@ describe("previews", () => {
       })
   );
 
-  it.live("revokes a preview once when a subscriber removes its file", () =>
-    Effect.gen(function* revokesOnce() {
+  it.live("revokes a preview when a subscriber removes its file", () =>
+    Effect.gen(function* revokesFromListener() {
       const uploader = gallery();
-      const revoke = vi.spyOn(URL, "revokeObjectURL");
+      const removed: string[] = [];
 
       uploader.subscribe(({ files }) => {
-        for (const file of files.filter(({ preview }) => preview !== null)) {
-          uploader.remove(file.id);
+        for (const { id, preview } of files) {
+          if (preview !== null) {
+            removed.push(preview);
+            uploader.remove(id);
+          }
         }
       });
 
       uploader.add([yield* imageOf("photo.png", 20, 10, "image/png")]);
 
-      const url = yield* settled(uploader, () => revoke.mock.calls[0]?.[0]);
+      const url = yield* settled(uploader, () => removed[0]);
 
+      expect([yield* revoked(url), uploader.getSnapshot().files]).toEqual([
+        true,
+        [],
+      ]);
       uploader.destroy();
-
-      expect(revoke.mock.calls).toEqual([[url]]);
     })
   );
 

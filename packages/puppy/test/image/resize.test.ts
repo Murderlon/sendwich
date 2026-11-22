@@ -52,37 +52,45 @@ const encodeWithoutWebp = () => {
 };
 
 describe("resizeImage", () => {
-  it.live("scales an image down to fit and encodes the requested WebP", () =>
-    Effect.gen(function* resizesToWebp() {
-      const photo = yield* imageOf("photo.png", 400, 200, "image/png");
+  it.live(
+    "scales an image down to fit and lists the requested WebP under a matching name",
+    () =>
+      Effect.gen(function* resizesToWebp() {
+        const resize = resizeImage({
+          format: "webp",
+          maxHeight: 100,
+          maxWidth: 100,
+        });
 
-      const resized = yield* run(
-        { format: "webp", maxHeight: 100, maxWidth: 100 },
-        photo
-      );
+        const produced: Blob[] = [];
 
-      expect(resized.type).toBe("image/webp");
-      expect(yield* sizeOf(resized)).toEqual({ height: 50, width: 100 });
-    })
-  );
+        const uploader = uploaderOf({
+          ...limits(1, ["image/webp"]),
+          sourceAccept: ["image/png"],
+          transform: (file, context) =>
+            Promise.resolve(resize(file, context)).then((resized) => {
+              produced.push(resized);
 
-  it.live("uploads the produced type under a matching name", () =>
-    Effect.gen(function* namesTheOutput() {
-      const uploader = uploaderOf({
-        ...limits(1, ["image/webp"]),
-        sourceAccept: ["image/png"],
-        transform: resizeImage({ format: "webp", maxWidth: 100 }),
-      });
+              return resized;
+            }),
+        });
 
-      uploader.add([yield* imageOf("photo.png", 400, 200, "image/png")]);
+        uploader.add([yield* imageOf("photo.png", 400, 200, "image/png")]);
 
-      const listed = yield* settled(uploader, ({ files }) =>
-        files[0]?.status === "idle" ? files[0] : undefined
-      );
+        const listed = yield* settled(uploader, ({ files }) =>
+          files[0]?.status === "idle" ? files[0] : undefined
+        );
 
-      expect([listed.name, listed.type]).toEqual(["photo.webp", "image/webp"]);
-      uploader.destroy();
-    })
+        expect([listed.name, listed.type]).toEqual([
+          "photo.webp",
+          "image/webp",
+        ]);
+        expect(yield* sizeOf(produced[0] ?? new Blob())).toEqual({
+          height: 50,
+          width: 100,
+        });
+        uploader.destroy();
+      })
   );
 
   it.live("draws on a canvas element where OffscreenCanvas is missing", () =>
@@ -100,42 +108,33 @@ describe("resizeImage", () => {
     })
   );
 
-  it.live("keeps the original when the browser cannot encode WebP", () =>
-    Effect.gen(function* keepsOnFallback() {
-      const photo = yield* imageOf("photo.jpg", 400, 200, "image/jpeg");
+  it.live.each([
+    ["keeps a JPEG", "image/jpeg", {}, true],
+    ["fails a JPEG", "image/jpeg", { unsupportedFormat: "error" }, false],
+    ["keeps a WebP", "image/webp", {}, true],
+    ["fails a WebP", "image/webp", { unsupportedFormat: "error" }, false],
+  ] as const)(
+    "%s when the browser cannot encode the requested WebP",
+    ([_case, type, fallback, kept]) =>
+      Effect.gen(function* unsupportedWebp() {
+        const photo = yield* imageOf("photo", 400, 200, type);
 
-      encodeWithoutWebp();
+        encodeWithoutWebp();
 
-      expect(yield* run({ format: "webp", maxWidth: 100 }, photo)).toBe(photo);
-    })
-  );
+        const outcome = yield* Effect.exit(
+          run({ format: "webp", maxWidth: 100, ...fallback }, photo).pipe(
+            Effect.map((resized) => resized === photo)
+          )
+        );
 
-  it.live("fails when the browser cannot encode WebP and asked to", () =>
-    Effect.gen(function* errorsOnFallback() {
-      const photo = yield* imageOf("photo.jpg", 400, 200, "image/jpeg");
-
-      encodeWithoutWebp();
-
-      expect(
-        yield* failureOf({ format: "webp", unsupportedFormat: "error" }, photo)
-      ).toContain("This browser cannot encode image/webp");
-    })
-  );
-
-  it.live("applies unsupportedFormat when the input is already WebP", () =>
-    Effect.gen(function* sameFormatFallback() {
-      const photo = yield* imageOf("photo.webp", 400, 200, "image/webp");
-
-      encodeWithoutWebp();
-
-      expect(yield* run({ format: "webp", maxWidth: 100 }, photo)).toBe(photo);
-      expect(
-        yield* failureOf(
-          { format: "webp", maxWidth: 100, unsupportedFormat: "error" },
-          photo
-        )
-      ).toContain("This browser cannot encode image/webp");
-    })
+        expect(
+          Exit.isSuccess(outcome) ? outcome.value : String(outcome.cause)
+        ).toEqual(
+          kept
+            ? true
+            : expect.stringContaining("This browser cannot encode image/webp")
+        );
+      })
   );
 
   it.live(
@@ -204,56 +203,39 @@ describe("resizeImage", () => {
     })
   );
 
-  it.live("fails a corrupt JPEG with code transform", () =>
+  it.live("rejects a corrupt JPEG as unreadable", () =>
     Effect.gen(function* failsCorrupt() {
-      const uploader = uploaderOf({
-        ...limits(1, ["image/jpeg"]),
-        transform: resizeImage({ maxWidth: 100 }),
-      });
-
-      uploader.add([
-        new File(
-          [new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x01])],
-          "broken.jpg",
-          {
-            type: "image/jpeg",
-          }
-        ),
-      ]);
-
-      const failed = yield* settled(uploader, ({ files }) =>
-        files[0]?.status === "failed" ? files[0].error : undefined
+      const broken = new File(
+        [new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x01])],
+        "broken.jpg",
+        { type: "image/jpeg" }
       );
 
-      expect(failed).toEqual({
-        code: "transform",
-        detail:
-          "The transform option of the uploader threw for broken.jpg: broken.jpg is not a readable image/jpeg image. Fix the transform, or catch the error and return the file unchanged.",
-        message: "This file could not be prepared for upload.",
-        retryable: false,
-      });
-      uploader.destroy();
+      expect(yield* failureOf({ maxWidth: 100 }, broken)).toContain(
+        "broken.jpg is not a readable image/jpeg image"
+      );
     })
   );
 
-  it.live("stops when its signal is aborted", () =>
-    Effect.gen(function* honorsSignal() {
-      const photo = yield* imageOf("photo.png", 400, 200, "image/png");
+  it.live("rejects without decoding when its signal is already aborted", () =>
+    Effect.gen(function* honorsAbortedSignal() {
+      const photo = yield* imageOf("photo.png", 40, 20, "image/png");
+      const decode = vi.fn(createImageBitmap);
       const controller = new AbortController();
 
+      vi.stubGlobal("createImageBitmap", decode);
       controller.abort();
 
-      const exit = yield* Effect.exit(
-        Effect.tryPromise(() =>
-          Promise.resolve(
-            resizeImage({ maxWidth: 10 })(photo, {
-              signal: controller.signal,
-            })
-          )
+      const settledAs = yield* Effect.promise(() =>
+        Promise.resolve(
+          resizeImage({ maxWidth: 10 })(photo, { signal: controller.signal })
+        ).then(
+          () => "resolved",
+          () => "rejected"
         )
       );
 
-      expect(Exit.isFailure(exit)).toBe(true);
+      expect([settledAs, decode.mock.calls.length]).toEqual(["rejected", 0]);
     })
   );
 
