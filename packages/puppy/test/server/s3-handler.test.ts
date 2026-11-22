@@ -162,6 +162,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const notInFolder = (relativePath: string) =>
+  `relativePath ${JSON.stringify(relativePath.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most 1024 characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`;
+
+const tooLong =
+  'relativePath is longer than 1024 characters, counting each Unicode code point once. Add the file with a relativePath of at most 1024 characters, such as "trip/day-1/photo.jpg".';
+
 describe("s3Handler start", () => {
   it.effect(
     "splits a file into 200 parts, at least 5 MiB and at most 5 GiB each",
@@ -1711,14 +1717,19 @@ describe("s3Handler file paths and meta", () => {
     { name: "a .. segment", relativePath: "trip/../me.png" },
     { name: "a . segment", relativePath: "./me.png" },
     { name: "an empty path", relativePath: "" },
-    { name: "a path over 1024 characters", relativePath: "a".repeat(1025) },
+    {
+      name: "a path over 1024 characters",
+      problem: tooLong,
+      relativePath: "a".repeat(1025),
+    },
     {
       name: "a path over 1024 characters outside the Basic Multilingual Plane",
+      problem: tooLong,
       relativePath: "📷".repeat(1025),
     },
   ])(
     "refuses a relativePath with $name with 400 before authorize runs",
-    ({ relativePath }) =>
+    ({ problem, relativePath }) =>
       Effect.gen(function* badPath() {
         const authorize = vi.fn(() => ({
           key: () => "never",
@@ -1733,7 +1744,7 @@ describe("s3Handler file paths and meta", () => {
         ).toStrictEqual({
           json: {
             code: "bad_input",
-            message: `puppy/server could not read this request: relativePath ${JSON.stringify(relativePath.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most 1024 characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.\n  at ["files"][0]["relativePath"]. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+            message: `puppy/server could not read this request: ${problem ?? notInFolder(relativePath)}\n  at ["files"][0]["relativePath"]. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
           },
           status: 400,
         });

@@ -1,4 +1,3 @@
-import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -12,10 +11,9 @@ const wellFormed = (field: string) =>
   );
 
 export const objectKey = Schema.NonEmptyString.check(
-  Schema.makeFilter(
-    (key) =>
-      isWellFormed(key) &&
-      key.split("/").every((segment) => segment !== "." && segment !== "..")
+  wellFormed("key"),
+  Schema.makeFilter((key: string) =>
+    key.split("/").every((segment) => segment !== "." && segment !== "..")
   )
 );
 
@@ -25,14 +23,16 @@ const maxPathLength = 1024;
 
 export const pathInFolder = Schema.String.check(
   wellFormed("relativePath"),
+  Schema.isMaxCodePoints(maxPathLength, {
+    message: `relativePath is longer than ${maxPathLength} characters, counting each Unicode code point once. Add the file with a relativePath of at most ${maxPathLength} characters, such as "trip/day-1/photo.jpg".`,
+  }),
   Schema.makeFilter(
     (path: string) =>
-      (Arr.fromIterable(path).length <= maxPathLength &&
-        path
-          .split("/")
-          .every(
-            (segment) => segment !== "" && segment !== "." && segment !== ".."
-          )) ||
+      path
+        .split("/")
+        .every(
+          (segment) => segment !== "" && segment !== "." && segment !== ".."
+        ) ||
       `relativePath ${JSON.stringify(path.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most ${maxPathLength} characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`
   )
 );
