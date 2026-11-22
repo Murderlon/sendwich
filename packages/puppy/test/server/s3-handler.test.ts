@@ -1796,7 +1796,7 @@ describe("s3Handler file paths and meta", () => {
       issues: [
         {
           message:
-            "The meta is 5013 bytes of JSON, over the limit of 4096 bytes.",
+            "The details for this file are 5013 bytes, over the limit of 4096 bytes.",
           path: [],
         },
       ],

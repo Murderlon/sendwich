@@ -462,7 +462,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
         [
           {
             file: file.name,
-            message: `The meta is ${bytes} bytes of JSON, over the limit of ${maxMetaBytes} bytes.`,
+            message: `The details for this file are ${bytes} bytes, over the limit of ${maxMetaBytes} bytes.`,
             path: [],
           },
         ]
