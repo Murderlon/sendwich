@@ -46,6 +46,7 @@ export interface Sent {
   readonly url: string;
   readonly name: string;
   readonly fields: Readonly<Record<string, string>>;
+  readonly headers: Readonly<Record<string, string>>;
   readonly state: () => "open" | "aborted" | number | "dropped";
   readonly progress: (loaded: number) => void;
   readonly respond: (status: number, body: Schema.Json) => void;
@@ -88,6 +89,7 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
     method = "";
     url = "";
     state: ReturnType<Sent["state"]> = "open";
+    readonly headers = new Map<string, string>();
     readonly listeners = new Map<string, (loaded: number) => void>();
     readonly upload = {
       addEventListener: (
@@ -109,8 +111,8 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
       this.url = url;
     }
 
-    setRequestHeader() {
-      return this;
+    setRequestHeader(name: string, value: string) {
+      this.headers.set(name, value);
     }
 
     getAllResponseHeaders() {
@@ -130,6 +132,7 @@ export const receiver = (answer: (sent: Sent) => Answer = echo) => {
           settle("dropped", "error");
         },
         fields: fieldsOf(body),
+        headers: Object.fromEntries(this.headers),
         method: this.method,
         name: nameOf(body),
         progress: (loaded) => {

@@ -243,22 +243,21 @@ describe("httpUpload(...).upload", () => {
           )
         );
 
-        expect([
-          exits.map((exit) =>
-            Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit
-          ),
-          backend.sent,
-        ]).toStrictEqual([
-          [
-            new TypeError(
-              'puppy upload options are not valid: Expected a value greater than or equal to 1\n  at ["concurrency"]'
-            ),
-            new TypeError(
-              'puppy upload options are not valid: Expected an integer\n  at ["retry"]["attempts"]'
-            ),
-          ],
-          [],
-        ]);
+        const [concurrency, attempts] = exits.map((exit) => {
+          const failure = Exit.isFailure(exit)
+            ? Cause.squash(exit.cause)
+            : exit;
+
+          return failure instanceof TypeError ? failure.message : failure;
+        });
+
+        expect(concurrency).toMatch(
+          /^puppy upload options are not valid: .+\n {2}at \["concurrency"\]$/su
+        );
+        expect(attempts).toMatch(
+          /^puppy upload options are not valid: .+\n {2}at \["retry"\]\["attempts"\]$/su
+        );
+        expect(backend.sent).toStrictEqual([]);
       })
   );
 });

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { httpUpload } from "puppy/client";
 import type { Size } from "puppy/client";
 
-import { endpoint, textFile, until } from "./fixtures.js";
+import { endpoint, fileId, textFile, until } from "./fixtures.js";
 
 const sizeHelp =
   'is not a whole number of bytes. Write a byte count such as 4000000, or a size such as "4MB" (4,000,000 bytes) or "4MiB" (4,194,304 bytes).';
@@ -46,61 +46,26 @@ describe("httpUpload's maxSize", () => {
   );
 
   it.each<[Size, string]>([
-    ["1.5B", '"1.5B"'],
-    ["1.1MiB", '"1.1MiB"'],
-    ["-1MB", '"-1MB"'],
-    ["1e3MB", '"1e3MB"'],
-    ["4 MB", '"4 MB"'],
-    ["9007199254740993B", '"9007199254740993B"'],
-    [-1, "-1"],
-    [1.5, "1.5"],
-  ])("refuses %j at construction with the fix", (maxSize, shown) => {
+    ["1.5B", `"1.5B" ${sizeHelp}`],
+    ["1.1MiB", `"1.1MiB" ${sizeHelp}`],
+    ["-1MB", `"-1MB" ${sizeHelp}`],
+    ["1e3MB", `"1e3MB" ${sizeHelp}`],
+    ["4 MB", `"4 MB" ${sizeHelp}`],
+    ["9007199254740993B", `"9007199254740993B" ${sizeHelp}`],
+    [-1, `-1 ${sizeHelp}`],
+    [1.5, `1.5 ${sizeHelp}`],
+    [Number.NaN, "Expected a finite number"],
+    [Number.POSITIVE_INFINITY, "Expected a finite number"],
+  ])("refuses %j at construction with the fix", (maxSize, problem) => {
     expect(() => httpUpload({ maxSize, url: endpoint })).toThrow(
       new TypeError(
-        `puppy httpUpload options are not valid: ${shown} ${sizeHelp}\n  at ["maxSize"]`
+        `puppy httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
       )
     );
   });
-
-  it.each([Number.NaN, Number.POSITIVE_INFINITY])(
-    "refuses the non-finite size %d at construction",
-    (maxSize) => {
-      expect(() => httpUpload({ maxSize, url: endpoint })).toThrow(
-        new TypeError(
-          'puppy httpUpload options are not valid: Expected a finite number\n  at ["maxSize"]'
-        )
-      );
-    }
-  );
 });
 
 describe("httpUpload's accept and maxFiles", () => {
-  it.effect(
-    "takes any file without declared restrictions and declares no limits in the snapshot",
-    () =>
-      Effect.gen(function* addAnything() {
-        const photos = httpUpload({ url: endpoint });
-        const uploader = photos.uploader();
-
-        uploader.add(
-          Array.from({ length: 30 }, (_, index) =>
-            textFile(`f${index}`, index % 2 === 0 ? "" : "application/zip", 9)
-          )
-        );
-
-        const snapshot = yield* until(
-          uploader,
-          ({ files }) => files.length === 30
-        );
-
-        expect([
-          snapshot.maxFiles,
-          snapshot.accept,
-          snapshot.rejections,
-        ]).toStrictEqual([null, [], []]);
-      })
-  );
-
   it.effect(
     "matches accept by exact type without parameters, type/*, and case-insensitive extension, and a file without a type only by extension",
     () =>
@@ -154,23 +119,87 @@ describe("httpUpload's accept and maxFiles", () => {
       })
   );
 
-  it.effect("words rejections with the messages option", () =>
+  it.effect(
+    "lists each refused file with its reason, the limit it broke and the default message",
+    () =>
+      Effect.gen(function* addRefused() {
+        const uploader = httpUpload({
+          accept: ["image/png"],
+          maxFiles: 3,
+          maxSize: "1KB",
+          url: endpoint,
+        }).uploader();
+
+        const big = textFile("big.png", "image/png", 1001);
+        const pdf = textFile("notes.pdf", "application/pdf");
+        const four = [1, 2, 3, 4].map((n) => textFile(`${n}.png`, "image/png"));
+
+        uploader.add([big, pdf, ...four]);
+
+        const snapshot = yield* until(
+          uploader,
+          ({ files, rejections }) => files.length + rejections.length === 6
+        );
+
+        expect(snapshot.files.map(({ name }) => name)).toStrictEqual([
+          "1.png",
+          "2.png",
+          "3.png",
+        ]);
+        expect(snapshot.rejections).toStrictEqual([
+          {
+            file: big,
+            id: fileId,
+            maxSize: 1000,
+            message: "big.png is 1001 bytes, over the limit of 1000 bytes.",
+            reason: "size",
+            size: 1001,
+          },
+          {
+            accept: ["image/png"],
+            file: pdf,
+            id: fileId,
+            message:
+              "notes.pdf is not an accepted type. Accepted types: image/png.",
+            reason: "type",
+          },
+          {
+            file: four[3],
+            id: fileId,
+            maxFiles: 3,
+            message: "4.png was left out. This upload takes at most 3 files.",
+            reason: "count",
+          },
+        ]);
+      })
+  );
+
+  it.effect("words type and size rejections with the messages option", () =>
     Effect.gen(function* addRefused() {
       const uploader = httpUpload({
         accept: ["image/*"],
-        messages: { type: ({ file }) => `${file.name} is not a photo` },
+        maxSize: "1KB",
+        messages: {
+          size: ({ file, maxSize }) =>
+            `${file.name} is too big. Pick a photo under ${maxSize / 1000} KB.`,
+          type: ({ file }) => `${file.name} is not a photo`,
+        },
         url: endpoint,
       }).uploader();
 
-      uploader.add([textFile("notes.txt", "text/plain")]);
+      uploader.add([
+        textFile("notes.txt", "text/plain"),
+        textFile("big.png", "image/png", 1001),
+      ]);
 
       const snapshot = yield* until(
         uploader,
-        ({ rejections }) => rejections.length === 1
+        ({ rejections }) => rejections.length === 2
       );
 
       expect(snapshot.rejections.map(({ message }) => message)).toStrictEqual([
         "notes.txt is not a photo",
+        "big.png is too big. Pick a photo under 1 KB.",
       ]);
     })
   );

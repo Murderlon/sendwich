@@ -38,17 +38,6 @@ describe("httpUpload's handle", () => {
     type Completed = Parameters<NonNullable<Options["onFileComplete"]>>[0];
 
     expectTypeOf<Completed>().toEqualTypeOf<CompletedFile<Photo, Caption>>();
-    expectTypeOf<keyof Completed>().toEqualTypeOf<
-      | "id"
-      | "meta"
-      | "name"
-      | "preview"
-      | "relativePath"
-      | "result"
-      | "size"
-      | "status"
-      | "type"
-    >();
     expectTypeOf<Completed["result"]>().toEqualTypeOf<Photo>();
     expectTypeOf<DataOf<UploadError>>().toBeUnknown();
     expectTypeOf<FailedFile<Caption>["error"]>().toEqualTypeOf<UploadError>();

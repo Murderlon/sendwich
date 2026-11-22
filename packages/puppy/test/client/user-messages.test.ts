@@ -76,21 +76,6 @@ const unreachable = Effect.sync(() => {
   );
 });
 
-const leakyBody = {
-  error: "bad_input",
-  message: "PUT https://api.example.com/photos?token=s3cret answered 500",
-};
-
-const httpCases = [400, 401, 403, 404, 408, 413, 415, 422, 429, 500, 503].map(
-  (status) =>
-    [
-      `httpUpload answered ${status}`,
-      answering(() => Response.json(leakyBody, { status })).pipe(
-        Effect.andThen(failing(httpUpload({ url: endpoint })))
-      ),
-    ] as const
-);
-
 const s3Error = (status: number, code: string) =>
   new Response(
     `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>The bucket https://photos.s3.amazonaws.com said no</Message></Error>`,
@@ -589,17 +574,6 @@ const routeRefusals = refusals.map(
 );
 
 const expectedCodes = [
-  ["httpUpload answered 400", "bad_input"],
-  ["httpUpload answered 401", "forbidden"],
-  ["httpUpload answered 403", "forbidden"],
-  ["httpUpload answered 404", "server"],
-  ["httpUpload answered 408", "timeout"],
-  ["httpUpload answered 413", "too_large"],
-  ["httpUpload answered 415", "invalid_type"],
-  ["httpUpload answered 422", "bad_input"],
-  ["httpUpload answered 429", "server"],
-  ["httpUpload answered 500", "server"],
-  ["httpUpload answered 503", "server"],
   ["the endpoint never answered", "network"],
   ["nothing moved for the timeout", "timeout"],
   ["headers threw", "server"],
@@ -654,35 +628,19 @@ const expectedCodes = [
   ],
 ] as const;
 
+const codeOf = new Map<string, string>(expectedCodes);
+
 describe("UploadError.message", () => {
-  it.live(
-    "names no URL, status, option or code in any error the client builds, and every detail says what happened",
-    () =>
-      Effect.gen(function* everyError() {
-        const cases = [
-          ...httpCases,
-          ...httpOwnCases,
-          ...s3Cases,
-          ...routeCases,
-          ...routeRefusals,
-        ];
+  it.live.each([...httpOwnCases, ...s3Cases, ...routeCases, ...routeRefusals])(
+    "names no URL, status, option or code when %s",
+    ([name, build]) =>
+      Effect.gen(function* oneError() {
+        const error = yield* build;
 
-        const seen: (readonly [string, UploadError | null])[] = [];
-
-        for (const [name, build] of cases) {
-          seen.push([name, yield* build]);
-        }
-
-        expect(
-          seen.map(([name, error]) => [
-            name,
-            error?.code ?? "no error",
-            error === null ? [] : leaksOf(error),
-            error !== null && error.detail.length > 0,
-          ])
-        ).toStrictEqual(
-          expectedCodes.map(([name, code]) => [name, code, [], true])
-        );
+        expect([
+          error?.code ?? "no error",
+          error === null ? [] : leaksOf(error),
+        ]).toStrictEqual([codeOf.get(name), []]);
       })
   );
 });

@@ -23,7 +23,12 @@ type Command =
   | { readonly kind: "add"; readonly files: readonly Kind[] }
   | { readonly kind: "addSaved"; readonly ids: readonly number[] }
   | {
-      readonly kind: "upload" | "reset" | "cancelAll" | "dismissAll";
+      readonly kind:
+        | "upload"
+        | "reset"
+        | "cancelAll"
+        | "retryAll"
+        | "dismissAll";
       readonly via: Via;
     }
   | { readonly kind: "elapse" }
@@ -250,10 +255,12 @@ const change = (
   files: model.files.map((file) => (file.name === name ? to(file) : file)),
 });
 
+const retryable = (code: string | null) => code !== "invalid_type";
+
 const failed =
   (code: string) =>
   (file: ModelFile): ModelFile =>
-    file.tries < attempts && code !== "invalid_type"
+    file.tries < attempts && retryable(code)
       ? { ...file, backoff: true, tries: file.tries + 1 }
       : { ...file, code, status: "failed" };
 
@@ -452,6 +459,18 @@ const retried = (model: Model, target: ModelFile | undefined): Model => {
     : model;
 };
 
+const retriedAll = (model: Model): Model => {
+  let next = model;
+
+  for (const file of model.files) {
+    if (file.status === "failed" && retryable(file.code)) {
+      next = retried(next, file);
+    }
+  }
+
+  return next;
+};
+
 const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
   const target = model.files[step.target];
   const sending = step.request?.name;
@@ -497,6 +516,10 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
 
     case "retry": {
       return retried(model, target);
+    }
+
+    case "retryAll": {
+      return retriedAll(model);
     }
 
     case "dismiss": {
@@ -599,6 +622,12 @@ const drive = (
     case "retry": {
       return perform(command.via, () => {
         uploader.retry(id);
+      });
+    }
+
+    case "retryAll": {
+      return perform(command.via, () => {
+        uploader.retry();
       });
     }
 
@@ -848,6 +877,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
       kind: fc.constantFrom(
         "reset" as const,
         "cancelAll" as const,
+        "retryAll" as const,
         "dismissAll" as const
       ),
       via,
@@ -923,6 +953,23 @@ const examples: [Sequence][] = [
         { kind: "elapse" },
         { kind: "network", pick: 0 },
         { kind: "retry", pick: 0, via: "direct" },
+      ],
+      maxFiles: 4,
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
+        ...uploading,
+        { kind: "server", pick: 0, status: 415 },
+        { kind: "network", pick: 0 },
+        { kind: "elapse" },
+        { kind: "network", pick: 1 },
+        { kind: "elapse" },
+        { kind: "network", pick: 1 },
+        { kind: "retryAll", via: "listener" },
+        { kind: "succeed", pick: 0 },
       ],
       maxFiles: 4,
       transform: false,

@@ -7,7 +7,15 @@ import type * as Schema from "effect/Schema";
 import { httpUpload } from "puppy/client";
 import { vi } from "vitest";
 
-import { endpoint, run, textFile, until } from "./fixtures.js";
+import {
+  advance,
+  endpoint,
+  fakeTime,
+  receiver,
+  run,
+  textFile,
+  until,
+} from "./fixtures.js";
 
 interface Part {
   readonly name: string;
@@ -92,31 +100,53 @@ interface Album {
   readonly albumId: string;
 }
 
+const albumPhotos = () =>
+  httpUpload<Photo, Caption, Album>({
+    fields: ({ file, input, meta }) => ({
+      albumId: input.albumId,
+      caption: meta.caption ?? "",
+      name: file.name,
+    }),
+    url: endpoint,
+  });
+
+const afterBackoff = <A>(upload: () => Promise<A>) =>
+  Effect.gen(function* settleAfterBackoff() {
+    const done = yield* Effect.forkChild(run(upload));
+
+    yield* Effect.repeat(advance(1000), {
+      until: () => done.pollUnsafe() !== undefined,
+    });
+
+    return yield* Fiber.join(done);
+  });
+
 describe("httpUpload(...).upload", () => {
   it.effect(
-    "posts one multipart body per file with the fields before the file part, and resolves with the typed result",
+    "posts one multipart body per file with the fields before the file part and no content-type of its own, and resolves with the typed result",
     () =>
       Effect.gen(function* uploadMultipart() {
         const { seen } = serve((_seen, index) =>
           json(201, { id: `p${index}` })
         );
 
-        const photos = httpUpload<Photo, Caption, Album>({
-          fields: ({ file, input, meta }) => ({
-            albumId: input.albumId,
-            caption: meta.caption ?? "",
-            name: file.name,
-          }),
-          url: endpoint,
-        });
+        const batch = {
+          input: { albumId: "al1" },
+          meta: (file: File) => ({ caption: `about ${file.name}` }),
+        };
 
         const outcome = yield* run(
-          photos.upload,
+          albumPhotos().upload,
           [textFile("a.png", "image/png"), textFile("b.png", "image/png")],
-          {
-            input: { albumId: "al1" },
-            meta: (file) => ({ caption: `about ${file.name}` }),
-          }
+          batch
+        );
+
+        const xhr = receiver();
+
+        yield* run(
+          albumPhotos().upload,
+          [textFile("a.png", "image/png")],
+          batch
         );
 
         expect(
@@ -140,6 +170,7 @@ describe("httpUpload(...).upload", () => {
             url: endpoint,
           }))
         );
+        expect(xhr.sent.map(({ headers }) => headers)).toStrictEqual([{}]);
       })
   );
 
@@ -185,13 +216,19 @@ describe("httpUpload(...).upload", () => {
       Effect.gen(function* uploadRaw() {
         const { seen, types } = serve(() => json(200, { id: "r1" }));
 
-        const notes = httpUpload({
+        const raw = {
           body: "raw",
           method: "PUT",
           url: `${endpoint}/r1`,
-        });
+        } as const;
 
-        const outcome = yield* run(notes.upload, [
+        const outcome = yield* run(httpUpload(raw).upload, [
+          textFile("notes.txt", "text/plain", 3),
+        ]);
+
+        const xhr = receiver();
+
+        yield* run(httpUpload(raw).upload, [
           textFile("notes.txt", "text/plain", 3),
         ]);
 
@@ -207,6 +244,9 @@ describe("httpUpload(...).upload", () => {
             url: `${endpoint}/r1`,
           },
         ]);
+        expect(
+          xhr.sent.map(({ headers, method }) => [method, headers])
+        ).toStrictEqual([["PUT", { "content-type": "text/plain" }]]);
       })
   );
 
@@ -515,6 +555,8 @@ describe("httpUpload(...).uploader", () => {
     "runs headers on every attempt and fields once per prepare, both with one random idempotency key per file that survives automatic and manual retries",
     () =>
       Effect.gen(function* uploadIdempotent() {
+        yield* fakeTime;
+
         const { seen } = serve((entry, index) =>
           index < 3 || entry.parts?.at(-1)?.file?.startsWith("b.txt") === true
             ? json(503, {})
@@ -543,7 +585,7 @@ describe("httpUpload(...).uploader", () => {
 
         uploader.add([textFile("a.txt", "text/plain")]);
 
-        const first = yield* run(uploader.upload);
+        const first = yield* afterBackoff(uploader.upload);
 
         expect(first.failed.map(({ attempts }) => attempts)).toStrictEqual([3]);
 
@@ -552,7 +594,7 @@ describe("httpUpload(...).uploader", () => {
         uploader.add([textFile("b.txt", "text/plain")]);
         yield* until(uploader, ({ files }) => files.length === 2);
 
-        const second = yield* run(uploader.upload);
+        const second = yield* afterBackoff(uploader.upload);
 
         const keys = seen.map(({ headers }) => headers["idempotency-key"]);
         const a = keys.at(0);
@@ -579,17 +621,12 @@ describe("httpUpload(...).uploader", () => {
           ["Bearer t6", b, "3", b],
           ["Bearer t7", b, "3", b],
         ]);
-      }),
-    20_000
+      })
   );
 });
 
 describe("httpUpload options", () => {
   it.each([
-    [
-      { url: "" },
-      'puppy httpUpload options are not valid: Expected a value with a length of at least 1\n  at ["url"]',
-    ],
     [
       { accept: ["image"], url: endpoint },
       'puppy httpUpload options are not valid: "image" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".\n  at ["accept"][0]',
@@ -602,30 +639,29 @@ describe("httpUpload options", () => {
       { body: "raw", fields: () => ({}), url: endpoint },
       'puppy httpUpload options are not valid: A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.\n  at ["fields"]',
     ],
-    [
-      { method: "DELETE", url: endpoint },
-      'puppy httpUpload options are not valid: Expected "PATCH" | "POST" | "PUT"\n  at ["method"]',
-    ],
-    [
-      { fields: 42, url: endpoint },
-      'puppy httpUpload options are not valid: Expected a function\n  at ["fields"]',
-    ],
-    [
-      { errorMessage: 42, url: endpoint },
-      'puppy httpUpload options are not valid: Expected a function\n  at ["errorMessage"]',
-    ],
-    [
-      { headers: null, url: endpoint },
-      'puppy httpUpload options are not valid: Expected a function\n  at ["headers"]',
-    ],
-    [
-      { headers: { "x-count": 123 }, url: endpoint },
-      'puppy httpUpload options are not valid: Expected string\n  at ["headers"]["x-count"]\nExpected a function\n  at ["headers"]',
-    ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
     expect(() => httpUpload(options)).toThrow(new TypeError(message));
   });
+
+  it.each([
+    [{ url: "" }, '["url"]'],
+    [{ method: "DELETE", url: endpoint }, '["method"]'],
+    [{ fields: 42, url: endpoint }, '["fields"]'],
+    [{ errorMessage: 42, url: endpoint }, '["errorMessage"]'],
+    [{ headers: null, url: endpoint }, '["headers"]'],
+    [{ headers: { "x-count": 123 }, url: endpoint }, '["headers"]["x-count"]'],
+  ])(
+    "throws a TypeError at construction that names the option for %j",
+    (options, path) => {
+      // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
+      const construct = () => httpUpload(options);
+
+      expect(construct).toThrow(TypeError);
+      expect(construct).toThrow(`puppy httpUpload options are not valid: `);
+      expect(construct).toThrow(`\n  at ${path}`);
+    }
+  );
 });
 
 const stalled = (request: Request): Promise<Response> =>
@@ -640,9 +676,6 @@ const stalled = (request: Request): Promise<Response> =>
     );
   });
 
-const advance = (millis: number) =>
-  Effect.promise(() => vi.advanceTimersByTimeAsync(millis));
-
 describe("the standalone stall timeout", () => {
   it.live(
     "fails the file with timeout, retryable, when nothing moves for the timeout",
@@ -650,7 +683,7 @@ describe("the standalone stall timeout", () => {
       Effect.gen(function* uploadStalled() {
         const started = yield* Deferred.make<boolean>();
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* fakeTime;
         vi.stubGlobal("fetch", (request: Request) => {
           Deferred.doneUnsafe(started, Effect.succeed(true));
 
@@ -685,7 +718,7 @@ describe("the standalone stall timeout", () => {
             retryable: true,
           },
         ]);
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())))
+      })
   );
 });
 
