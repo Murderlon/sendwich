@@ -150,14 +150,14 @@ describe("s3Upload(...).upload", () => {
         );
 
         expect([
-          outcome.error,
+          outcome.failed,
           outcome.completed.map(({ relativePath, result }) => [
             relativePath,
             result.key,
           ]),
           signed,
         ]).toStrictEqual([
-          null,
+          [],
           [
             ["trip/day-1/a.txt", "trip/day-1/a.txt"],
             [null, "loose/a.txt"],
@@ -326,7 +326,7 @@ const refusals = [
     error: {
       code: "server",
       detail: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs putObject (a PUT of the key) in an existing bucket.`,
-      message: "The upload did not go through. Try again later.",
+      message: "This file could not be uploaded.",
       retryable: false,
     },
     status: 404,
@@ -394,6 +394,54 @@ const credentialedUrlProblem: unknown = expect.stringMatching(
 );
 
 describe("s3Upload's callbacks", () => {
+  it.effect(
+    "fails the file as forbidden with the text sign denies with, without retrying, and sends nothing to S3",
+    () =>
+      Effect.gen(function* signDenied() {
+        const seen = serve(() => new Response(null, { status: 200 }));
+
+        const sign = vi.fn((request: S3Request) =>
+          request.key.startsWith("notes/b")
+            ? { deny: "Your plan stores at most one note." }
+            : presigned(request)
+        );
+
+        const outcome = yield* run(
+          s3Upload({ key: ({ file }) => `notes/${file.name}`, sign }).upload,
+          [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")]
+        );
+
+        expect([
+          outcome.completed.map(({ name }) => name),
+          outcome.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error,
+          ]),
+          sign.mock.calls.length,
+          seen.map(({ url }) => new URL(url).pathname),
+        ]).toStrictEqual([
+          ["a.txt"],
+          [
+            [
+              "b.txt",
+              1,
+              {
+                code: "forbidden",
+                data: { deny: "Your plan stores at most one note." },
+                detail:
+                  'The sign option of s3Upload denied putObject of "notes/b.txt": it returned { deny }, so puppy/client showed its text. Return { url, headers } to let the file upload.',
+                message: "Your plan stores at most one note.",
+                retryable: false,
+              },
+            ],
+          ],
+          2,
+          ["/notes/a.txt"],
+        ]);
+      })
+  );
+
   it.effect.each([
     {
       answer: "throws",
@@ -406,7 +454,7 @@ describe("s3Upload's callbacks", () => {
     {
       answer: "returns a relative url",
       detail: signProblem(
-        "it did not return an object with an absolute url and string header values"
+        "it did not return an object with an absolute url and string header values, or { deny } with the message to show"
       ),
       key: noteKey,
       sign: () => ({ url: "/notes/a.txt" }),
@@ -448,7 +496,7 @@ describe("s3Upload's callbacks", () => {
             {
               code: "server",
               detail,
-              message: "The upload did not go through. Try again later.",
+              message: "This file could not be uploaded.",
               retryable: false,
             },
           ],
@@ -494,18 +542,18 @@ describe("s3Upload's callbacks", () => {
         ]);
 
         expect([
-          outcome.error,
-          outcome.failed,
+          outcome.failed.map(({ error }) => error),
           sign.mock.calls,
           seen,
         ]).toStrictEqual([
-          {
-            code: "server",
-            detail,
-            message: "The upload did not go through. Try again later.",
-            retryable: false,
-          },
-          [],
+          [
+            {
+              code: "server",
+              detail,
+              message: "This file could not be uploaded.",
+              retryable: false,
+            },
+          ],
           [],
           [],
         ]);
@@ -531,14 +579,24 @@ describe("s3Upload's callbacks", () => {
         const detail =
           'x/a.txt and y/a.txt would both upload to the key "notes/a.txt", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
 
-        expect([outcome.error, sign.mock.calls, seen]).toStrictEqual([
-          {
-            code: "bad_input",
-            data: { code: "bad_input", detail, message: refusedMessage },
-            detail,
-            message: refusedMessage,
-            retryable: false,
-          },
+        const error = {
+          code: "bad_input",
+          data: { code: "bad_input", detail, message: refusedMessage },
+          detail,
+          message: refusedMessage,
+          retryable: false,
+        };
+
+        expect([
+          outcome.failed.map((file) => [file.name, file.error]),
+          sign.mock.calls,
+          seen,
+        ]).toStrictEqual([
+          [
+            ["a.txt", error],
+            ["b.txt", error],
+            ["a.txt", error],
+          ],
           [],
           [],
         ]);
@@ -579,7 +637,7 @@ describe("s3Upload's callbacks", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        yield* until(uploader, ({ status }) => status === "done");
+        yield* until(uploader, ({ status }) => status === "success");
         expect([
           named,
           seen.map(({ url }) => new URL(url).pathname),

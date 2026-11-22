@@ -66,6 +66,41 @@ describe("httpUpload's maxSize", () => {
 });
 
 describe("httpUpload's accept and maxFiles", () => {
+  it.effect.each([
+    {
+      maxSize: "10MB",
+      message: "huge.png is 11.5 MB. The limit is 10 MB.",
+      size: 11_534_543,
+    },
+    {
+      maxSize: 500,
+      message: "huge.png is 1.5 kB. The limit is 500 bytes.",
+      size: 1500,
+    },
+    {
+      maxSize: "1MB",
+      message: "huge.png is 1,000,001 bytes. The limit is 1,000,000 bytes.",
+      size: 1_000_001,
+    },
+  ] as const)(
+    "words a size rejection as $message",
+    ({ maxSize, message, size }) =>
+      Effect.gen(function* tooLarge() {
+        const uploader = httpUpload({ maxSize, url: endpoint }).uploader();
+
+        uploader.add([textFile("huge.png", "image/png", size)]);
+
+        const snapshot = yield* until(
+          uploader,
+          ({ rejections }) => rejections.length === 1
+        );
+
+        expect(
+          snapshot.rejections.map((rejection) => rejection.message)
+        ).toStrictEqual([message]);
+      })
+  );
+
   it.effect(
     "matches accept by exact type without parameters, type/*, and case-insensitive extension, and a file without a type only by extension",
     () =>
@@ -110,7 +145,7 @@ describe("httpUpload's accept and maxFiles", () => {
             "type",
             "image is not an accepted type. Accepted types: image/*, .heic, application/x-custom.",
           ],
-          ["size", "huge.png is 1001 bytes, over the limit of 1000 bytes."],
+          ["size", "huge.png is 1,001 bytes. The limit is 1,000 bytes."],
         ]);
         expect([snapshot.accept, snapshot.maxFiles]).toStrictEqual([
           ["image/*", ".heic", "application/x-custom"],
@@ -151,7 +186,7 @@ describe("httpUpload's accept and maxFiles", () => {
             file: big,
             id: fileId,
             maxSize: 1000,
-            message: "big.png is 1001 bytes, over the limit of 1000 bytes.",
+            message: "big.png is 1,001 bytes. The limit is 1,000 bytes.",
             reason: "size",
             size: 1001,
           },

@@ -37,6 +37,8 @@ Each file is one request. The default is a multipart `POST` with the file in the
 
 A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
+`upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
+
 `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
 puppy has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.
@@ -120,7 +122,7 @@ if (file?.status === "complete") {
 
 `input` takes a Standard Schema, such as a Zod, Valibot or Effect schema. The route parses `input` with it before `authorize` runs and refuses input that does not match with `bad_input`. `authorize` receives the parsed value, and `s3Upload<typeof avatars>` takes the input the schema accepts before it parses. A field that parses a number from a string takes a string in the browser.
 
-`meta` takes a Standard Schema too, and the route parses each file's meta with it. The route refuses meta that does not match, or that is more than 4096 bytes of JSON, with `bad_input`, before `authorize` runs. `authorize`, `key` and `onUploaded` receive the parsed meta, and `s3Upload<typeof avatars>` types each file's meta as what the schema accepts. The route seals the meta the browser sent into the file's grant, so keep secrets out of it. Before `onUploaded`, the route parses that meta again. A grant whose meta no longer matches, for example after you deploy a new schema, gets `403 forbidden`, and `retry` starts the file over.
+`meta` takes a Standard Schema too, and the route parses each file's meta with it. The route refuses meta that does not match, or that is more than 4096 bytes of JSON, with `bad_input`, before `authorize` runs. A refused meta or input fails each file with the message "Some details for this upload are missing or not valid." Its `data` holds `issues`, a list of `{ file, path, message }` that covers every file whose meta the route refused, so the app can mark each field to fix. `file` is the file's name for a meta issue and `null` for an input issue, and `path` leads to the value inside the meta or the input. `authorize`, `key` and `onUploaded` receive the parsed meta, and `s3Upload<typeof avatars>` types each file's meta as what the schema accepts. The route seals the meta the browser sent into the file's grant, so keep secrets out of it. Before `onUploaded`, the route parses that meta again. A grant whose meta no longer matches, for example after you deploy a new schema, gets `403 forbidden`, and `retry` starts the file over.
 
 The browser sends each file's meta when the batch starts, so a later `setMeta` does not reach the route. With `autoUpload`, the batch starts when files are added, before `setMeta` can run, and the route sees empty meta. On a route with a `meta` schema, leave `autoUpload` off, call `setMeta`, then call `upload()`. A one-shot `upload(files, { meta })` sets meta before the batch starts. Meta or input that JSON cannot carry, such as a `BigInt`, fails the batch with a `server` error before any request, and the message names each file whose meta it could not send.
 
@@ -256,7 +258,7 @@ const videos = s3Upload({
 const { completed } = await videos.upload(input.files);
 ```
 
-`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request. `key` names the object from `{ file, relativePath, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. `s3Upload` names every file of a batch before any file uploads. When `key` names two files of one batch the same key, or throws, or returns a key a URL cannot carry, the batch fails before any request. A duplicate fails with `bad_input`, as it does when an `s3Handler` route refuses one: `detail` names both files and the key, and `data` is `{ code, detail, message }`.
+`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request. To refuse, return `{ deny }` with the text to show: the file fails as `forbidden`, is not retried, and its `message` is that text. `key` names the object from `{ file, relativePath, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. `s3Upload` names every file of a batch before any file uploads. When `key` names two files of one batch the same key, or throws, or returns a key a URL cannot carry, the batch fails before any request. A duplicate fails with `bad_input`, as it does when an `s3Handler` route refuses one: `detail` names both files and the key, and `data` is `{ code, detail, message }`.
 
 ### Uploads, parts and retries
 
@@ -337,7 +339,10 @@ export const AvatarField = () => {
         <progress value={file.progress.percent} max={100} />
       )}
       {file?.status === "failed" && (
-        <button onClick={() => uploader.retry(file.id)}>Retry</button>
+        <p role="alert">
+          {file.error.message}
+          <button onClick={() => uploader.retry(file.id)}>Retry</button>
+        </p>
       )}
       {uploader.rejections.map((r) => (
         <p key={r.id} role="alert">
@@ -355,21 +360,26 @@ With `paste: true`, the zone adds files pasted inside it: after a click in the z
 
 Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader.
 
-The uploader has a `status` of its own: `idle`, `uploading` or `done`.
+The uploader has a `status` of its own: `idle`, `uploading`, `success` or `error`. Canceled files do not count, and the first rule that matches wins:
 
 - `uploading`: a file is preparing, queued or uploading.
-- `idle`: there is no file, or a file waits for `upload()`.
-- `done`: every file has settled. Failed files count as settled, so `done` does not mean that every upload succeeded.
+- `idle`: a file waits for `upload()`, or no file is left.
+- `error`: a file failed. `uploader.failed` lists the failed files.
+- `success`: every file left is stored.
 
-`uploader.failed` lists the failed files. Before a form submits, check both:
+Before a form submits, check that every file is stored:
 
 ```tsx
-const ready = uploader.status === "done" && uploader.failed.length === 0;
+const ready = uploader.status === "success";
 ```
+
+After a cancel of every file, `status` is `idle`, so the form cannot submit without files.
+
+`upload()` sends the idle files and the failed ones, so a person who fixes what the backend refused, such as a missing caption, can press Upload again. `upload()` resolves like the one-shot `upload`, with each file in `completed`, `failed` or `canceled`. `retry()` sends again only the failed files whose `error.retryable` is true. `retry(id)` sends any failed or canceled file again. A file whose transform failed is prepared again only by `retry(id)`. `cancel()` never queues a file again: a cancel is the person's choice, so `retry()` and `upload()` leave canceled files alone.
 
 ## Errors
 
-A failed file carries `error: { code, message, detail, retryable }`, and so does `uploader.error` when a whole batch fails. `message` is safe to show the person who uploads: it names no option, URL or status. puppy writes it, unless the app did. `errorMessage` on `httpUpload` returns the text to show for a refused response, and a `deny` from `authorize` is the message of an `s3Handler` refusal. `detail` is for you: it names the endpoint, what it answered and how to fix it. Log it, and do not show it. The `message` or `error` field of a JSON body your backend answers goes in `detail` too. To show it, return it from `errorMessage`. The backend's status code picks the code:
+A failed file carries `error: { code, message, detail, retryable }`. When the backend refuses a whole batch, or puppy cannot build its requests, each file of the batch fails with the batch's error. `message` is safe to show the person who uploads: it names no option, URL or status. puppy writes it, unless the app did. `errorMessage` on `httpUpload` returns the text to show for a refused response, a `deny` from `authorize` is the message of an `s3Handler` refusal, and a `deny` from `sign` is the message of a refused S3 request. When `errorMessage` throws, puppy shows its own message, and `detail` says that `errorMessage` threw and why. `detail` is for you: it names the endpoint, what it answered and how to fix it. Log it, and do not show it. The `message` or `error` field of a JSON body your backend answers goes in `detail` too. To show it, return it from `errorMessage`. The backend's status code picks the code:
 
 | Status   | `code`                                           | Retried |
 | -------- | ------------------------------------------------ | ------- |
@@ -381,7 +391,9 @@ A failed file carries `error: { code, message, detail, retryable }`, and so does
 | 429, 5xx | `server`                                         | yes     |
 | other    | `server`                                         | no      |
 
-A lost connection is `network`, and a transform that throws is `transform`. Uploads make one attempt by default. Set `retry: { attempts: 3 }` on the uploader, or pass it to `upload(files, { retry })`, to retry the codes marked yes, with exponential backoff from one second. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
+A lost connection is `network`, and a transform that throws is `transform`. A `server` error that is not retried reads "This file could not be uploaded.", because trying again later will not help.
+
+`retry: { attempts }` counts every attempt, the first one included, and retries the codes marked yes with exponential backoff from one second. The request that starts a batch, such as the start request to an `s3Handler` route, retries the same way. `httpUpload` makes 1 attempt by default, so it never retries. A repeated `POST` can create a second record on a backend that ignores the `idempotency-key` header, so retry `httpUpload` only when your backend deduplicates. `s3Upload` makes 3 attempts by default, because S3 stores the object at its key, so a repeated request overwrites rather than duplicates. Set `retry` on the uploader, or pass it to `upload(files, { retry })`. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
 
 ## Working on puppy
 

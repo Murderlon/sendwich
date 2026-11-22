@@ -21,12 +21,12 @@ node upload.mts --url "$URL/api/plain" "$F/a.png"                               
 node upload.mts --url "$URL/api/plain" --accept image/png --max-size 1000 "$F/big.png" "$F/doc.pdf"  # two rejections, no request
 node upload.mts --url "$URL/api/plain?status=403" "$F/a.png"                         # failed, code forbidden
 node upload.mts --url "$URL/api/plain" --body raw "$F/a.png"                         # harness: plain PUT raw image/png
-node upload.mts --url "$URL/api/plain" --abort-ms 50 "$F/big.pdf"                    # upload() rejected: AbortError
+node upload.mts --url "$URL/api/plain" --abort-ms 50 "$F/big.pdf"                    # resolved, the file in canceled
 ```
 
 ## Uploader
 
-`uploader.mts` drives `httpUpload(...).uploader(...)`. It prints one timestamped line per file status change and per store `status` change, then the result and its emission count. Each file goes `idle`, `queued`, `uploading`, then `complete`, and the store goes `idle`, `uploading`, then `done`.
+`uploader.mts` drives `httpUpload(...).uploader(...)`. It prints one timestamped line per file status change and per store `status` change, then the result and its emission count. Each file goes `idle`, `queued`, `uploading`, then `complete`, and the store goes `idle`, `uploading`, then `success`, or `error` when a file failed.
 
 ```sh
 node uploader.mts --url "$URL/api/plain" --concurrency 1 --max-size 1000 --size-message "Too big" "$F/a.png" "$F/b.png" "$F/big.png"

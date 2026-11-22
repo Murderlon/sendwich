@@ -6,7 +6,7 @@ The store does not know how bytes travel. It takes a strategy: the restrictions,
 
 ## Shape
 
-The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, error, status, progress }`. `accept` and `maxFiles` come from the restrictions declared on `httpUpload`, so the DOM layer's file input reads them from the store. `getSnapshot()` returns one object until the next change, so React's `useSyncExternalStore` can read it directly. The store keeps one record per file: the public `UploadFile` view, the `File` to send (the transformed one once a transform ran), the plan from `prepare`, and the time its upload started. `status` and the aggregate `progress` are derived from the records on every change. They are never stored on their own.
+The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, status, failed, progress }`. `accept` and `maxFiles` come from the restrictions declared on `httpUpload`, so the DOM layer's file input reads them from the store. `getSnapshot()` returns one object until the next change, so React's `useSyncExternalStore` can read it directly. The store keeps one record per file: the public `UploadFile` view, the `File` to send (the transformed one once a transform ran), the plan from `prepare`, and the time its upload started. `status` and the aggregate `progress` are derived from the records on every change. They are never stored on their own.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -16,26 +16,30 @@ The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, erro
 | `preparing` | transform done, check fails | leaves `files`, becomes a `Rejection` |
 | `preparing` | transform throws | `failed` with code `transform` |
 | `idle` | `upload()` | `queued` |
-| `queued` | `onBeforeUpload` returns `false` or throws, or `prepare` fails | `idle`, and a failed `prepare` sets `error` |
+| `queued` | `onBeforeUpload` returns `false` or throws | `idle` |
+| `queued` | the `input` getter throws, or `prepare` fails after its attempts | `failed` with the batch error |
 | `queued` | planned, and a slot is free | `uploading` |
 | `uploading` | retryable failure with attempts left | `uploading` again after the backoff |
 | `uploading` | the request answers 2xx | `complete` |
 | `uploading` | 4xx, or retries spent | `failed` with `attempts` |
-| `failed` (not `transform`) | `retry(id)`, or `retry()` when retryable | `queued` |
+| `failed` (not `transform`) | `upload()`, `retry(id)`, or `retry()` when retryable | `queued` |
+| `failed` with code `transform` | `retry(id)` | `preparing` |
+| `canceled` | `retry(id)` | `queued`, or `preparing` when its transform never finished |
 | `preparing`, `queued`, `uploading` | `cancel` | `canceled` |
+| `idle`, `preparing`, `queued`, `uploading` | the one-shot `upload`'s signal aborts | `canceled` |
 | any | `remove`, `reset` | leaves `files` |
 
 Every transition checks the file's current status and does nothing when it does not match. A response that lands after a cancel finds the file `canceled` and changes nothing (**Make Operations Idempotent**).
 
-`status` is `uploading` while any file is `preparing`, `queued` or `uploading`. It is `idle` when there is no file or a file waits in `idle`. Otherwise every file is settled and it is `done`, failed files included. `failed` lists the files whose status is `failed`, and keeps its reference while those files do not change.
+`status` leaves `canceled` files out, and the first rule that matches wins. It is `uploading` while any file is `preparing`, `queued` or `uploading`. It is `idle` when a file waits in `idle` or no file is left. It is `error` when a file failed, and `success` otherwise, so `status === "success"` is the whole ready check and a cancel of every file reads `idle`. There is no uploader-wide error: a refused batch fails each of its files with the batch error, so per-file UI shows it and `retry` reaches it. `failed` lists the files whose status is `failed`, and keeps its reference while those files do not change.
 
 ## Commands
 
 `add`, `upload`, `cancel(id?)`, `retry(id?)`, `remove`, `setMeta`, `dismissRejection`, `clearRejections`, `reset`, `destroy`, plus `subscribe` and `getSnapshot`.
 
 - `add` runs `onBeforeAdd`, then checks the count. A file beyond `maxFiles` becomes a `count` rejection. With `maxFiles: 1`, the first accepted file replaces the current one. Without a transform, type and size are checked first, so a refused file takes no slot. Each `add` replaces the previous rejections.
-- `upload()` waits for transforms to finish, then queues every `idle` file as one batch: `onBeforeUpload`, `prepare`, then one request per file. It resolves `{ completed, failed, rejections, error }` once nothing is uploading, with every complete and failed file in the list.
-- `retry(id)` queues one failed file as a new batch, so it gets a fresh plan. A plan keeps its idempotency key across automatic retries, and `httpUpload` keeps it across a manual retry of the same file too. `retry()` does this for every failure whose error is retryable.
+- `upload()` waits for transforms to finish, then queues every `idle` file and every failed file, except a `transform` failure, as one batch: `onBeforeUpload`, `prepare`, then one request per file. So a person who fixes what the backend refused presses Upload again. It resolves `{ completed, failed, canceled, rejections }` once nothing is uploading, with every file in exactly one of the three file lists.
+- `retry(id)` queues one failed or canceled file as a new batch, so it gets a fresh plan. A file whose transform failed, or was canceled before its transform finished, runs its transform again first. A plan keeps its idempotency key across automatic retries, and `httpUpload` keeps it across a manual retry of the same file too. `retry()` does this for every failure whose error is retryable, and never for a canceled file: a cancel is the person's choice.
 
 ## Effect mapping
 
@@ -46,7 +50,7 @@ Every transition checks the file's current status and does nothing when it does 
 - **Batches.** A batch owns the files its own `queue` transition moved, so an `upload()` and an `autoUpload` that reach the same `idle` file prepare it once, and a batch that moved nothing, such as `retry()` with nothing failed, calls no hook and sends nothing. A batch races its own files. When `cancel`, `remove` or `reset` leaves none of them `queued` or `idle`, the batch fiber is interrupted, which aborts the `onBeforeUpload` signal or `prepare`, and `upload()` settles from the current files.
 - **Transforms.** `add` runs its files' transforms one at a time in list order. Before each one it reads the file's current status and skips a file that is no longer `preparing`, so a file canceled or removed while an earlier transform runs never starts its own, and `autoUpload` still queues the rest.
 - **Fibers.** Each file's transform or request runs in a `FiberMap` keyed by file id. `cancel`, `remove`, `reset` and a `maxFiles: 1` replacement interrupt that one fiber, and the interruption aborts the XHR or the fetch body. Batches, the dispatcher, commands and progress timers run in a `FiberSet`. Both live in one `Scope`, which `destroy()` closes. `destroy()` also drops the listeners, makes later commands no-ops, and leaves a pending or later `upload()` pending for good, so nothing that awaited it runs after the page that owned it is gone.
-- **Retry.** `Effect.retry` with `Schedule.exponential("1 second")`, `times: attempts - 1`, `while: error.retryable`. Network, timeout, 408, 429 and 5xx failures are retryable. Other 4xx answers are not. Both the one-shot and the stateful uploader make one attempt by default, and the uploader's `retry.attempts` raises it. A retry sends the whole file again, so the backend should make a repeated request safe, for example with the idempotency key `httpUpload` passes to `headers` and `fields`.
+- **Retry.** `Effect.retry` with `Schedule.exponential("1 second")`, `times: attempts - 1`, `while: error.retryable`. Network, timeout, 408, 429 and 5xx failures are retryable. Other 4xx answers are not. The request that starts a batch, `prepare`, runs under the same schedule, so a 503 from an `s3Handler` route's start is sent again and a refusal is not. `retry.attempts` counts every attempt, the first included. `httpUpload` makes one attempt by default, because a repeated `POST` can create a second record on a backend that ignores the idempotency key. `s3Upload` makes three, because a repeated request to S3 overwrites the object at its key. A retry sends the whole file again, so a backend behind `httpUpload` with retries on should make a repeated request safe, for example with the idempotency key `httpUpload` passes to `headers` and `fields`.
 - **Time.** Backoff sleeps, progress timers and the start times used for `bytesPerSecond` all go through `Clock`. The store captures its context when it is built, and the plain methods run commands with `Effect.runForkWith`. A test that builds the store inside `it.effect` therefore drives every timer with `TestClock`.
 
 ## Progress
@@ -55,12 +59,12 @@ The transport reports bytes per file. Those land in a map that is not part of th
 
 ## One-shot and uploader share one path
 
-`handle.upload(files, options)` builds the same store in a scope with `autoUpload: false`, `concurrency: 3` and one attempt. It runs `add` and `upload`, and closes the scope. Abort interrupts the scope, which aborts every request. The rejection messages and the error mapping therefore exist once. `onProgress` fires whenever the aggregate bytes change, so it inherits the 100 ms tick.
+`handle.upload(files, options)` builds the same store in a scope with `autoUpload: false`, `concurrency: 3` and the handle's default attempts. It runs `add` and `upload`, and closes the scope. An abort of its signal cancels every file that has not settled, which interrupts its request, and `upload` resolves with those files in `canceled`. A file whose answer arrived before the abort stays in `completed`, so the caller can record it. A file whose answer had not arrived is in `canceled`, even when the backend stored it. The rejection messages and the error mapping therefore exist once. `onProgress` fires whenever the aggregate bytes change, so it inherits the 100 ms tick.
 
 ## Rules worth knowing
 
-- `uploader.upload()` resolves `{ completed, failed, rejections, error }`.
+- `uploader.upload()` resolves `{ completed, failed, canceled, rejections }`.
 - The backoff is exponential from one second, with no jitter, and has no option.
 - `maxFiles` counts every file in the list, `canceled` and `failed` ones included, until `remove` or `reset` drops them.
 - `retry(id)` re-queues any failed file except a `transform` failure, because the user asked for it. `retry()` re-queues only failures whose error is retryable.
-- `onBeforeUpload` that throws cancels the batch like `false`: its files go back to `idle`, `upload()` still resolves, and the thrown value is rethrown in a microtask so the developer sees it. `upload()` rejects only on `AbortError`.
+- `onBeforeUpload` that throws cancels the batch like `false`: its files go back to `idle`, `upload()` still resolves, and the thrown value is rethrown in a microtask so the developer sees it. An `input` getter that throws fails the batch's files with a `server` error that names it. Neither `upload()` rejects when files fail or a signal aborts.

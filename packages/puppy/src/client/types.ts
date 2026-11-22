@@ -111,8 +111,7 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly maxFiles: number | null;
   readonly files: readonly UploadFile<Result, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError | null;
-  readonly status: "idle" | "uploading" | "done";
+  readonly status: "idle" | "uploading" | "success" | "error";
   readonly failed: readonly FailedFile<Meta>[];
   readonly progress: Progress;
 }
@@ -120,8 +119,8 @@ export interface UploaderSnapshot<Result, Meta> {
 export interface UploadResult<Result, Meta> {
   readonly completed: readonly CompletedFile<Result, Meta>[];
   readonly failed: readonly FailedFile<Meta>[];
+  readonly canceled: readonly CanceledFile<Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError | null;
 }
 
 interface BatchOptions<Meta> {
@@ -337,7 +336,7 @@ export interface S3SignOptions<Meta, Input> extends S3UploadCommon {
   readonly sign: (
     request: S3Request,
     context: S3UploadContext<Meta, Input>
-  ) => MaybePromise<S3SignedRequest>;
+  ) => MaybePromise<S3SignedRequest | { readonly deny: string }>;
   readonly key?: (
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;

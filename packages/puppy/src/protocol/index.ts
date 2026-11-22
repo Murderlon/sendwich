@@ -20,6 +20,7 @@ export type {
   EndpointRequest,
   OpenRequest,
   RefusalBody,
+  RefusalIssue,
   RouteTypes,
   SignRequest,
   StartRequest,
@@ -30,6 +31,7 @@ export {
   mediaTypeOf,
   restrictionsOf,
   sizeBytes,
+  sizeTexts,
 } from "./restrictions.js";
 
 export type {

@@ -76,6 +76,28 @@ export const sizeBytes = Schema.Union([Schema.Finite, Schema.String]).pipe(
   )
 );
 
+const byteCount = new Intl.NumberFormat("en");
+
+const exactText = (bytes: number) =>
+  `${byteCount.format(bytes)} ${bytes === 1 ? "byte" : "bytes"}`;
+
+const scaledText = (bytes: number) =>
+  bytes < 1000
+    ? exactText(bytes)
+    : ByteSize.format(ByteSize.bytes(bytes), {
+        precision: 1,
+        system: "decimal",
+      });
+
+export const sizeTexts = (
+  size: number,
+  limit: number
+): readonly [size: string, limit: string] => {
+  const scaled = [scaledText(size), scaledText(limit)] as const;
+
+  return scaled[0] === scaled[1] ? [exactText(size), exactText(limit)] : scaled;
+};
+
 const acceptPattern =
   /^(?:\*\/\*|[a-z0-9!#$&^_.+-]+\/(?:\*|[a-z0-9!#$&^_.+-]+)|\.[^\s/\\]+)$/u;
 

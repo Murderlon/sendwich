@@ -99,9 +99,9 @@ export const TicketAttachments = ({
     <form
       // @effect-diagnostics-next-line asyncFunction:off -- app code awaits the upload in a form action
       action={async () => {
-        const { completed, failed, error } = await uploader.upload();
+        const { completed, failed } = await uploader.upload();
 
-        if (error || failed.length > 0 || completed.length === 0) {
+        if (failed.length > 0 || completed.length === 0) {
           return;
         }
 
@@ -151,7 +151,6 @@ export const TicketAttachments = ({
           </li>
         ))}
       </ul>
-      {uploader.error && <p role="alert">{uploader.error.message}</p>}
       <button
         type="submit"
         disabled={

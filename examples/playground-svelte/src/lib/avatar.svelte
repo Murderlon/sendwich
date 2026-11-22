@@ -30,7 +30,6 @@
   <p role="alert">{file.error.message}</p>
   <button onclick={() => uploader.retry(file.id)}>Retry</button>
 {/if}
-{#if uploader.error}<p role="alert">{uploader.error.message}</p>{/if}
 {#each uploader.rejections as r (r.id)}<p role="alert">{r.message}</p>{/each}
 
 <style>

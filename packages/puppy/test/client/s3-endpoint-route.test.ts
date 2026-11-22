@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
-import { run, textFile, until } from "./fixtures.js";
+import { advance, fakeTime, poll, run, textFile, until } from "./fixtures.js";
 import {
   app,
   confirmingRoute,
@@ -39,6 +40,8 @@ const captionedRoute = s3Handler({
 });
 
 const serverMessage = "The upload did not go through. Try again later.";
+
+const unretriedMessage = "This file could not be uploaded.";
 
 const refusedMessage = "The upload was refused. Check the file and try again.";
 
@@ -121,6 +124,90 @@ describe("s3Upload with endpoint", () => {
   );
 
   it.live(
+    "retries a start request the route answered 503, after the backoff, under the attempts every request has",
+    () =>
+      Effect.gen(function* retriedStart() {
+        yield* fakeTime;
+
+        const route = routeFor(() => ({
+          key: () => "notes/a.txt",
+          owner: "user-1",
+        }));
+
+        let busy = 1;
+
+        const seen = serve((request) =>
+          request
+            .clone()
+            .text()
+            .then((body) => {
+              if (body.includes('"start"') && busy > 0) {
+                busy -= 1;
+
+                return new Response("busy", { status: 503 });
+              }
+
+              return route(request);
+            })
+        );
+
+        const done = yield* Effect.forkChild(
+          run(s3Upload({ endpoint: app }).upload, [
+            textFile("a.txt", "text/plain"),
+          ])
+        );
+
+        yield* poll(() => seen.length === 1);
+        yield* advance(999);
+        const backingOff = routeLog(seen);
+
+        yield* advance(1);
+
+        const outcome = yield* Fiber.join(done);
+
+        expect([
+          backingOff,
+          outcome.completed.map(({ name }) => name),
+          routeLog(seen),
+        ]).toStrictEqual([
+          [["start", ""]],
+          ["a.txt"],
+          [
+            ["start", ""],
+            ["start", ""],
+            ["sign", "putObject"],
+          ],
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "sends one start request when retry.attempts is 1, and fails each file with the attempt it made",
+    () =>
+      Effect.gen(function* unretriedStart() {
+        const seen = serve(() =>
+          Promise.resolve(new Response("busy", { status: 503 }))
+        );
+
+        const outcome = yield* run(
+          s3Upload({ endpoint: app }).upload,
+          [textFile("a.txt", "text/plain")],
+          { retry: { attempts: 1 } }
+        );
+
+        expect([
+          outcome.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error.code,
+            error.retryable,
+          ]),
+          routeLog(seen),
+        ]).toStrictEqual([[["a.txt", 1, "server", true]], [["start", ""]]]);
+      })
+  );
+
+  it.live(
     "fails forbidden when the route refuses the grant, and starts over with a new grant on retry",
     () =>
       Effect.gen(function* refusedGrant() {
@@ -163,7 +250,7 @@ describe("s3Upload with endpoint", () => {
 
         uploader.retry(first.failed[0]?.id);
 
-        yield* until(uploader, ({ status }) => status === "done");
+        yield* until(uploader, ({ status }) => status === "success");
         expect(
           uploader.getSnapshot().files.map(({ status }) => status)
         ).toStrictEqual(["complete"]);
@@ -470,8 +557,15 @@ describe("s3Upload with endpoint, authenticated", () => {
           [textFile("a.txt", "text/plain")]
         );
 
-        expect([outcome.error, seen]).toStrictEqual([
-          { code: "server", detail, message: serverMessage, retryable: false },
+        expect([outcome.failed.map(({ error }) => error), seen]).toStrictEqual([
+          [
+            {
+              code: "server",
+              detail,
+              message: unretriedMessage,
+              retryable: false,
+            },
+          ],
           [],
         ]);
       })
@@ -503,14 +597,70 @@ describe("s3Upload with endpoint, paths and meta", () => {
           { meta: (file) => ({ count: file.name === "a.txt" ? 1n : 1 }) }
         );
 
-        expect([outcome.error, seen]).toStrictEqual([
+        const error = {
+          code: "server",
+          detail:
+            "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
+          message: unretriedMessage,
+          retryable: false,
+        };
+
+        expect([
+          outcome.failed.map((file) => [file.name, file.error]),
+          seen,
+        ]).toStrictEqual([
+          [
+            ["b.txt", error],
+            ["a.txt", error],
+          ],
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "fails each file with the issues of a meta refusal in data, and a message that does not blame the file",
+    () =>
+      Effect.gen(function* refusedMeta() {
+        const route = captionedRoute;
+        const seen = serve(route);
+
+        const outcome = yield* run(
+          s3Upload<typeof route>({ endpoint: app }).upload,
+          [textFile("a.txt", "text/plain"), textFile("b.txt", "text/plain")],
           {
-            code: "server",
-            detail:
-              "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
-            message: serverMessage,
-            retryable: false,
-          },
+            // @ts-expect-error -- the test leaves out a caption the meta type requires, as a JavaScript caller could, so the route refuses it.
+            meta: (file) => ({
+              ...(file.name === "b.txt" && { caption: "about b" }),
+              rating: "4",
+            }),
+            retry: { attempts: 1 },
+          }
+        );
+
+        expect([
+          outcome.failed.map(({ error, name }) => [
+            name,
+            error.code,
+            error.message,
+            "data" in error ? error.data : null,
+          ]),
+          s3Log(seen),
+        ]).toStrictEqual([
+          ["a.txt", "b.txt"].map((name) => [
+            name,
+            "bad_input",
+            "Some details for this upload are missing or not valid.",
+            {
+              code: "bad_input",
+              detail:
+                "The meta of a.txt is not valid: caption: Missing key. Set meta that matches the meta schema of this route.",
+              issues: [
+                { file: "a.txt", message: "Missing key", path: ["caption"] },
+              ],
+              message: "Some details for this upload are missing or not valid.",
+            },
+          ]),
           [],
         ]);
       })
@@ -567,9 +717,15 @@ describe("s3Upload with endpoint, paths and meta", () => {
           ]
         );
 
-        const detail = outcome.error?.detail;
+        const [refused] = outcome.failed;
+        const detail = refused?.error.detail;
 
-        expect([outcome.error, outcome.completed, s3Log(seen)]).toStrictEqual([
+        expect([
+          refused?.error,
+          outcome.failed.length,
+          outcome.completed,
+          s3Log(seen),
+        ]).toStrictEqual([
           {
             code: "bad_input",
             data: { code: "bad_input", detail, message: refusedMessage },
@@ -577,6 +733,7 @@ describe("s3Upload with endpoint, paths and meta", () => {
             message: refusedMessage,
             retryable: false,
           },
+          2,
           [],
           [],
         ]);

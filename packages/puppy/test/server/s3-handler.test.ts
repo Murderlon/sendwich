@@ -332,7 +332,10 @@ describe("s3Handler start", () => {
             code: "bad_input",
             detail:
               "The upload input is not valid: projectId: Expected string. Pass input that matches the input schema of this route.",
-            message: "The upload was refused. Check the file and try again.",
+            issues: [
+              { file: null, message: "Expected string", path: ["projectId"] },
+            ],
+            message: "Some details for this upload are missing or not valid.",
           },
           status: 400,
         });
@@ -353,7 +356,24 @@ describe("s3Handler start", () => {
       json: {
         code: "too_large",
         detail:
-          "huge.png is 1000001 bytes, over the limit of 1000000 bytes. Upload a smaller file.",
+          "huge.png is 1,000,001 bytes, over the limit of 1,000,000 bytes. Upload a smaller file.",
+        message: "This file is too large to upload.",
+      },
+      name: "a file over maxSize by a byte",
+    },
+    {
+      files: [
+        {
+          name: "huge.png",
+          relativePath: null,
+          size: 2_500_000,
+          type: "image/png",
+        },
+      ] as const,
+      json: {
+        code: "too_large",
+        detail:
+          "huge.png is 2.5 MB, over the limit of 1 MB. Upload a smaller file.",
         message: "This file is too large to upload.",
       },
       name: "a file over maxSize",
@@ -1612,41 +1632,126 @@ describe("s3Handler file paths and meta", () => {
     {
       detail:
         "The meta of trip/me.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route.",
+      issues: [{ message: "Expected string", path: ["rating"] }],
       meta: { rating: 4 },
       name: "meta the schema refuses",
     },
     {
       detail:
         "The meta of trip/me.png is not valid: Expected object. Set meta that matches the meta schema of this route.",
+      issues: [{ message: "Expected object", path: [] }],
       meta: undefined,
       name: "no meta at a route whose schema needs it",
     },
     {
       detail:
         "The meta of trip/me.png is 5013 bytes of JSON, and this route takes at most 4096. Keep large values out of meta, and send an id the backend can look up instead.",
+      issues: [
+        {
+          message:
+            "The meta is 5013 bytes of JSON, over the limit of 4096 bytes.",
+          path: [],
+        },
+      ],
       meta: { rating: "4".repeat(5000) },
       name: "meta over 4096 bytes of JSON",
     },
-  ])("refuses $name with 400 before authorize runs", ({ detail, meta }) =>
-    Effect.gen(function* badMeta() {
-      const authorize = vi.fn(() => ({ key: () => "never", owner: "user-1" }));
+  ])(
+    "refuses $name with 400 before authorize runs, naming the file in each issue",
+    ({ detail, issues, meta }) =>
+      Effect.gen(function* badMeta() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
 
-      expect(
-        yield* post(ratedRoute({ authorize }), {
-          files: [
+        expect(
+          yield* post(ratedRoute({ authorize }), {
+            files: [
+              {
+                ...inFolder("trip/me.png"),
+                ...(meta !== undefined && { meta }),
+              },
+            ],
+            type: "start",
+          })
+        ).toStrictEqual({
+          json: {
+            code: "bad_input",
+            detail,
+            issues: issues.map((issue) => ({ file: "me.png", ...issue })),
+            message: "Some details for this upload are missing or not valid.",
+          },
+          status: 400,
+        });
+        expect(authorize).not.toHaveBeenCalled();
+      })
+  );
+
+  it.effect(
+    "names every file whose meta the schema refuses in one refusal, in batch order",
+    () =>
+      Effect.gen(function* everyBadMeta() {
+        expect(
+          yield* post(
+            ratedRoute({
+              authorize: () => ({ key: () => "never", owner: "user-1" }),
+            }),
             {
-              ...inFolder("trip/me.png"),
-              ...(meta !== undefined && { meta }),
+              files: [
+                { ...inFolder(null, "one.png"), meta: { rating: 1 } },
+                { ...inFolder(null, "good.png"), meta: { rating: "4" } },
+                { ...inFolder(null, "two.png"), meta: { rating: 2 } },
+              ],
+              type: "start",
+            }
+          )
+        ).toStrictEqual({
+          json: {
+            code: "bad_input",
+            detail:
+              "The meta of one.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route. The meta of two.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route.",
+            issues: [
+              { file: "one.png", message: "Expected string", path: ["rating"] },
+              { file: "two.png", message: "Expected string", path: ["rating"] },
+            ],
+            message: "Some details for this upload are missing or not valid.",
+          },
+          status: 400,
+        });
+      })
+  );
+
+  it.effect(
+    "ends each issue in the detail with one period when the schema's message has its own",
+    () =>
+      Effect.gen(function* periodOnce() {
+        const handler = s3Handler({
+          authorize: () => ({ key: () => "never", owner: "user-1" }),
+          bucket,
+          meta: {
+            "~standard": {
+              validate: () => ({
+                issues: [{ message: "Add a caption.", path: ["caption"] }],
+              }),
+              vendor: "test",
+              version: 1,
             },
-          ],
+          },
+          name: "captioned",
+          secret,
+        });
+
+        const { json } = yield* post(handler, {
+          files: [{ ...photo, meta: {} }],
           type: "start",
-        })
-      ).toStrictEqual({
-        json: { code: "bad_input", detail, message: refusedMessage },
-        status: 400,
-      });
-      expect(authorize).not.toHaveBeenCalled();
-    })
+        });
+
+        expect(json).toMatchObject({
+          detail:
+            "The meta of me.png is not valid: caption: Add a caption. Set meta that matches the meta schema of this route.",
+        });
+      })
   );
 
   it.effect(

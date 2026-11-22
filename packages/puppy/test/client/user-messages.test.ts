@@ -38,9 +38,8 @@ const leaksOf = ({ message }: UploadError) =>
   leaks.flatMap(({ name, pattern }) => (pattern.test(message) ? [name] : []));
 
 const errorOf = <Result, Meta>({
-  error,
   failed,
-}: UploadResult<Result, Meta>): UploadError | null => failed[0]?.error ?? error;
+}: UploadResult<Result, Meta>): UploadError | null => failed[0]?.error ?? null;
 
 const failing = <Result, Meta>(
   handle: UploadHandle<Result, Meta, undefined>,
@@ -164,6 +163,14 @@ const s3Cases = [
     ),
   ],
   [
+    "sign denied the request",
+    failing(
+      s3Upload({
+        sign: () => ({ deny: "You cannot add more notes." }),
+      })
+    ),
+  ],
+  [
     "key answered an empty key",
     failing(s3Upload({ key: () => "", sign: presignedFor })),
   ],
@@ -223,6 +230,35 @@ const httpOwnCases = [
     ),
   ],
   ["the url does not resolve", failing(httpUpload({ url: "/photos" }))],
+  [
+    "errorMessage threw",
+    answering(() => Response.json({}, { status: 403 })).pipe(
+      Effect.andThen(
+        failing(
+          httpUpload({
+            errorMessage: () => {
+              throw new Error("the copy at https://cms.example.com is gone");
+            },
+            url: endpoint,
+          })
+        )
+      )
+    ),
+  ],
+  [
+    "the input getter threw",
+    Effect.gen(function* inputThrew() {
+      const uploader = httpUpload({ url: endpoint }).uploader({
+        input: () => {
+          throw new Error("the form at https://app.example.com is gone");
+        },
+      });
+
+      uploader.add([textFile("a.txt", "text/plain")]);
+
+      return errorOf(yield* run(uploader.upload));
+    }),
+  ],
   [
     "the transform threw",
     answering(() => Response.json({})).pipe(
@@ -579,6 +615,8 @@ const expectedCodes = [
   ["headers threw", "server"],
   ["fields answered no object", "server"],
   ["the url does not resolve", "server"],
+  ["errorMessage threw", "forbidden"],
+  ["the input getter threw", "server"],
   ["the transform threw", "transform"],
   ["S3 answered 403 AccessDenied", "forbidden"],
   ["S3 answered 400 EntityTooLarge", "too_large"],
@@ -592,6 +630,7 @@ const expectedCodes = [
   ["S3 never answered", "network"],
   ["sign answered a url with a user name", "server"],
   ["sign threw", "server"],
+  ["sign denied the request", "forbidden"],
   ["key answered an empty key", "server"],
   ["key named two files one key", "bad_input"],
   ["multipart answered no boolean", "server"],

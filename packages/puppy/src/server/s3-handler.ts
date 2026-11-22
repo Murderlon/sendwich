@@ -12,6 +12,7 @@ import type {
   FileClaim,
   OpenRequest,
   RefusalBody,
+  RefusalIssue,
   Restrictions,
   RouteTypes,
   SignRequest,
@@ -36,6 +37,7 @@ import {
   restrictionsOf,
   signRequest,
   sizeBytes,
+  sizeTexts,
   startRequest,
 } from "#protocol";
 
@@ -266,12 +268,21 @@ const refusalMessages: Readonly<Record<RefusalBody["code"], string>> = {
   too_large: "This file is too large to upload.",
 };
 
+const invalidDetailsMessage =
+  "Some details for this upload are missing or not valid.";
+
 const refuse = (
   status: number,
   code: RefusalBody["code"],
   detail: string,
   message: string = refusalMessages[code]
 ) => new Refusal({ body: { code, detail, message }, status });
+
+const refuseDetails = (detail: string, issues: readonly RefusalIssue[]) =>
+  new Refusal({
+    body: { code: "bad_input", detail, issues, message: invalidDetailsMessage },
+    status: 400,
+  });
 
 const badBody = (detail: string) =>
   refuse(
@@ -284,18 +295,24 @@ const misuse = (message: string) =>
   Effect.die(new TypeError(`puppy s3Handler: ${message}`));
 
 const pathOf = (path: StandardSchemaV1Issue["path"]) =>
-  (path ?? [])
-    .map((segment) =>
-      String(Predicate.isObject(segment) ? segment.key : segment)
-    )
-    .join(".");
+  (path ?? []).map((segment) => {
+    const key = Predicate.isObject(segment) ? segment.key : segment;
 
-const issuesText = (issues: readonly StandardSchemaV1Issue[]) =>
+    return Predicate.isNumber(key) ? key : String(key);
+  });
+
+const issuesOf = (
+  file: string | null,
+  issues: readonly StandardSchemaV1Issue[]
+): readonly RefusalIssue[] =>
+  issues.map(({ message, path }) => ({ file, message, path: pathOf(path) }));
+
+const issuesText = (issues: readonly RefusalIssue[]) =>
   issues
     .map(({ message, path }) => {
-      const at = pathOf(path);
+      const sentence = message.replace(/\.$/u, "");
 
-      return at === "" ? message : `${at}: ${message}`;
+      return path.length === 0 ? sentence : `${path.join(".")}: ${sentence}`;
     })
     .join("; ");
 
@@ -327,6 +344,16 @@ const jsonBytes = (value: Schema.Json | undefined) =>
   value === undefined
     ? 0
     : new TextEncoder().encode(JSON.stringify(value)).length;
+
+const overLimit = (file: FileClaim, maxSize: number) => {
+  const [size, limit] = sizeTexts(file.size, maxSize);
+
+  return refuse(
+    400,
+    "too_large",
+    `${file.name} is ${size}, over the limit of ${limit}. Upload a smaller file.`
+  );
+};
 
 const checkFiles = (
   restrictions: Restrictions,
@@ -363,11 +390,7 @@ const checkFiles = (
               "invalid_type",
               `${file.name} has ${file.type === "" ? "no valid media type" : `the type "${file.type}"`}, and this route accepts ${restrictions.accept.join(", ")}. Upload a file of an accepted type.`
             )
-          : refuse(
-              400,
-              "too_large",
-              `${file.name} is ${file.size} bytes, over the limit of ${checked.failure.maxSize} bytes. Upload a smaller file.`
-            )
+          : overLimit(file, checked.failure.maxSize)
       );
     }
   }
@@ -506,22 +529,29 @@ export const s3Handler = <
     const bytes = jsonBytes(meta);
 
     if (bytes > maxMetaBytes) {
-      return yield* refuse(
-        400,
-        "bad_input",
-        `The meta of ${label} is ${bytes} bytes of JSON, and this route takes at most ${maxMetaBytes}. Keep large values out of meta, and send an id the backend can look up instead.`
+      return yield* refuseDetails(
+        `The meta of ${label} is ${bytes} bytes of JSON, and this route takes at most ${maxMetaBytes}. Keep large values out of meta, and send an id the backend can look up instead.`,
+        [
+          {
+            file: file.name,
+            message: `The meta is ${bytes} bytes of JSON, over the limit of ${maxMetaBytes} bytes.`,
+            path: [],
+          },
+        ]
       );
     }
 
     const parsedMeta = yield* parsedWith(
       options.meta,
       structuredClone(meta),
-      (issues) =>
-        refuse(
-          400,
-          "bad_input",
-          `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`
-        )
+      (schemaIssues) => {
+        const issues = issuesOf(file.name, schemaIssues);
+
+        return refuseDetails(
+          `The meta of ${label} is not valid: ${issuesText(issues)}. Set meta that matches the meta schema of this route.`,
+          issues
+        );
+      }
     );
 
     return { ...file, meta: parsedMeta };
@@ -582,19 +612,29 @@ export const s3Handler = <
 
     yield* Effect.fromResult(checkFiles(restrictions, files));
 
-    const input = yield* parsedWith(options.input, message.input, (issues) =>
-      refuse(
-        400,
-        "bad_input",
-        `The upload input is not valid: ${issuesText(issues)}. Pass input that matches the input schema of this route.`
-      )
+    const input = yield* parsedWith(
+      options.input,
+      message.input,
+      (schemaIssues) => {
+        const issues = issuesOf(null, schemaIssues);
+
+        return refuseDetails(
+          `The upload input is not valid: ${issuesText(issues)}. Pass input that matches the input schema of this route.`,
+          issues
+        );
+      }
     );
 
-    const claims = yield* Effect.all(
-      files.map((claim) =>
-        Effect.map(claimedOf(claim), (file) => [claim, file] as const)
-      )
+    const [claims, refusals] = yield* Effect.partition(files, (claim) =>
+      Effect.map(claimedOf(claim), (file) => [claim, file] as const)
     );
+
+    if (refusals.length > 0) {
+      return yield* refuseDetails(
+        refusals.map(({ body }) => body.detail).join(" "),
+        refusals.flatMap(({ body }) => body.issues ?? [])
+      );
+    }
 
     const answer = yield* Effect.promise(() =>
       Promise.resolve(

@@ -177,9 +177,18 @@ const refusalCodes = [
   "too_large",
 ] as const;
 
+export const refusalIssue = Schema.Struct({
+  file: Schema.NullOr(Schema.String),
+  message: Schema.String,
+  path: Schema.Array(Schema.Union([Schema.String, Schema.Number])),
+});
+
+export type RefusalIssue = typeof refusalIssue.Type;
+
 export const refusalBody = Schema.Struct({
   code: Schema.Literals(refusalCodes),
   detail: Schema.String,
+  issues: Schema.optionalKey(Schema.Array(refusalIssue)),
   message: Schema.String,
 });
 

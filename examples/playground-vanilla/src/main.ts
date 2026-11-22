@@ -105,18 +105,16 @@ const render = <Result>(uploader: PlaygroundUploader<Result>, name: string) => {
   const list = byId(`${name}-files`, HTMLElement);
   const alerts = byId(`${name}-rejections`, HTMLElement);
 
-  uploader.subscribe(({ error, files, rejections }) => {
+  uploader.subscribe(({ files, rejections }) => {
     list.replaceChildren(...files.map((file) => itemOf(uploader, file)));
     alerts.replaceChildren(
-      ...[...rejections.map(({ message }) => message), error?.message ?? []]
-        .flat()
-        .map((message) => {
-          const alert = tag("p", message);
+      ...rejections.map(({ message }) => {
+        const alert = tag("p", message);
 
-          alert.setAttribute("role", "alert");
+        alert.setAttribute("role", "alert");
 
-          return alert;
-        })
+        return alert;
+      })
     );
   });
 };

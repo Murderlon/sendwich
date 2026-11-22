@@ -107,9 +107,9 @@ try {
   console.log(
     JSON.stringify(
       {
+        canceled: result.canceled.map(({ name }) => name),
         completed: result.completed.map(({ name, result: value }) => ({ name, result: value })),
         emissions,
-        error: result.error,
         failed: result.failed.map(({ attempts, error, name }) => ({ attempts, error, name })),
         rejections: result.rejections.map(({ message, reason }) => ({ message, reason })),
       },

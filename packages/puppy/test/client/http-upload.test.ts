@@ -323,7 +323,7 @@ describe("httpUpload(...).upload", () => {
                 code: "server",
                 detail:
                   "puppy/client could not build request headers from the headers option of httpUpload: the token store is down. Return an object of header names to string values.",
-                message: "The upload did not go through. Try again later.",
+                message: "This file could not be uploaded.",
                 retryable: false,
               },
             },
@@ -444,7 +444,7 @@ const refusals = [
       code: "server",
       detail:
         "The upload endpoint https://api.example.com/photos answered 404. Check that the url, method and body options match what the endpoint expects.",
-      message: "The upload did not go through. Try again later.",
+      message: "This file could not be uploaded.",
       retryable: false,
     },
     status: 404,
@@ -506,6 +506,42 @@ describe("a refused standalone upload", () => {
           "The upload endpoint https://api.example.com/photos answered 507. Try again later.",
         message: "quota: <h1>Quota exceeded</h1>",
         retryable: true,
+      });
+    })
+  );
+
+  it.effect.each([
+    {
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 403). It said: over quota",
+      errorMessage: () => "Your plan is full. Delete a file first.",
+      message: "Your plan is full. Delete a file first.",
+      name: "drops the headers hint when errorMessage words a 403",
+    },
+    {
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so puppy showed its own message. Fix errorMessage, or return undefined to keep puppy's message. It said: over quota",
+      errorMessage: () => {
+        throw new Error("the copy deck is missing");
+      },
+      message: "You are not allowed to upload this file.",
+      name: "names errorMessage in detail when it throws",
+    },
+  ])("$name", ({ detail, errorMessage, message }) =>
+    Effect.gen(function* uploadForbidden() {
+      serve(() => json(403, { error: "over quota" }));
+
+      const outcome = yield* run(
+        httpUpload({ errorMessage, url: endpoint }).upload,
+        [textFile("a.txt", "text/plain")]
+      );
+
+      expect(outcome.failed[0]?.error).toStrictEqual({
+        code: "forbidden",
+        data: { error: "over quota" },
+        detail,
+        message,
+        retryable: false,
       });
     })
   );

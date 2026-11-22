@@ -35,7 +35,6 @@
 </ul>
 
 {#each uploader.rejections as r (r.id)}<p role="alert">{r.message}</p>{/each}
-{#if uploader.error}<p role="alert">{uploader.error.code}: {uploader.error.message}</p>{/if}
 <button disabled={uploader.status === "uploading"} onclick={() => uploader.upload()}>Upload</button>
 
 <style>

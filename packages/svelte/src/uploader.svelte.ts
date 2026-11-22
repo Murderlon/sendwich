@@ -29,9 +29,6 @@ export const useUploader = <Options extends readonly unknown[], Result, Meta>(
     add: store.add,
     cancel: store.cancel,
     dismissRejection: store.dismissRejection,
-    get error() {
-      return snapshot.error;
-    },
     get failed() {
       return snapshot.failed;
     },

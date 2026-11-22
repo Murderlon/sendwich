@@ -1,14 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
+import type { FailedFile } from "puppy/client";
 import { vi } from "vitest";
 
 import {
   advance,
+  echo,
   endpoint,
   fakeTime,
   fileId,
@@ -51,6 +51,14 @@ const gallery = () =>
       meta.caption === undefined ? {} : { caption: meta.caption },
     maxFiles: 3,
   });
+
+const failedRows = (files: readonly FailedFile<unknown>[]) =>
+  files.map(({ attempts, error, name, status }) => [
+    name,
+    status,
+    attempts,
+    error,
+  ]);
 
 const named = (
   files: readonly { readonly name: string; readonly status: string }[]
@@ -104,6 +112,94 @@ describe("httpUpload(...).uploader", () => {
           resetter: [],
           sent: ["a.txt", "b.txt"],
         });
+      })
+  );
+
+  it.effect(
+    "reads status error while a file failed, success once every file left is stored, idle with a file waiting, and idle after cancel-all",
+    () =>
+      Effect.gen(function* statusReads() {
+        receiver((sent) =>
+          sent.name === "bad.png" ? { body: {}, status: 415 } : echo(sent)
+        );
+
+        const uploader = gallery().uploader();
+        const statuses: string[] = [];
+
+        uploader.subscribe(({ status }) => {
+          if (statuses.at(-1) !== status) {
+            statuses.push(status);
+          }
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("bad.png")]);
+        yield* run(uploader.upload);
+
+        uploader.remove(uploader.getSnapshot().failed[0]?.id ?? "");
+        uploader.add([pngFile("c.png")]);
+        yield* until(uploader, ({ files }) => files.length === 2);
+
+        const held = gallery().uploader();
+
+        receiver(() => "hold");
+        held.add([pngFile("d.png")]);
+
+        const pending = held.upload();
+
+        yield* until(held, ({ status }) => status === "uploading");
+        held.cancel();
+        yield* run(() => pending);
+
+        expect([statuses, held.getSnapshot().status]).toStrictEqual([
+          ["idle", "uploading", "error", "success", "idle"],
+          "idle",
+        ]);
+      })
+  );
+
+  it.effect(
+    "sends a failed file again on upload(), so fixing the meta and pressing Upload retries it, and leaves a file the transform failed alone",
+    () =>
+      Effect.gen(function* uploadFailedAgain() {
+        const backend = receiver((sent) =>
+          sent.fields.caption === undefined
+            ? { body: { error: "caption required" }, status: 422 }
+            : echo(sent)
+        );
+
+        const uploader = gallery().uploader({
+          transform: (file) => {
+            if (file.name === "broken.png") {
+              throw new Error("canvas lost");
+            }
+
+            return file;
+          },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("broken.png")]);
+
+        const first = yield* run(uploader.upload);
+        const id = first.failed.find(({ name }) => name === "a.png")?.id ?? "";
+
+        uploader.setMeta(id, { caption: "Invoice" });
+
+        const second = yield* run(uploader.upload);
+
+        expect([
+          first.failed.map(({ error, name }) => [name, error.code]),
+          second.completed.map(({ name, result }) => [name, result]),
+          second.failed.map(({ error, name }) => [name, error.code]),
+          backend.log(),
+        ]).toStrictEqual([
+          [
+            ["a.png", "bad_input"],
+            ["broken.png", "transform"],
+          ],
+          [["a.png", { caption: "Invoice", name: "a.png" }]],
+          [["broken.png", "transform"]],
+          ["POST a.png 422", "POST a.png 200"],
+        ]);
       })
   );
 
@@ -457,7 +553,7 @@ describe("httpUpload(...).uploader", () => {
         const result = yield* run(uploader.upload);
 
         expect([declined, declinedStatuses]).toStrictEqual([
-          { completed: [], error: null, failed: [], rejections: [] },
+          { canceled: [], completed: [], failed: [], rejections: [] },
           ["idle", "idle"],
         ]);
         expect(result.completed.map((file) => file.meta)).toStrictEqual([
@@ -473,7 +569,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "returns the batch to idle with the batch error when its requests cannot be built, until reset clears it",
+    "fails each file of the batch with the batch error when its requests cannot be built, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {
         const backend = receiver();
@@ -486,71 +582,80 @@ describe("httpUpload(...).uploader", () => {
           maxFiles: 3,
         }).uploader();
 
-        uploader.add([pngFile("a.png")]);
-        yield* until(uploader, ({ files }) => files.length === 1);
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* until(uploader, ({ files }) => files.length === 2);
 
         const result = yield* run(uploader.upload);
 
-        const error = {
+        const refusal = {
           code: "server",
           detail:
             "puppy/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
-          message: "The upload did not go through. Try again later.",
+          message: "This file could not be uploaded.",
           retryable: false,
         };
 
-        const refused = uploader.getSnapshot();
-
-        uploader.reset();
-
-        const cleared = uploader.getSnapshot();
-
-        expect(result).toStrictEqual({
-          completed: [],
-          error,
-          failed: [],
-          rejections: [],
-        });
         expect([
-          refused.error,
-          named(refused.files),
-          refused.status,
-          cleared.error,
-          cleared.files,
-          cleared.status,
+          failedRows(result.failed),
+          result.completed,
+          failedRows(uploader.getSnapshot().failed),
+          backend.sent,
         ]).toStrictEqual([
-          error,
-          [{ name: "a.png", status: "idle" }],
-          "idle",
-          null,
+          [
+            ["a.png", "failed", 1, refusal],
+            ["b.png", "failed", 1, refusal],
+          ],
           [],
-          "idle",
+          [
+            ["a.png", "failed", 1, refusal],
+            ["b.png", "failed", 1, refusal],
+          ],
+          [],
         ]);
-        expect(backend.sent).toStrictEqual([]);
       })
   );
 
   it.effect(
-    "rejects upload() with the error the input getter threw, and sends nothing",
+    "fails each file with a server error naming the input getter when it throws, settles upload(), and sends nothing",
     () =>
       Effect.gen(function* throwingInput() {
         const backend = receiver();
-        const broke = new Error("input getter failed");
 
         const uploader = gallery().uploader({
           input: () => {
-            throw broke;
+            throw new Error("input getter failed");
           },
         });
 
         uploader.add([pngFile("a.png")]);
 
-        const exit = yield* Effect.exit(run(uploader.upload));
+        const first = yield* run(uploader.upload);
 
         expect([
-          Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit,
+          first.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error,
+          ]),
+          named(uploader.getSnapshot().files),
           backend.sent,
-        ]).toStrictEqual([broke, []]);
+        ]).toStrictEqual([
+          [
+            [
+              "a.png",
+              0,
+              {
+                code: "server",
+                detail:
+                  "The input option of the uploader threw: input getter failed. Fix the input getter so it returns the input of the batch.",
+                message: "This file could not be uploaded.",
+                retryable: false,
+              },
+            ],
+          ],
+          [{ name: "a.png", status: "failed" }],
+          [],
+        ]);
       })
   );
 
@@ -589,7 +694,6 @@ describe("httpUpload(...).uploader", () => {
         ]).toStrictEqual([
           {
             accept: ["image/png"],
-            error: null,
             failed: [],
             files: [],
             maxFiles: 3,
@@ -670,13 +774,15 @@ describe("httpUpload(...).uploader", () => {
 
         expect({
           aborted: signals.map((signal) => signal.aborted),
+          canceled: result.canceled.map(({ name }) => name),
           files: uploader.getSnapshot().files.map((file) => file.status),
-          result,
+          result: [result.completed, result.failed, result.rejections],
           sent: backend.sent.length,
         }).toStrictEqual({
           aborted: [true],
+          canceled: command === "cancel" ? ["a.png"] : [],
           files: command === "cancel" ? ["canceled"] : [],
-          result: { completed: [], error: null, failed: [], rejections: [] },
+          result: [[], [], []],
           sent: 0,
         });
       })
@@ -708,13 +814,12 @@ describe("httpUpload(...).uploader", () => {
         uploader.retry();
         yield* quiet;
 
-        expect(result).toStrictEqual({
-          completed: [],
-          error: null,
-          failed: [],
-          rejections: [],
-        });
-        expect(uploader.getSnapshot().files[0]?.status).toBe("canceled");
+        expect([
+          result.canceled.map(({ name, status }) => [name, status]),
+          result.completed,
+          result.failed,
+          uploader.getSnapshot().files[0]?.status,
+        ]).toStrictEqual([[["a.png", "canceled"]], [], [], "canceled"]);
         expect(hooked).toStrictEqual([]);
         expect(backend.sent).toStrictEqual([]);
       })
@@ -776,7 +881,10 @@ describe("httpUpload(...).uploader", () => {
         uploader.cancel(uploader.getSnapshot().files[1]?.id);
         first.open(pngFile("a.png"));
 
-        const done = yield* until(uploader, ({ status }) => status === "done");
+        const done = yield* until(
+          uploader,
+          ({ status }) => status === "success"
+        );
 
         expect(named(done.files)).toStrictEqual([
           { name: "a.png", status: "complete" },
@@ -799,7 +907,7 @@ describe("httpUpload(...).uploader", () => {
         let after = "none";
 
         uploader.subscribe(({ status }) => {
-          if (status === "done") {
+          if (status === "success") {
             throw broke;
           }
         });
@@ -819,7 +927,7 @@ describe("httpUpload(...).uploader", () => {
           result.completed.map((file) => file.name),
           after,
           thrown,
-        ]).toStrictEqual([["a.png"], "done", [broke]]);
+        ]).toStrictEqual([["a.png"], "success", [broke]]);
       })
   );
 
@@ -850,7 +958,7 @@ describe("httpUpload(...).uploader", () => {
           uploader.getSnapshot().files.map(({ status }) => status),
           thrown,
         ]).toStrictEqual([
-          { completed: [], error: null, failed: [], rejections: [] },
+          { canceled: [], completed: [], failed: [], rejections: [] },
           ["idle"],
           [broke],
         ]);
@@ -916,7 +1024,7 @@ describe("a saved file added to an uploader", () => {
           hooks,
         ]).toStrictEqual([
           [saved],
-          "done",
+          "success",
           [],
           [saved],
           ["photo-1.jpg", "new.png"],
@@ -969,7 +1077,7 @@ describe("a saved file added to an uploader", () => {
         expect([
           uploader.getSnapshot().files,
           uploader.getSnapshot().status,
-        ]).toStrictEqual([[saved], "done"]);
+        ]).toStrictEqual([[saved], "success"]);
       })
   );
 
