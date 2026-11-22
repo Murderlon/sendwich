@@ -813,8 +813,9 @@ describe("s3Handler open", () => {
       const failure = yield* thrown(handler, { grant, type: "open" });
 
       expect(failure).toMatchObject({
-        message:
+        detail:
           "puppy s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
+        message: "The file storage turned the request down. Try again later.",
       });
     })
   );
@@ -1197,7 +1198,7 @@ describe("s3Handler verify", () => {
   );
 
   it.effect(
-    "rejects with an Error that names the permissions when S3 answers 403",
+    "rejects with an Error whose detail names the permissions when S3 answers 403",
     () =>
       Effect.gen(function* denied() {
         const handler = avatars();
@@ -1206,8 +1207,9 @@ describe("s3Handler verify", () => {
         s3Replies(stored({}, 403));
 
         expect(yield* verified(handler, token)).toMatchObject({
-          message:
+          detail:
             "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+          message: "The file storage turned the request down. Try again later.",
         });
       })
   );

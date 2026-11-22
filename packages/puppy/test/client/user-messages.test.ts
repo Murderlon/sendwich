@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { httpUpload, s3Upload } from "puppy/client";
 import type { UploadError, UploadHandle, UploadResult } from "puppy/client";
@@ -767,11 +768,24 @@ const verifyRefusals = [
       redeployed
     ),
   ],
+  [
+    "a token S3 refuses to check",
+    s3Stub(new Response(null, { status: 403 })).pipe(
+      Effect.andThen(refusedVerifying(grantOf(route())))
+    ),
+  ],
+  [
+    "a token S3 cannot be reached for",
+    grantOf(route()).pipe(
+      Effect.tap(() => unreachable),
+      (token) => refusedVerifying(token)
+    ),
+  ],
 ] as const;
 
-describe("UploadRefusedError.message", () => {
+describe("verify's errors", () => {
   it.live(
-    "names no URL, status, option, key or code in any refusal verify throws, and every detail says what happened",
+    "name no URL, status, option, key or code in any error verify throws, and every detail says what happened",
     () =>
       Effect.gen(function* everyRefusal() {
         const seen: (readonly [string, unknown])[] = [];
@@ -782,11 +796,12 @@ describe("UploadRefusedError.message", () => {
 
         expect(
           seen.map(([name, error]) =>
-            error instanceof UploadRefusedError
+            error instanceof Error &&
+            Predicate.hasProperty(error, "detail") &&
+            Predicate.isString(error.detail)
               ? [
                   name,
-                  error.code,
-                  error instanceof Error,
+                  error instanceof UploadRefusedError ? error.code : error.name,
                   leaksOf(error),
                   error.message.includes("me.png"),
                   error.detail.length > 0,
@@ -794,34 +809,21 @@ describe("UploadRefusedError.message", () => {
               : [name, error]
           )
         ).toStrictEqual([
-          ["a missing token", "forbidden", true, [], false, true],
-          ["a forged token", "forbidden", true, [], false, true],
-          ["a token for another owner", "forbidden", true, [], false, true],
-          ["a token 24 hours old", "expired", true, [], false, true],
-          [
-            "a token S3 holds no object for",
-            "not_found",
-            true,
-            [],
-            false,
-            true,
-          ],
-          [
-            "a token S3 holds another object for",
-            "conflict",
-            true,
-            [],
-            false,
-            true,
-          ],
+          ["a missing token", "forbidden", [], false, true],
+          ["a forged token", "forbidden", [], false, true],
+          ["a token for another owner", "forbidden", [], false, true],
+          ["a token 24 hours old", "expired", [], false, true],
+          ["a token S3 holds no object for", "not_found", [], false, true],
+          ["a token S3 holds another object for", "conflict", [], false, true],
           [
             "a token whose meta the meta schema no longer takes",
             "forbidden",
-            true,
             [],
             false,
             true,
           ],
+          ["a token S3 refuses to check", "S3Failure", [], false, true],
+          ["a token S3 cannot be reached for", "S3Failure", [], false, true],
         ]);
       })
   );
