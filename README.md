@@ -33,7 +33,7 @@ const photos = httpUpload<{ id: string }>({
 const { completed, failed, rejections } = await photos.upload(input.files);
 ```
 
-Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `headers` runs before every attempt. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
+Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `url` is a string, or a function of the file's context that returns its URL, such as ``({ file }) => `/api/files/${file.name}` ``. `url`, `fields` and `headers` may return a promise, and run before every attempt. When one of them throws, that file fails with a `server` error. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
 
 A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 

@@ -224,6 +224,8 @@ type MaybePromise<T> = T | Promise<T>;
 
 type HeaderRecord = Readonly<Record<string, string>>;
 
+type FieldRecord = Readonly<Record<string, string>>;
+
 export interface HttpUploadContext<Meta, Input> {
   readonly file: File;
   readonly relativePath: string | null;
@@ -242,7 +244,9 @@ interface RestrictionOptions {
 }
 
 interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
-  readonly url: string;
+  readonly url:
+    | string
+    | ((context: HttpUploadContext<Meta, Input>) => MaybePromise<string>);
   readonly method?: "PATCH" | "POST" | "PUT";
   readonly headers?:
     | HeaderRecord
@@ -256,7 +260,9 @@ interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
 interface MultipartBody<Meta, Input> {
   readonly body?: "multipart";
   readonly field?: string;
-  readonly fields?: (context: HttpUploadContext<Meta, Input>) => HeaderRecord;
+  readonly fields?: (
+    context: HttpUploadContext<Meta, Input>
+  ) => MaybePromise<FieldRecord>;
 }
 
 interface RawBody {

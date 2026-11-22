@@ -231,6 +231,36 @@ const httpOwnCases = [
   ],
   ["the url does not resolve", failing(httpUpload({ url: "/photos" }))],
   [
+    "url threw",
+    failing(
+      httpUpload({
+        url: () => {
+          throw new Error("no route at https://api.example.com/photos/");
+        },
+      })
+    ),
+  ],
+  [
+    "url answered no url",
+    failing(
+      httpUpload({
+        // SAFETY: the test sends the answer a JavaScript caller could return.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an answer the types reject
+        url: () => 404 as never,
+      })
+    ),
+  ],
+  [
+    "fields rejected",
+    failing(
+      httpUpload({
+        fields: () =>
+          Promise.reject(new Error("the album at /albums/7 is gone")),
+        url: endpoint,
+      })
+    ),
+  ],
+  [
     "errorMessage threw",
     answering(() => Response.json({}, { status: 403 })).pipe(
       Effect.andThen(
@@ -615,6 +645,9 @@ const expectedCodes = [
   ["headers threw", "server"],
   ["fields answered no object", "server"],
   ["the url does not resolve", "server"],
+  ["url threw", "server"],
+  ["url answered no url", "server"],
+  ["fields rejected", "server"],
   ["errorMessage threw", "forbidden"],
   ["the input getter threw", "server"],
   ["the transform threw", "transform"],

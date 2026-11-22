@@ -79,6 +79,23 @@ describe("httpUpload", () => {
     >();
   });
 
+  it("takes a url per file and fields that answer a promise, both from the file's context", () => {
+    expectTypeOf(httpUpload<Photo, Caption, Album>).toBeCallableWith({
+      fields: ({ input, meta }) =>
+        Promise.resolve({
+          albumId: input.albumId,
+          caption: meta.caption ?? "",
+        }),
+      url: ({ file, input }) =>
+        Promise.resolve(`${url}/${input.albumId}/${file.name}`),
+    });
+    expectTypeOf(httpUpload<Photo, Caption, Album>).toBeCallableWith({
+      url: ({ file }) => `${url}/${file.name}`,
+    });
+    // @ts-expect-error -- a url callback answers a string.
+    expectTypeOf(httpUpload).toBeCallableWith({ url: () => new URL(url) });
+  });
+
   it("rejects field and fields on a raw body", () => {
     // @ts-expect-error -- a raw body has no form fields.
     expectTypeOf(httpUpload).toBeCallableWith({

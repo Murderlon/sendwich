@@ -175,6 +175,94 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
+    "sends each file to the url its url callback answers and with the fields its async fields callback answers, and fails only the file whose callback threw or answered no url",
+    () =>
+      Effect.gen(function* uploadPerFileUrl() {
+        const { seen } = serve((_seen, index) =>
+          json(201, { id: `p${index}` })
+        );
+
+        const outcome = yield* run(
+          httpUpload<Photo, Caption>({
+            fields: ({ file, meta }) =>
+              file.name === "broken.txt"
+                ? Promise.reject(new Error("the caption store is down"))
+                : Promise.resolve({ caption: meta.caption ?? "" }),
+            method: "PUT",
+            url: ({ file }) => {
+              if (file.name === "lost.txt") {
+                throw new Error("no folder for lost.txt");
+              }
+
+              return file.name === "blank.txt"
+                ? ""
+                : Promise.resolve(`${endpoint}/${file.name}`);
+            },
+          }).upload,
+          ["a.txt", "lost.txt", "blank.txt", "broken.txt"].map((name) =>
+            textFile(name, "text/plain")
+          ),
+          { meta: (file) => ({ caption: `about ${file.name}` }) }
+        );
+
+        expect({
+          completed: outcome.completed.map(({ name, result }) => [
+            name,
+            result,
+          ]),
+          failed: outcome.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error,
+          ]),
+          seen: seen.map(({ method, parts, url }) => [
+            method,
+            url,
+            parts?.find(({ name }) => name === "caption")?.value,
+          ]),
+        }).toStrictEqual({
+          completed: [["a.txt", { id: "p0" }]],
+          failed: [
+            [
+              "lost.txt",
+              1,
+              {
+                code: "server",
+                detail:
+                  'puppy/client could not get the upload url from the url option of httpUpload: no folder for lost.txt. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
+                message: "This file could not be uploaded.",
+                retryable: false,
+              },
+            ],
+            [
+              "blank.txt",
+              1,
+              {
+                code: "server",
+                detail:
+                  'puppy/client could not get the upload url from the url option of httpUpload: it did not return a non-empty string. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
+                message: "This file could not be uploaded.",
+                retryable: false,
+              },
+            ],
+            [
+              "broken.txt",
+              1,
+              {
+                code: "server",
+                detail:
+                  "puppy/client could not build the form fields from the fields option of httpUpload: the caption store is down. Return an object of field names to string values.",
+                message: "This file could not be uploaded.",
+                retryable: false,
+              },
+            ],
+          ],
+          seen: [["PUT", `${endpoint}/a.txt`, "about a.txt"]],
+        });
+      })
+  );
+
+  it.effect(
     "passes each file's relativePath to fields and headers, and null for a file added without a folder",
     () =>
       Effect.gen(function* uploadWithPaths() {
@@ -588,7 +676,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.live(
-    "runs headers on every attempt and fields once per prepare, both with one random idempotency key per file that survives automatic and manual retries",
+    "runs url, headers and fields on every attempt, each with one random idempotency key per file that survives automatic and manual retries",
     () =>
       Effect.gen(function* uploadIdempotent() {
         yield* fakeTime;
@@ -601,6 +689,7 @@ describe("httpUpload(...).uploader", () => {
 
         let tokens = 0;
         let built = 0;
+        const urls: string[] = [];
 
         const uploader = httpUpload({
           fields: ({ idempotencyKey }) => {
@@ -616,7 +705,11 @@ describe("httpUpload(...).uploader", () => {
               authorization: `Bearer t${tokens}`,
             });
           },
-          url: endpoint,
+          url: ({ idempotencyKey }) => {
+            urls.push(idempotencyKey);
+
+            return endpoint;
+          },
         }).uploader({ retry: { attempts: 3 } });
 
         uploader.add([textFile("a.txt", "text/plain")]);
@@ -650,13 +743,14 @@ describe("httpUpload(...).uploader", () => {
           ])
         ).toStrictEqual([
           ["Bearer t1", a, "1", a],
-          ["Bearer t2", a, "1", a],
-          ["Bearer t3", a, "1", a],
-          ["Bearer t4", a, "2", a],
-          ["Bearer t5", b, "3", b],
-          ["Bearer t6", b, "3", b],
-          ["Bearer t7", b, "3", b],
+          ["Bearer t2", a, "2", a],
+          ["Bearer t3", a, "3", a],
+          ["Bearer t4", a, "4", a],
+          ["Bearer t5", b, "5", b],
+          ["Bearer t6", b, "6", b],
+          ["Bearer t7", b, "7", b],
         ]);
+        expect(urls).toStrictEqual([a, a, a, a, b, b, b]);
       })
   );
 });

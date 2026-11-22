@@ -846,7 +846,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "fails each file of the batch with the batch error when its requests cannot be built, so per-file UI shows it",
+    "fails each file whose fields option throws with a server error that names it, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {
         const backend = receiver();
