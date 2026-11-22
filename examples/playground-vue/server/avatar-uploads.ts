@@ -3,6 +3,7 @@ import { s3Handler } from "puppy/server";
 import { avatarRules } from "#shared/rules";
 
 import { bucket, secret } from "./s3";
+import { saveAvatar } from "./saved-avatars";
 
 export interface Session {
   readonly user: { readonly id: string } | null;
@@ -24,6 +25,7 @@ export const avatars = s3Handler({
   name: "avatars",
   onUploaded: async ({ object, owner, url }) => {
     process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
+    saveAvatar(owner, object);
 
     return { key: object.key, url: await url(object.key) };
   },

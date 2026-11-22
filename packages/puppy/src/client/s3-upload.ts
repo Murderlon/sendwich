@@ -404,7 +404,7 @@ export function s3Upload<Meta = NoMeta, Input = undefined>(
 ): UploadHandle<S3Object, Meta, Input>;
 export function s3Upload<Meta, Input>(
   options: S3SignOptions<Meta, Input> | S3EndpointOptions
-): UploadHandle<unknown, Meta, Input> {
+): UploadHandle<S3Object, Meta, Input> | UploadHandle<unknown, Meta, Input> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>

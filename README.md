@@ -197,6 +197,30 @@ Routes share grants only when they share a `name`, a bucket and a `secret`, and 
 
 A token stays valid until it expires, so `verify` does not stop one file from being attached to two records. `verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
 
+### Edit a record that has files
+
+An edit form starts with the files the record already has. Pass each one in the uploader's `files` option as a complete file, so it is in the first render, a server render included:
+
+```tsx
+const uploader = useUploader(attachments, {
+  files: post.files.map((file) => ({
+    id: file.key,
+    meta: {},
+    name: file.name,
+    preview: null,
+    relativePath: null,
+    result: { key: file.key, token: "" },
+    size: file.size,
+    status: "complete",
+    type: file.type,
+  })),
+});
+```
+
+`uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
+
+On submit, send each complete file's `id` and `result.token`. The backend keeps the files whose `id` the record already has, and calls `verify` only on the new ones. A saved file's old token fails `verify`, because a grant is valid for 24 hours. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
+
 ### Read a private object
 
 `url(key, { expiresIn? })` presigns a `GET` of the key in the route's bucket, so a page can show an object from a private bucket:

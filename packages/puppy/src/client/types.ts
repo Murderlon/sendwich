@@ -168,6 +168,7 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Result, Meta>) => void;
+  readonly files?: readonly CompletedFile<Result, Meta>[];
 };
 
 export interface Uploader<Result, Meta> {
@@ -175,7 +176,9 @@ export interface Uploader<Result, Meta> {
     listener: (snapshot: UploaderSnapshot<Result, Meta>) => void
   ) => () => void;
   readonly getSnapshot: () => UploaderSnapshot<Result, Meta>;
-  readonly add: (files: Iterable<File | DroppedFile>) => void;
+  readonly add: (
+    files: Iterable<File | DroppedFile | CompletedFile<Result, Meta>>
+  ) => void;
   readonly setMeta: (id: string, meta: Partial<Meta>) => void;
   readonly remove: (id: string) => void;
   readonly retry: (id?: string) => void;

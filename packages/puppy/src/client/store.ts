@@ -26,7 +26,6 @@ import type {
   Started,
   State,
   Status,
-  Tracked,
   View,
 } from "./lifecycle.js";
 import {
@@ -38,6 +37,7 @@ import {
   dismissRejection,
   fail,
   initial,
+  localViews,
   movable,
   planned,
   prepared,
@@ -88,6 +88,7 @@ export interface StoreOptions<Done, Meta, Input> {
   readonly onFileComplete?:
     | ((file: CompletedFile<Done, Meta>) => void)
     | undefined;
+  readonly files?: readonly CompletedFile<Done, Meta>[] | undefined;
 }
 
 class HookFailure extends Data.TaggedError("HookFailure")<{
@@ -101,12 +102,17 @@ interface Held<Done, Meta> {
 
 type Listener<Done, Meta> = (snapshot: Snapshot<Done, Meta>) => void;
 
+interface Local<Done, Meta> {
+  readonly file: File;
+  readonly view: View<Done, Meta>;
+}
+
 interface Change<Done, Meta> {
   readonly before: State<Done, Meta>;
   readonly started: readonly Started<Done>[];
   readonly stopped: readonly string[];
   readonly dropped: readonly string[];
-  readonly released: readonly Tracked<Done, Meta>[];
+  readonly released: readonly Local<Done, Meta>[];
 }
 
 interface Previewing {
@@ -146,7 +152,7 @@ const releasedBy = <Done, Meta>(
 ) => {
   const after = new Map(next.files.map(({ view }) => [view.id, view.status]));
 
-  return before.files.filter(
+  return localViews(before).filter(
     ({ view }) =>
       view.status !== "complete" &&
       view.status !== "canceled" &&
@@ -197,7 +203,7 @@ const outcomeOf = <Done, Meta>(
 const preparedOf = <Done, Meta>({
   file,
   view,
-}: Tracked<Done, Meta>): PreparedFile<Meta> => ({
+}: Local<Done, Meta>): PreparedFile<Meta> => ({
   file,
   id: view.id,
   meta: view.meta,
@@ -240,12 +246,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const releaseAfter = (
     stopping: Effect.Effect<unknown>,
-    tracked: Tracked<Done, Meta>
+    local: Local<Done, Meta>
   ) =>
     FiberMap.run(
       releases,
-      tracked.view.id,
-      stopping.pipe(Effect.andThen(() => release(preparedOf(tracked)))),
+      local.view.id,
+      stopping.pipe(Effect.andThen(() => release(preparedOf(local)))),
       { onlyIfMissing: true }
     );
 
@@ -409,11 +415,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
         commit((state) => fail(state, id, error, tries), id),
       onSuccess: (done) =>
         commit((state) => complete(state, id, done), id).pipe(
-          Effect.andThen(
+          Effect.flatMap((before) =>
             Effect.sync(() => {
-              const view = current().snapshot.files.find(
-                (candidate) => candidate.id === id
-              );
+              const after = complete(before, id, done);
+
+              const view =
+                after === before
+                  ? undefined
+                  : after.files.find((tracked) => tracked.view.id === id)?.view;
 
               if (view?.status === "complete") {
                 options.onFileComplete?.(view);
@@ -564,11 +573,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
         yield* commit((state) => unqueue(state, ids));
       }
 
-      const sending = current().state.files.flatMap((tracked) =>
-        ids.has(tracked.view.id) &&
-        tracked.view.status === "queued" &&
-        tracked.plan === null
-          ? [preparedOf(tracked)]
+      const sending = current().state.files.flatMap(({ plan, source, view }) =>
+        source.kind === "local" &&
+        ids.has(view.id) &&
+        view.status === "queued" &&
+        plan === null
+          ? [preparedOf({ file: source.file, view })]
           : []
       );
 
@@ -622,15 +632,29 @@ export const openStore = Effect.fnUntraced(function* openStore<
       })
     );
 
-  const admitFiles = (files: readonly Added[]) =>
+  const admitFiles = (files: readonly Added<Done, Meta>[]) =>
     Effect.gen(function* admitIncoming() {
+      const saved = files.flatMap((added) =>
+        added.kind === "saved" ? [added.view] : []
+      );
+
       const picked = yield* Effect.sync(() =>
-        files.flatMap(({ file, relativePath }) => {
-          const kept = options.onBeforeAdd?.(file) ?? file;
+        files.flatMap((added) => {
+          if (added.kind === "saved") {
+            return [];
+          }
+
+          const kept = options.onBeforeAdd?.(added.file) ?? added.file;
 
           return kept === false
             ? []
-            : [{ file: kept, meta: options.metaOf(kept), relativePath }];
+            : [
+                {
+                  file: kept,
+                  meta: options.metaOf(kept),
+                  relativePath: added.relativePath,
+                },
+              ];
         })
       );
 
@@ -653,6 +677,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
           admission,
           options.messages,
           incoming,
+          saved,
           options.transforms.length === 0 ? "idle" : "preparing"
         )
       );
@@ -671,7 +696,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const prepareAll = (ids: ReadonlySet<string>) =>
     Effect.gen(function* prepareEach() {
       for (const id of ids) {
-        const target = current().state.files.find(
+        const target = localViews(current().state).find(
           ({ view }) => view.id === id && view.status === "preparing"
         );
 
@@ -689,7 +714,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       if (preview !== false) {
         yield* Queue.offerAll(
           previews,
-          current().state.files.flatMap(({ file, view }) =>
+          localViews(current().state).flatMap(({ file, view }) =>
             added.has(view.id) && file.type.startsWith("image/")
               ? [{ file, id: view.id }]
               : []
@@ -753,7 +778,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     id === undefined ? retryFailed() : retryFile(id);
 
   return {
-    add: (files: readonly Added[]) =>
+    add: (files: readonly Added<Done, Meta>[]) =>
       admitFiles(files).pipe(Effect.flatMap(follow)),
     admit: admitFiles,
     command: (transition: (state: State<Done, Meta>) => State<Done, Meta>) =>
@@ -848,6 +873,8 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
         )
       ),
   };
+
+  uploader.add(options.files ?? []);
 
   return uploader;
 });

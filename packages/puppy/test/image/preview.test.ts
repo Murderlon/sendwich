@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { afterEach, vi } from "vitest";
 
 import type { PhotoUploader } from "./fixtures.js";
@@ -209,5 +210,93 @@ describe("previews", () => {
         uploader.getSnapshot().files.map(({ preview }) => preview),
       ]).toEqual([1, [[script]], [null]]);
     })
+  );
+
+  it.live(
+    "keeps the preview of a saved file that takes the id of a file whose thumbnail is still running",
+    () =>
+      Effect.gen(function* savedKeepsItsPreview() {
+        const replies: (() => void)[] = [];
+        const created = vi.spyOn(URL, "createObjectURL");
+        const revoke = vi.spyOn(URL, "revokeObjectURL");
+
+        class HeldWorker {
+          readonly #listeners: ((event: {
+            readonly data?: unknown;
+          }) => void)[] = [];
+
+          addEventListener(
+            _type: string,
+            listener: (event: { readonly data?: unknown }) => void
+          ) {
+            this.#listeners.push(listener);
+          }
+
+          postMessage() {
+            replies.push(() => {
+              for (const listener of this.#listeners) {
+                listener({
+                  data: { blob: new Blob(["thumb"], { type: "image/webp" }) },
+                });
+              }
+            });
+          }
+
+          terminate() {
+            this.#listeners.length = 0;
+          }
+        }
+
+        vi.stubGlobal("Worker", HeldWorker);
+
+        const uploader = uploaderOf({
+          ...limits(10, ["image/png"]),
+          preview: { size: 10 },
+        });
+
+        uploader.add([yield* imageOf("photo.png", 20, 10, "image/png")]);
+
+        yield* settled(uploader, () => replies[0]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        uploader.reset();
+        uploader.add([
+          {
+            id,
+            meta: {},
+            name: "saved.png",
+            preview: null,
+            relativePath: null,
+            result: null,
+            size: 5000,
+            status: "complete",
+            type: "image/png",
+          },
+        ]);
+
+        for (const reply of replies) {
+          reply();
+        }
+
+        const thumbnail = yield* settled(uploader, () => {
+          const url: unknown = created.mock.results[1]?.value;
+
+          return Predicate.isString(url) ? url : undefined;
+        });
+
+        yield* settled(uploader, () =>
+          revoke.mock.calls.some(([url]) => url === thumbnail)
+            ? true
+            : undefined
+        );
+
+        expect(
+          uploader
+            .getSnapshot()
+            .files.map(({ name, preview }) => [name, preview])
+        ).toEqual([["saved.png", null]]);
+        uploader.destroy();
+      })
   );
 });

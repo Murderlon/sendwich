@@ -45,6 +45,7 @@ interface UploaderSettings<Done, Meta, Input> {
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Done, Meta>) => void;
+  readonly files?: readonly CompletedFile<Done, Meta>[];
 }
 
 export interface HandleSpec<Done, Meta, Input> {
@@ -173,7 +174,7 @@ export const looseHandle = <Done, Meta, Input>({
               store.listeners.add(progressReporter(batch.onProgress));
             }
 
-            yield* store.add(Array.from(files, addedOf));
+            yield* store.add(Array.from(files, addedOf<Done, Meta>));
 
             return yield* store.upload;
           })
@@ -192,6 +193,7 @@ export const looseHandle = <Done, Meta, Input>({
       attempts,
       autoUpload: uploader.autoUpload ?? false,
       concurrency,
+      files: uploader.files,
       input: readerOf(uploader.input),
       messages,
       metaOf: noMeta,

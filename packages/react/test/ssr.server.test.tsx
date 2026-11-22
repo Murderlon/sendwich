@@ -48,6 +48,45 @@ const StandaloneDrop = ({ handle }: { readonly handle: typeof photos }) => {
   return <input {...inputProps} />;
 };
 
+const SavedCover = () => {
+  const uploader = useUploader(cover, {
+    files: [
+      {
+        id: "cover-1",
+        meta: {},
+        name: "cover.png",
+        preview: "https://cdn.example.com/cover.png",
+        relativePath: null,
+        result: { id: "cover-1" },
+        size: 2048,
+        status: "complete",
+        type: "image/png",
+      },
+    ],
+  });
+
+  return (
+    <ul>
+      {uploader.files.map((file) => (
+        <li key={file.id} data-state={file.status}>
+          <img alt="" src={file.preview ?? ""} />
+          {file.name}
+        </li>
+      ))}
+    </ul>
+  );
+};
+
+describe("server render of a saved file", () => {
+  it.effect("renders the file the files option seeds in the first output", () =>
+    Effect.sync(() => {
+      expect(renderToString(<SavedCover />)).toBe(
+        '<link rel="preload" as="image" href="https://cdn.example.com/cover.png"/><ul><li data-state="complete"><img alt="" src="https://cdn.example.com/cover.png"/>cover.png</li></ul>'
+      );
+    })
+  );
+});
+
 describe("server render of a standalone handle", () => {
   it.effect(
     "renders the declared accept and multiple from the handle's restrictions and sends no request",

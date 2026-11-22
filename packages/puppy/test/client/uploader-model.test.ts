@@ -21,6 +21,7 @@ type Via = "direct" | "listener";
 
 type Command =
   | { readonly kind: "add"; readonly files: readonly Kind[] }
+  | { readonly kind: "addSaved"; readonly ids: readonly number[] }
   | {
       readonly kind: "upload" | "reset" | "cancelAll" | "dismissAll";
       readonly via: Via;
@@ -55,6 +56,22 @@ const concurrency = 2;
 
 const attempts = 3;
 
+const savedSize = 5000;
+
+const savedName = (id: number) => `saved-${id}.png`;
+
+const savedOf = (id: number) => ({
+  id: `saved-${id}`,
+  meta: {},
+  name: savedName(id),
+  preview: null,
+  relativePath: null,
+  result: { name: savedName(id) },
+  size: savedSize,
+  status: "complete" as const,
+  type: "image/png",
+});
+
 const handleOf = (maxFiles: number) =>
   httpUpload<unknown, Touch>({
     accept: ["image/png"],
@@ -76,7 +93,7 @@ interface Added {
 
 interface ModelFile {
   readonly name: string;
-  readonly kind: Kind;
+  readonly kind: Kind | "saved";
   readonly status: Status;
   readonly tries: number;
   readonly code: string | null;
@@ -286,6 +303,55 @@ const added = (
   };
 };
 
+const restored = (
+  model: Model,
+  ids: readonly number[],
+  { maxFiles }: Sequence
+): Model => {
+  const known = new Set(model.files.map(({ name }) => name));
+  const fresh: string[] = [];
+
+  for (const name of ids.map(savedName)) {
+    if (!known.has(name)) {
+      known.add(name);
+      fresh.push(name);
+    }
+  }
+
+  if (fresh.length === 0) {
+    return model;
+  }
+
+  return {
+    ...model,
+    files: [
+      ...(maxFiles === 1 ? [] : model.files),
+      ...(maxFiles === 1 ? fresh.slice(-1) : fresh).map((name): ModelFile => ({
+        backoff: false,
+        code: null,
+        kind: "saved",
+        name,
+        retrying: false,
+        status: "complete",
+        transformed: true,
+        tries: 0,
+      })),
+    ],
+    rejections: [],
+  };
+};
+
+const counted: ReadonlySet<Status> = new Set([
+  "queued",
+  "uploading",
+  "complete",
+]);
+
+const progressTotal = (model: Model) =>
+  model.files.filter(
+    (file) => file.kind !== "saved" && counted.has(file.status)
+  ).length * png.length;
+
 const transformed = (model: Model, preparing: Preparing | undefined): Model => {
   const target = model.files.find(
     (file) => file.name === preparing?.name && file.status === "preparing"
@@ -395,6 +461,10 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
       return added(model, step.added, sequence);
     }
 
+    case "addSaved": {
+      return restored(model, step.command.ids, sequence);
+    }
+
     case "upload": {
       return uploaded(model);
     }
@@ -489,6 +559,12 @@ const drive = (
     case "add": {
       return Effect.sync(() => {
         uploader.add(files.map(({ kind, name }) => fileOf(kind, name)));
+      });
+    }
+
+    case "addSaved": {
+      return Effect.sync(() => {
+        uploader.add(command.ids.map(savedOf));
       });
     }
 
@@ -618,9 +694,11 @@ const runSequence = (sequence: Sequence) =>
     });
 
     let seen = uploader.getSnapshot();
+    let notified = 0;
 
     uploader.subscribe((snapshot) => {
       seen = snapshot;
+      notified += 1;
     });
 
     const harness: Harness = {
@@ -683,11 +761,22 @@ const runSequence = (sequence: Sequence) =>
 
       named += step.added.length;
 
-      yield* drive(harness, step);
-      model = finish(nextModel(model, step, sequence));
-      yield* settle;
+      const quiet = notified;
 
+      yield* drive(harness, step);
+
+      const next = nextModel(model, step, sequence);
       const label = JSON.stringify(command);
+
+      if (command.kind === "addSaved" && next === model) {
+        expect(
+          notified - quiet,
+          `${label}: adding saved files the store holds notifies no listener`
+        ).toBe(0);
+      }
+
+      model = finish(next);
+      yield* settle;
 
       expect(view(uploader.getSnapshot()), label).toStrictEqual(
         expected(model)
@@ -713,6 +802,10 @@ const runSequence = (sequence: Sequence) =>
         `${label}: every listener saw the latest snapshot last`
       ).toBe(uploader.getSnapshot());
       expect(
+        uploader.getSnapshot().progress.total,
+        `${label}: saved files take no share of the progress total`
+      ).toBe(progressTotal(model));
+      expect(
         statusOf(model.files) === "uploading" || model.waiting ? 0 : unsettled,
         `${label}: upload() settles once nothing is uploading`
       ).toBe(0);
@@ -735,6 +828,16 @@ const command: fc.Arbitrary<Command> = fc.oneof(
       kind: fc.constant("add" as const),
     }),
     weight: 3,
+  },
+  {
+    arbitrary: fc.record({
+      ids: fc.array(fc.integer({ max: 3, min: 1 }), {
+        maxLength: 3,
+        minLength: 1,
+      }),
+      kind: fc.constant("addSaved" as const),
+    }),
+    weight: 2,
   },
   {
     arbitrary: fc.record({ kind: fc.constant("upload" as const), via }),

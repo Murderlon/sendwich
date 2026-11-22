@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import type { DropzoneUploader } from "puppy/dom";
 import { Activity, StrictMode, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -496,10 +497,11 @@ describe("the bound uploader", () => {
     "exposes the picker's accept and clears every rejection on dismissRejection()",
     () =>
       Effect.gen(function* dismissAll() {
-        const seen: Pick<
-          ReturnType<typeof useUploader>,
-          "accept" | "add" | "dismissRejection" | "rejections"
-        >[] = [];
+        const seen: (Pick<DropzoneUploader, "add"> &
+          Pick<
+            ReturnType<typeof useUploader>,
+            "accept" | "dismissRejection" | "rejections"
+          >)[] = [];
 
         const Probe = () => {
           const uploader = useUploader(avatar);
@@ -535,10 +537,8 @@ describe("the bound uploader", () => {
   );
 });
 
-type Handle = Pick<
-  ReturnType<typeof useUploader>,
-  "add" | "getSnapshot" | "upload"
->;
+type Handle = Pick<DropzoneUploader, "add" | "getSnapshot"> &
+  Pick<ReturnType<typeof useUploader>, "upload">;
 
 const countedAvatar = () => {
   const tally = { built: 0, destroyed: 0 };
