@@ -354,7 +354,11 @@ export const AvatarField = () => {
 };
 ```
 
-`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup: `v-bind="rootProps"` in Vue, and `{...dz.rootProps}` in Svelte. Options take effect when they change. In Vue, pass each option as a value, a ref or a getter. In Svelte, pass the options as a getter, such as `useDropzone(uploader, () => ({ disabled }))`.
+`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup through the returned object: `v-bind="dz.rootProps"` in Vue, and `{...dz.rootProps}` in Svelte.
+
+Every binding reads `input` at each batch, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
+
+In Vue and Svelte, keep the returned objects whole. `uploader.files` and `dz.rootProps` stay current, but a destructured value is a copy that stops updating. In Vue, `toRefs(uploader)` gives refs you can destructure. React renders again on each change, so destructuring works there.
 
 With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
 
@@ -376,6 +380,70 @@ const ready = uploader.status === "success";
 After a cancel of every file, `status` is `idle`, so the form cannot submit without files.
 
 `upload()` sends the idle files and the failed ones, so a person who fixes what the backend refused, such as a missing caption, can press Upload again. `upload()` resolves like the one-shot `upload`, with each file in `completed`, `failed` or `canceled`. `retry()` sends again only the failed files whose `error.retryable` is true. `retry(id)` sends any failed or canceled file again. A file whose transform failed is prepared again only by `retry(id)`. `cancel()` never queues a file again: a cancel is the person's choice, so `retry()` and `upload()` leave canceled files alone.
+
+### Keep uploads running across pages
+
+The component that calls `useUploader` owns the uploader. When it unmounts, puppy cancels the open files, tells the listeners once, and resolves every pending `upload()` with the files in `canceled`, the result `cancel()` gives. A `finally` or a global spinner that awaited it always settles.
+
+To keep an upload running when a modal closes or the route changes, call `useUploader` in a component that stays mounted: the page that owns the modal, or a layout. Pass the uploader down with your framework's context, and call `useDropzone` where the zone is. Layouts in Next.js, Nuxt and SvelteKit stay mounted across navigation. Do not create an uploader at module scope in a server-rendered app, because the server would share it between requests.
+
+In React:
+
+```tsx
+"use client";
+
+const useAttachments = () => useUploader(attachments, { autoUpload: true });
+
+const Uploads = createContext<ReturnType<typeof useAttachments> | null>(null);
+
+export const UploadsProvider = ({ children }: { children: ReactNode }) => (
+  <Uploads value={useAttachments()}>{children}</Uploads>
+);
+
+export const useUploads = () => {
+  const uploader = use(Uploads);
+
+  if (uploader === null) {
+    throw new Error("useUploads needs an UploadsProvider above it");
+  }
+
+  return uploader;
+};
+```
+
+In Vue, put the hook and an injection key in a module:
+
+```ts
+export const useAttachments = () =>
+  useUploader(attachments, { autoUpload: true });
+
+export const uploadsKey: InjectionKey<ReturnType<typeof useAttachments>> =
+  Symbol("uploads");
+```
+
+Then `provide(uploadsKey, useAttachments())` in the layout, and in the page:
+
+```ts
+const uploader = inject(uploadsKey);
+
+if (uploader === undefined) {
+  throw new Error("This page needs the layout that provides the uploads");
+}
+
+const dz = useDropzone(uploader);
+```
+
+In Svelte, make a typed context in a module:
+
+```ts
+export const useAttachments = () =>
+  useUploader(attachments, () => ({ autoUpload: true }));
+
+export const [getUploads, setUploads] =
+  createContext<ReturnType<typeof useAttachments>>();
+```
+
+Then `setUploads(useAttachments())` in `+layout.svelte`, and `const dz = useDropzone(getUploads())` in the page.
 
 ## Errors
 

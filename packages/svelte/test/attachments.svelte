@@ -7,9 +7,9 @@
     expose?: (uploader: AttachmentsUploader) => void
   } = $props()
 
-  const uploader = useUploader(attachments, {
-    input: () => ({ ticketId }),
-  })
+  const uploader = useUploader(attachments, () => ({
+    input: { ticketId },
+  }))
 
   const dz = useDropzone(uploader, () => ({ disabled, paste: true }))
 

@@ -8,7 +8,7 @@ import type {
   PickHandlers,
 } from "puppy/dom";
 import { createDropzone } from "puppy/dom";
-import type { ComputedRef, MaybeRefOrGetter } from "vue";
+import type { MaybeRefOrGetter } from "vue";
 import {
   computed,
   customRef,
@@ -32,7 +32,9 @@ export type VueUploaderOptions<Options> = {
 };
 
 type VueArguments<Arguments extends readonly unknown[]> = {
-  readonly [Index in keyof Arguments]: VueUploaderOptions<Arguments[Index]>;
+  readonly [Index in keyof Arguments]: VueUploaderOptions<
+    Exclude<Arguments[Index], (...options: never) => void>
+  >;
 };
 
 export type VueDropzoneOptions = {
@@ -42,24 +44,20 @@ export type VueDropzoneOptions = {
 };
 
 export interface VueDropzone {
-  readonly rootProps: ComputedRef<
-    DropzoneSnapshot["root"] & {
-      readonly onClick: PickHandlers["click"];
-      readonly onDragenter: DropHandlers["dragenter"];
-      readonly onDragleave: DropHandlers["dragleave"];
-      readonly onDragover: DropHandlers["dragover"];
-      readonly onDrop: DropHandlers["drop"];
-      readonly onKeydown: PickHandlers["keydown"];
-      readonly onKeyup: PickHandlers["keyup"];
-      readonly onPaste: Dropzone["paste"];
-    }
-  >;
-  readonly inputProps: ComputedRef<
-    DropzoneSnapshot["input"] & {
-      readonly onChange: Dropzone["input"]["change"];
-    }
-  >;
-  readonly isDragging: ComputedRef<boolean>;
+  readonly rootProps: DropzoneSnapshot["root"] & {
+    readonly onClick: PickHandlers["click"];
+    readonly onDragenter: DropHandlers["dragenter"];
+    readonly onDragleave: DropHandlers["dragleave"];
+    readonly onDragover: DropHandlers["dragover"];
+    readonly onDrop: DropHandlers["drop"];
+    readonly onKeydown: PickHandlers["keydown"];
+    readonly onKeyup: PickHandlers["keyup"];
+    readonly onPaste: Dropzone["paste"];
+  };
+  readonly inputProps: DropzoneSnapshot["input"] & {
+    readonly onChange: Dropzone["input"]["change"];
+  };
+  readonly isDragging: boolean;
   readonly open: () => void;
 }
 
@@ -171,7 +169,7 @@ export const useDropzone = (
     stop?.();
   });
 
-  return {
+  return reactive({
     inputProps: computed(() => ({
       ...snapshot.value.input,
       onChange: zone.input.change,
@@ -179,5 +177,5 @@ export const useDropzone = (
     isDragging: computed(() => snapshot.value.state === "dragging"),
     open: zone.open,
     rootProps: computed(() => ({ ...snapshot.value.root, ...handlers })),
-  };
+  });
 };

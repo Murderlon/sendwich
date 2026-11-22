@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import { useUploader } from "@puppy/svelte";
 import * as Effect from "effect/Effect";
 import { flushSync, hydrate, mount, unmount } from "svelte";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 import Attachments from "./attachments.svelte";
+import { attachments } from "./upload.js";
 import type { AttachmentsUploader, FixtureProps } from "./upload.js";
 
 declare module "vitest/browser" {
@@ -26,6 +28,10 @@ const pngBytes = Uint8Array.from(
 );
 
 const png = (name: string) => new File([pngBytes], name, { type: "image/png" });
+
+const keep = (file: File) => file;
+
+const refuse = (): false => false;
 
 const browser = {
   click: (target: Element) => Effect.promise(() => userEvent.click(target)),
@@ -315,7 +321,7 @@ describe("@puppy/svelte", () => {
   );
 
   it.live(
-    "destroys the uploader on unmount mid-upload and leaves the click's upload() pending without an unhandled rejection",
+    "destroys the uploader on unmount mid-upload, settles its file as canceled, and resolves the click's upload() without an unhandled rejection",
     () =>
       Effect.gen(function* destroyOnUnmount() {
         const { component, uploader } = mounted();
@@ -343,8 +349,8 @@ describe("@puppy/svelte", () => {
         expect([
           unhandled,
           uploader.getSnapshot().status,
-          uploader.getSnapshot().files.map((file) => file.name),
-        ]).toStrictEqual([[], "uploading", ["held.png"]]);
+          uploader.getSnapshot().files.map((file) => [file.name, file.status]),
+        ]).toStrictEqual([[], "idle", [["held.png", "canceled"]]]);
       })
   );
 
@@ -446,6 +452,72 @@ describe("@puppy/svelte", () => {
 
         yield* browser.unmount(first.component);
         yield* browser.unmount(second.component);
+      })
+  );
+
+  it("keeps an effect that adds files from tracking the state the options getter reads", () => {
+    const album = $state({ refuse: false });
+    let runs = 0;
+
+    const stop = $effect.root(() => {
+      const uploader = useUploader(attachments, () => ({
+        input: { ticketId: "A-1" },
+        onBeforeAdd: album.refuse ? refuse : keep,
+      }));
+
+      $effect(() => {
+        runs += 1;
+        uploader.add([png(`run-${runs}.png`)]);
+      });
+    });
+
+    flushSync();
+    album.refuse = true;
+    flushSync();
+    stop();
+
+    expect(runs).toBe(1);
+  });
+
+  it.live(
+    "reads the input and hooks from the options getter at each batch",
+    () =>
+      Effect.gen(function* liveOptions() {
+        const album = $state({ refuse: false, ticketId: "A-1" });
+        const uploaders: AttachmentsUploader[] = [];
+
+        const stop = $effect.root(() => {
+          uploaders.push(
+            useUploader(attachments, () => ({
+              input: { ticketId: album.ticketId },
+              onBeforeAdd: album.refuse ? refuse : keep,
+            }))
+          );
+        });
+
+        const [uploader] = uploaders;
+
+        if (uploader === undefined) {
+          throw new TypeError("The root did not create its uploader");
+        }
+
+        uploader.add([png("first.png")]);
+        album.ticketId = "A-2";
+
+        const { completed } = yield* Effect.promise(() => uploader.upload());
+
+        album.refuse = true;
+        uploader.add([png("refused.png")]);
+
+        expect([
+          completed.map(({ result }) => result),
+          uploader.getSnapshot().files.map(({ name }) => name),
+        ]).toStrictEqual([
+          [{ caption: null, name: "first.png", ticketId: "A-2" }],
+          ["first.png"],
+        ]);
+
+        stop();
       })
   );
 });

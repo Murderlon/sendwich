@@ -683,7 +683,7 @@ describe("dropzone paste", () => {
 });
 
 describe("fileInput", () => {
-  it("blocks the form with the browser's required check until a file is listed", () => {
+  it("blocks the form with the browser's required check until a file is listed, and leaves the input's look and tab order to the page", () => {
     mount(
       `<form id="form"><div id="zone"><input id="input" /></div><button>Save</button></form>`
     );
@@ -705,14 +705,14 @@ describe("fileInput", () => {
       input.multiple,
       input.required,
       input.tabIndex,
-      input.style.position,
+      input.getAttribute("style"),
     ]).toStrictEqual([
       "file",
       "image/png,application/pdf",
       true,
       true,
-      -1,
-      "absolute",
+      0,
+      null,
     ]);
 
     form.requestSubmit();

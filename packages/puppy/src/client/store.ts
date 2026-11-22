@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -795,8 +796,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
     admit: admitFiles,
     command: (transition: (state: State<Done, Meta>) => State<Done, Meta>) =>
       commit(transition),
+    deliver,
     follow,
     listeners,
+    outcome: () => outcomeOf(current().snapshot),
     retry,
     snapshot: () => current().snapshot,
     upload,
@@ -812,7 +815,10 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
   const store = yield* openStore(options).pipe(Scope.provide(scope));
   const commands = yield* FiberSet.make().pipe(Scope.provide(scope));
   const services = yield* Effect.context();
+  const closed = yield* Deferred.make<UploadResult<Done, Meta>>();
   let destroyed = false;
+
+  const final = Deferred.await(closed);
 
   const run = (effect: Effect.Effect<unknown>) => {
     if (!destroyed) {
@@ -849,8 +855,30 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
       }
 
       destroyed = true;
+
+      const listening = [...store.listeners];
+      const before = store.snapshot();
+
       store.listeners.clear();
-      Effect.runForkWith(services)(Scope.close(scope, Exit.void));
+      Effect.runForkWith(services)(
+        FiberSet.clear(commands).pipe(
+          Effect.andThen(store.command((state) => cancel(state, null))),
+          Effect.andThen(
+            Effect.sync(() => {
+              const after = store.snapshot();
+
+              if (after !== before) {
+                for (const listener of listening) {
+                  store.deliver(listener, after);
+                }
+              }
+            })
+          ),
+          Effect.andThen(Effect.sync(store.outcome)),
+          Effect.flatMap((outcome) => Deferred.succeed(closed, outcome)),
+          Effect.andThen(Scope.close(scope, Exit.void))
+        )
+      );
     },
     dismissRejection: (id) => {
       command((state) => dismissRejection(state, id));
@@ -877,12 +905,14 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
     },
     upload: () =>
       Effect.runPromiseWith(services)(
-        FiberSet.run(commands, store.upload).pipe(
-          Effect.flatMap(Fiber.join),
-          Effect.catchCause((cause) =>
-            destroyed ? Effect.never : Effect.failCause(cause)
-          )
-        )
+        destroyed
+          ? final
+          : FiberSet.run(commands, store.upload).pipe(
+              Effect.flatMap(Fiber.join),
+              Effect.catchCause((cause) =>
+                destroyed ? final : Effect.failCause(cause)
+              )
+            )
       ),
   };
 

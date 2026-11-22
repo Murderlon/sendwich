@@ -182,29 +182,41 @@ export const looseHandle = <Done, Meta, Input>({
         })
       ).pipe(Effect.orDie)
     ),
-  uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
+  uploader: (
+    given:
+      | UploaderSettings<Done, Meta, Input>
+      | (() => UploaderSettings<Done, Meta, Input>) = {}
+  ) => {
+    const read = Predicate.isFunction(given) ? given : () => given;
+    const once = read();
+
     const { attempts, concurrency, preview, sourceAccept } = limits(
       "uploader",
       defaultAttempts,
-      uploader
+      once
     );
 
     const store: StoreOptions<Done, Meta, Input> = {
       attempts,
-      autoUpload: uploader.autoUpload ?? false,
+      autoUpload: once.autoUpload ?? false,
       concurrency,
-      files: uploader.files,
-      input: readerOf(uploader.input),
+      files: once.files,
+      input: () => readerOf(read().input)(),
       messages,
       metaOf: noMeta,
-      onBeforeAdd: uploader.onBeforeAdd,
-      onBeforeUpload: uploader.onBeforeUpload,
-      onFileComplete: uploader.onFileComplete,
+      get onBeforeAdd() {
+        return read().onBeforeAdd;
+      },
+      get onBeforeUpload() {
+        return read().onBeforeUpload;
+      },
+      get onFileComplete() {
+        return read().onFileComplete;
+      },
       preview,
       sourceAccept,
       strategy,
-      transforms:
-        uploader.transform === undefined ? [] : [uploader.transform].flat(),
+      transforms: once.transform === undefined ? [] : [once.transform].flat(),
     };
 
     return Effect.runSync(openUploader(store));
