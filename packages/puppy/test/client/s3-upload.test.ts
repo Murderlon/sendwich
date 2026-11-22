@@ -326,7 +326,7 @@ const refusals = [
     error: {
       code: "server",
       detail: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs putObject (a PUT of the key) in an existing bucket.`,
-      message: "The upload did not go through. Try again later.",
+      message: "This file could not be uploaded.",
       retryable: false,
     },
     status: 404,
@@ -496,7 +496,7 @@ describe("s3Upload's callbacks", () => {
             {
               code: "server",
               detail,
-              message: "The upload did not go through. Try again later.",
+              message: "This file could not be uploaded.",
               retryable: false,
             },
           ],
@@ -550,7 +550,7 @@ describe("s3Upload's callbacks", () => {
             {
               code: "server",
               detail,
-              message: "The upload did not go through. Try again later.",
+              message: "This file could not be uploaded.",
               retryable: false,
             },
           ],

@@ -41,6 +41,8 @@ const captionedRoute = s3Handler({
 
 const serverMessage = "The upload did not go through. Try again later.";
 
+const unretriedMessage = "This file could not be uploaded.";
+
 const refusedMessage = "The upload was refused. Check the file and try again.";
 
 const refusingFirstComplete = (
@@ -560,7 +562,7 @@ describe("s3Upload with endpoint, authenticated", () => {
             {
               code: "server",
               detail,
-              message: serverMessage,
+              message: unretriedMessage,
               retryable: false,
             },
           ],
@@ -599,7 +601,7 @@ describe("s3Upload with endpoint, paths and meta", () => {
           code: "server",
           detail:
             "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
-          message: serverMessage,
+          message: unretriedMessage,
           retryable: false,
         };
 

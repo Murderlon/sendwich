@@ -274,7 +274,7 @@ describe("s3Upload multipart", () => {
             {
               code: "server",
               detail: `S3 stored part 1 of ${s3Bucket}/videos/big.mp4, but the browser could not read its ETag header. Add ETag to ExposeHeaders in the bucket's CORS rules.`,
-              message: "The upload did not go through. Try again later.",
+              message: "This file could not be uploaded.",
               retryable: false,
             },
           ],
@@ -349,7 +349,7 @@ describe("s3Upload multipart", () => {
       error: {
         code: "server",
         detail: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200. Check that the sign option signs completeMultipartUpload (a POST of the key with uploadId in the query) in an existing bucket.`,
-        message: "The upload did not go through. Try again later.",
+        message: "This file could not be uploaded.",
         retryable: false,
       },
     },
@@ -680,7 +680,7 @@ describe("s3Upload's multipart option", () => {
             {
               code: "server",
               detail: `puppy/client could not choose how to upload clip.mp4 with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`,
-              message: "The upload did not go through. Try again later.",
+              message: "This file could not be uploaded.",
               retryable: false,
             },
           ],

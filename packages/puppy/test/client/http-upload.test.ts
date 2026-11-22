@@ -323,7 +323,7 @@ describe("httpUpload(...).upload", () => {
                 code: "server",
                 detail:
                   "puppy/client could not build request headers from the headers option of httpUpload: the token store is down. Return an object of header names to string values.",
-                message: "The upload did not go through. Try again later.",
+                message: "This file could not be uploaded.",
                 retryable: false,
               },
             },
@@ -444,7 +444,7 @@ const refusals = [
       code: "server",
       detail:
         "The upload endpoint https://api.example.com/photos answered 404. Check that the url, method and body options match what the endpoint expects.",
-      message: "The upload did not go through. Try again later.",
+      message: "This file could not be uploaded.",
       retryable: false,
     },
     status: 404,

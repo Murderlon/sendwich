@@ -591,7 +591,7 @@ describe("httpUpload(...).uploader", () => {
           code: "server",
           detail:
             "puppy/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
-          message: "The upload did not go through. Try again later.",
+          message: "This file could not be uploaded.",
           retryable: false,
         };
 
@@ -648,7 +648,7 @@ describe("httpUpload(...).uploader", () => {
                 code: "server",
                 detail:
                   "The input option of the uploader threw: input getter failed. Fix the input getter so it returns the input of the batch.",
-                message: "The upload did not go through. Try again later.",
+                message: "This file could not be uploaded.",
                 retryable: false,
               },
             ],

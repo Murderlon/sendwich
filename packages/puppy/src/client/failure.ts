@@ -23,9 +23,16 @@ export const userMessages: Readonly<Record<UploadError["code"], string>> = {
   transform: "This file could not be prepared for upload.",
 };
 
+const unretriedServer = "This file could not be uploaded.";
+
+const wordingOf = (facts: ErrorFacts) =>
+  facts.code === "server" && !facts.retryable
+    ? unretriedServer
+    : userMessages[facts.code];
+
 export const worded = (
   facts: ErrorFacts,
-  message: string = userMessages[facts.code]
+  message: string = wordingOf(facts)
 ): UploadError => ({ ...facts, message });
 
 export const failure = (facts: ErrorFacts, message?: string): UploadFailure =>
