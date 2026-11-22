@@ -850,7 +850,12 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
 
       destroyed = true;
       store.listeners.clear();
-      Effect.runForkWith(services)(Scope.close(scope, Exit.void));
+      Effect.runForkWith(services)(
+        FiberSet.clear(commands).pipe(
+          Effect.andThen(store.command((state) => cancel(state, null))),
+          Effect.andThen(Scope.close(scope, Exit.void))
+        )
+      );
     },
     dismissRejection: (id) => {
       command((state) => dismissRejection(state, id));

@@ -417,7 +417,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "destroy aborts in-flight requests, leaves upload() pending and stops emitting",
+    "destroy aborts in-flight requests, settles them as canceled, leaves upload() pending and stops emitting",
     () =>
       Effect.gen(function* destroyMidUpload() {
         const backend = receiver(() => "hold");
@@ -452,7 +452,16 @@ describe("httpUpload(...).uploader", () => {
           "POST b.png aborted",
         ]);
         expect(emissions).toBe(0);
-        expect(uploader.getSnapshot().files).toHaveLength(2);
+        expect([
+          named(uploader.getSnapshot().files),
+          uploader.getSnapshot().status,
+        ]).toStrictEqual([
+          [
+            { name: "a.png", status: "canceled" },
+            { name: "b.png", status: "canceled" },
+          ],
+          "idle",
+        ]);
       })
   );
 

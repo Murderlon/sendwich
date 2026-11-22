@@ -26,6 +26,7 @@ The snapshot is `UploaderSnapshot`: `{ accept, maxFiles, files, rejections, stat
 | `failed` with code `transform` | `retry(id)` | `preparing` |
 | `canceled` | `retry(id)` | `queued`, or `preparing` when its transform never finished |
 | `preparing`, `queued`, `uploading` | `cancel` | `canceled` |
+| `preparing`, `queued`, `uploading` | `destroy`, which also leaves a pending `upload()` pending | `canceled` |
 | `idle`, `preparing`, `queued`, `uploading` | the one-shot `upload`'s signal aborts | `canceled` |
 | any | `remove`, `reset` | leaves `files` |
 

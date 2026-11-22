@@ -321,7 +321,7 @@ describe("@puppy/svelte", () => {
   );
 
   it.live(
-    "destroys the uploader on unmount mid-upload and leaves the click's upload() pending without an unhandled rejection",
+    "destroys the uploader on unmount mid-upload, settles its file as canceled, and leaves the click's upload() pending without an unhandled rejection",
     () =>
       Effect.gen(function* destroyOnUnmount() {
         const { component, uploader } = mounted();
@@ -349,8 +349,8 @@ describe("@puppy/svelte", () => {
         expect([
           unhandled,
           uploader.getSnapshot().status,
-          uploader.getSnapshot().files.map((file) => file.name),
-        ]).toStrictEqual([[], "uploading", ["held.png"]]);
+          uploader.getSnapshot().files.map((file) => [file.name, file.status]),
+        ]).toStrictEqual([[], "idle", [["held.png", "canceled"]]]);
       })
   );
 
