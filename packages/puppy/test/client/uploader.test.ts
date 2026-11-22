@@ -158,6 +158,52 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "sends a failed file again on upload(), so fixing the meta and pressing Upload retries it, and leaves a file the transform failed alone",
+    () =>
+      Effect.gen(function* uploadFailedAgain() {
+        const backend = receiver((sent) =>
+          sent.fields.caption === undefined
+            ? { body: { error: "caption required" }, status: 422 }
+            : echo(sent)
+        );
+
+        const uploader = gallery().uploader({
+          transform: (file) => {
+            if (file.name === "broken.png") {
+              throw new Error("canvas lost");
+            }
+
+            return file;
+          },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("broken.png")]);
+
+        const first = yield* run(uploader.upload);
+        const id = first.failed.find(({ name }) => name === "a.png")?.id ?? "";
+
+        uploader.setMeta(id, { caption: "Invoice" });
+
+        const second = yield* run(uploader.upload);
+
+        expect([
+          first.failed.map(({ error, name }) => [name, error.code]),
+          second.completed.map(({ name, result }) => [name, result]),
+          second.failed.map(({ error, name }) => [name, error.code]),
+          backend.log(),
+        ]).toStrictEqual([
+          [
+            ["a.png", "bad_input"],
+            ["broken.png", "transform"],
+          ],
+          [["a.png", { caption: "Invoice", name: "a.png" }]],
+          [["broken.png", "transform"]],
+          ["POST a.png 422", "POST a.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
     "uploads three files and resolves with each endpoint's answer, with the progress of the whole batch",
     () =>
       Effect.gen(function* uploadThree() {

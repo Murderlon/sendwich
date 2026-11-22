@@ -746,14 +746,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
         !state.files.some(({ view }) => view.status === "preparing")
     );
 
-    const idle = new Set(
+    const waiting = new Set(
       current().snapshot.files.flatMap((view) =>
-        view.status === "idle" ? [view.id] : []
+        view.status === "idle" || view.status === "failed" ? [view.id] : []
       )
     );
 
-    if (idle.size > 0) {
-      yield* Fiber.join(yield* startBatch(idle, ["idle"]));
+    if (waiting.size > 0) {
+      yield* Fiber.join(yield* startBatch(waiting, ["idle", "failed"]));
     }
 
     const { snapshot } = yield* waitFor(
