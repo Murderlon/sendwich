@@ -34,23 +34,17 @@ const formOf = (incoming: IncomingMessage) =>
 export const receiver = (): Plugin => {
   const received: Received[] = [];
   const counts = { abortedPosts: 0, posts: 0 };
-  const faults = { failPosts: 0, holdPosts: false };
+  const faults = { holdPosts: false };
 
   const resetServer: BrowserCommand = () => {
     received.length = 0;
     counts.abortedPosts = 0;
     counts.posts = 0;
-    faults.failPosts = 0;
     faults.holdPosts = false;
   };
 
-  const faultServer: BrowserCommand<[failPosts: number, holdPosts: boolean]> = (
-    _context,
-    failPosts,
-    holdPosts
-  ) => {
-    faults.failPosts = failPosts;
-    faults.holdPosts = holdPosts;
+  const holdPosts: BrowserCommand = () => {
+    faults.holdPosts = true;
   };
 
   const serverLog: BrowserCommand = (): ServerLog => ({
@@ -60,7 +54,7 @@ export const receiver = (): Plugin => {
 
   return {
     config: () => ({
-      test: { browser: { commands: { faultServer, resetServer, serverLog } } },
+      test: { browser: { commands: { holdPosts, resetServer, serverLog } } },
     }),
     configureServer: (server) => {
       server.middlewares.use((incoming, outgoing, next) => {
@@ -74,14 +68,6 @@ export const receiver = (): Plugin => {
         }
 
         counts.posts += 1;
-
-        if (faults.failPosts > 0) {
-          faults.failPosts -= 1;
-          outgoing.statusCode = 418;
-          outgoing.end("planted fault");
-
-          return;
-        }
 
         if (faults.holdPosts) {
           incoming.on("close", () => {

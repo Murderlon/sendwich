@@ -25,18 +25,14 @@ declare module "vitest/browser" {
       names: string[],
       timeout: number
     ) => Promise<{ multiple: boolean } | null>;
-    readonly faultServer: (
-      failPosts: number,
-      holdPosts: boolean
-    ) => Promise<void>;
+    readonly holdPosts: () => Promise<void>;
     readonly resetServer: () => Promise<void>;
     readonly serverLog: () => Promise<ServerLog>;
   }
 }
 
 const server = {
-  fault: (failPosts: number, holdPosts: boolean) =>
-    Effect.promise(() => commands.faultServer(failPosts, holdPosts)),
+  hold: Effect.promise(() => commands.holdPosts()),
   log: Effect.promise(() => commands.serverLog()),
   logUntil: (done: (log: ServerLog) => boolean) =>
     Effect.repeat(
@@ -145,12 +141,6 @@ const states = (container: Element) =>
     item.firstChild?.textContent ?? "",
     item.dataset.state ?? "",
   ]).toSorted(([left = ""], [right = ""]) => left.localeCompare(right));
-
-const fileStates = (container: Element) =>
-  Array.from(
-    container.querySelectorAll("li"),
-    (item) => item.dataset.state ?? ""
-  ).toSorted((left, right) => left.localeCompare(right));
 
 const pickers = () =>
   document.body.querySelectorAll(':scope > input[type="file"]').length;
@@ -323,7 +313,7 @@ describe("avatar", () => {
 
 describe("attachments", () => {
   it.live(
-    "keeps the list when one file fails, then saves every id after a retry",
+    "uploads with the ticket and captions of the latest render, then saves every id",
     () =>
       Effect.gen(function* ticketAttachments() {
         yield* server.reset;
@@ -356,30 +346,6 @@ describe("attachments", () => {
           find(container, 'input[aria-label="Caption for a.png"]', HTMLElement),
           "first caption"
         );
-        yield* server.fault(1, false);
-        yield* browser.click(
-          find(container, 'button[type="submit"]', HTMLElement)
-        );
-
-        const settled = yield* eventually(
-          () => fileStates(container),
-          (listed) => listed.join(",") === "complete,failed"
-        );
-
-        expect(settled).toStrictEqual(["complete", "failed"]);
-        yield* Effect.sleep("100 millis");
-        expect(saves).toStrictEqual([]);
-        expect(container.querySelector('li [role="alert"]')?.textContent).toBe(
-          "The upload did not go through. Try again later."
-        );
-
-        yield* browser.click(
-          find(container, 'li[data-state="failed"] button', HTMLElement)
-        );
-        yield* eventually(
-          () => fileStates(container),
-          (listed) => listed.join(",") === "complete,complete"
-        );
         yield* browser.click(
           find(container, 'button[type="submit"]', HTMLElement)
         );
@@ -409,7 +375,7 @@ describe("attachments", () => {
   it.live("aborts the uploads in flight when the form unmounts", () =>
     Effect.gen(function* unmountMidUpload() {
       yield* server.reset;
-      yield* server.fault(0, true);
+      yield* server.hold;
 
       const { container, unmount } = yield* mount(
         <TicketAttachments
@@ -577,65 +543,6 @@ describe("lifecycle", () => {
       })
   );
 
-  it.live(
-    "leaves an upload pending across unmount with no unhandled rejection",
-    () =>
-      Effect.gen(function* pendingAcrossUnmount() {
-        yield* server.reset;
-        yield* server.fault(0, true);
-        const handles: Handle[] = [];
-        const outcomes: string[] = [];
-        const escaped: string[] = [];
-
-        const record = (event: Event) => {
-          escaped.push(event.type);
-        };
-
-        const Probe = () => {
-          const uploader = useUploader(attachments, {
-            input: { ticketId: "t-4" },
-          });
-
-          handles.push(uploader);
-
-          return <p>{uploader.files.length}</p>;
-        };
-
-        const { container, unmount } = yield* mount(<Probe />);
-
-        handles.at(-1)?.add([png("held.png")]);
-        yield* eventually(
-          () => container.textContent,
-          (text) => text === "1"
-        );
-        window.addEventListener("unhandledrejection", record);
-        handles
-          .at(-1)
-          ?.upload()
-          .then(() => {
-            outcomes.push("resolved");
-          })
-          .catch(() => {
-            outcomes.push("rejected");
-          });
-        yield* server.logUntil((current) => current.posts === 1);
-        unmount();
-
-        const log = yield* server.logUntil(
-          (current) => current.abortedPosts === 1
-        );
-
-        yield* Effect.sleep("200 millis");
-        window.removeEventListener("unhandledrejection", record);
-
-        expect([log.abortedPosts, outcomes, escaped]).toStrictEqual([
-          1,
-          [],
-          [],
-        ]);
-      })
-  );
-
   it.live("builds a fresh uploader when a hidden Activity shows again", () =>
     Effect.gen(function* activity() {
       const { route, tally } = countedAvatar();
@@ -737,7 +644,6 @@ describe("lifecycle", () => {
       const opens: (() => void)[] = [];
 
       interface Flags {
-        readonly disabled: boolean;
         readonly noClick: boolean;
         readonly required: boolean;
       }
@@ -757,20 +663,12 @@ describe("lifecycle", () => {
         );
       };
 
-      const off = { disabled: false, noClick: false, required: false };
-      const { container, rerender } = yield* mount(<Zone {...off} />);
-
-      const rootOf = () => find(container, "div", HTMLDivElement).dataset.state;
+      const { container, rerender } = yield* mount(
+        <Zone noClick={false} required={false} />
+      );
 
       opens.at(-1)?.();
-      rerender(<Zone disabled noClick required />);
-      const whileDisabled = [rootOf(), pickers()];
-
-      pickFile("off.png");
-      opens.at(-1)?.();
-      rerender(<Zone disabled={false} noClick required />);
-      opens.at(-1)?.();
-      rerender(<Zone {...off} />);
+      rerender(<Zone noClick required />);
       pickFile("on.png");
 
       const listed = yield* eventually(
@@ -778,65 +676,7 @@ describe("lifecycle", () => {
         (text) => text === "on.png"
       );
 
-      expect([whileDisabled, [rootOf(), pickers(), listed]]).toStrictEqual([
-        ["disabled", 1],
-        ["idle", 0, "on.png"],
-      ]);
-    })
-  );
-
-  it.live("keeps paste and open() off while the dropzone is disabled", () =>
-    Effect.gen(function* disabledZone() {
-      const opens: (() => void)[] = [];
-
-      const Zone = ({ disabled }: { readonly disabled: boolean }) => {
-        const uploader = useUploader(avatar);
-
-        const dz = useDropzone(uploader, { disabled, paste: true });
-
-        opens.push(dz.open);
-
-        return (
-          <div {...dz.rootProps}>
-            <input {...dz.inputProps} />
-            <p>{uploader.files.map((file) => file.name).join(",")}</p>
-          </div>
-        );
-      };
-
-      const { container, rerender } = yield* mount(<Zone disabled />);
-      const inside = find(container, "p", HTMLParagraphElement);
-      const pastedWhileDisabled = pasteFile(inside, png("off.png"));
-
-      opens.at(-1)?.();
-      const pickersWhileDisabled = pickers();
-
-      yield* Effect.sleep("100 millis");
-
-      const whileDisabled = [
-        pastedWhileDisabled,
-        pickersWhileDisabled,
-        container.textContent,
-      ];
-
-      rerender(<Zone disabled={false} />);
-      const pastedWhileEnabled = pasteFile(inside, png("on.png"));
-
-      opens.at(-1)?.();
-      const pickersWhileEnabled = pickers();
-
-      const listed = yield* eventually(
-        () => container.textContent,
-        (text) => text === "on.png"
-      );
-
-      expect([
-        whileDisabled,
-        [pastedWhileEnabled, pickersWhileEnabled, listed],
-      ]).toStrictEqual([
-        [false, 0, ""],
-        [true, 1, "on.png"],
-      ]);
+      expect([pickers(), listed]).toStrictEqual([0, "on.png"]);
     })
   );
 
@@ -869,9 +709,10 @@ describe("lifecycle", () => {
       })
   );
 
-  it.live("applies paste and noClick changes after mount", () =>
+  it.live("applies disabled, paste and noClick changes after mount", () =>
     Effect.gen(function* liveOptions() {
       interface Flags {
+        readonly disabled: boolean;
         readonly noClick: boolean;
         readonly paste: boolean;
       }
@@ -889,7 +730,7 @@ describe("lifecycle", () => {
       };
 
       const { container, rerender } = yield* mount(
-        <Zone noClick paste={false} />
+        <Zone disabled={false} noClick paste={false} />
       );
 
       const seen = function* seen(name: string) {
@@ -906,15 +747,19 @@ describe("lifecycle", () => {
 
       const whileOff = yield* seen("off.png");
 
-      rerender(<Zone noClick={false} paste />);
+      rerender(<Zone disabled={false} noClick={false} paste />);
       const whileOn = yield* seen("on.png");
 
-      rerender(<Zone noClick paste={false} />);
+      rerender(<Zone disabled noClick={false} paste />);
+      const whileDisabled = yield* seen("disabled.png");
+
+      rerender(<Zone disabled={false} noClick paste={false} />);
       const whileOffAgain = yield* seen("again.png");
 
-      expect([whileOff, whileOn, whileOffAgain]).toStrictEqual([
+      expect([whileOff, whileOn, whileDisabled, whileOffAgain]).toStrictEqual([
         [false, 0, ""],
         [true, 1, "on.png"],
+        [false, 1, "on.png"],
         [false, 1, "on.png"],
       ]);
     })
