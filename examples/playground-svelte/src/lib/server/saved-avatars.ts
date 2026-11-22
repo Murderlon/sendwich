@@ -1,8 +1,8 @@
-import type { VerifiedUpload } from "puppy/server";
+import type { StoredObject } from "puppy/server";
 
-const avatars = new Map<string, VerifiedUpload>();
+const avatars = new Map<string, StoredObject>();
 
-export const saveAvatar = (owner: string, object: VerifiedUpload) => {
+export const saveAvatar = (owner: string, object: StoredObject) => {
   avatars.set(owner, object);
 };
 

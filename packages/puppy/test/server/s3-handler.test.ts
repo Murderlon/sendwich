@@ -1037,8 +1037,13 @@ const pngObject = stored({
   "content-type": "image/png",
 });
 
-const verified = (
-  handler: ReturnType<typeof avatars>,
+const verified = <Upload>(
+  handler: {
+    readonly verify: (
+      token: string,
+      check: { readonly owner: string }
+    ) => Promise<Upload>;
+  },
   token: string,
   owner = "user-1"
 ) =>
@@ -1087,6 +1092,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toStrictEqual({
           key: "avatars/user-1/me.png",
+          meta: undefined,
           size: 10,
           type: "image/png",
         });
@@ -1939,6 +1945,59 @@ describe("s3Handler file paths and meta", () => {
           status: 403,
         });
         expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
+      })
+  );
+
+  it.effect(
+    "answers the meta the token sealed from verify, parsed by the meta schema as onUploaded gets it",
+    () =>
+      Effect.gen(function* verifyMeta() {
+        const handler = ratedRoute();
+
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(handler, grant)).toStrictEqual({
+          key: "rated/4/me.png",
+          meta: { rating: 4 },
+          size: 10,
+          type: "image/png",
+        });
+      })
+  );
+
+  it.effect(
+    "refuses verify as forbidden, without asking S3, when the token's meta no longer matches the route's meta schema",
+    () =>
+      Effect.gen(function* changedSchemaVerify() {
+        const grant = yield* grantOf(ratedRoute(), {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        const redeployed = s3Handler({
+          authorize: () => ({ key: () => "never", owner: "user-1" }),
+          bucket,
+          meta: Schema.toStandardSchemaV1(
+            Schema.Struct({ stars: Schema.NumberFromString })
+          ),
+          name: "rated",
+          secret,
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(redeployed, grant)).toStrictEqual(
+          verifyRefusal(
+            "forbidden",
+            "The meta in the upload token no longer matches the meta schema of this route. Upload the file again."
+          )
+        );
+        expect(s3Calls).toStrictEqual([]);
       })
   );
 });

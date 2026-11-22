@@ -13,7 +13,7 @@ export type {
   Uploaded,
 } from "./s3-handler.js";
 
-export type { VerifiedUpload } from "./verify.js";
+export type { StoredObject, VerifiedUpload } from "./verify.js";
 
 export type { Size } from "#protocol";
 

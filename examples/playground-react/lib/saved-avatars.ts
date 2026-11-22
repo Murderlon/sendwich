@@ -1,15 +1,14 @@
-import type { VerifiedUpload } from "puppy/server";
+import type { StoredObject } from "puppy/server";
 
 declare global {
-  var puppySavedAvatars: Map<string, VerifiedUpload> | undefined;
+  var puppySavedAvatars: Map<string, StoredObject> | undefined;
 }
 
-const avatars =
-  globalThis.puppySavedAvatars ?? new Map<string, VerifiedUpload>();
+const avatars = globalThis.puppySavedAvatars ?? new Map<string, StoredObject>();
 
 globalThis.puppySavedAvatars = avatars;
 
-export const saveAvatar = (owner: string, object: VerifiedUpload) => {
+export const saveAvatar = (owner: string, object: StoredObject) => {
   avatars.set(owner, object);
 };
 

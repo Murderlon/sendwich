@@ -12,10 +12,14 @@ import { openGrant } from "./grant.js";
 import { headObject } from "./s3.js";
 import type { UploadRefusedError } from "./upload-refused.js";
 
-export interface VerifiedUpload {
+export interface StoredObject {
   readonly key: string;
   readonly size: number;
   readonly type: string;
+}
+
+export interface VerifiedUpload<Meta = undefined> extends StoredObject {
+  readonly meta: Meta;
 }
 
 interface Bucket {
@@ -23,9 +27,12 @@ interface Bucket {
   readonly signingKey: Effect.Effect<SigningKey>;
 }
 
-interface Verifier extends Bucket {
+interface Verifier<Meta> extends Bucket {
   readonly secret: string;
   readonly scope: string;
+  readonly meta: (
+    sealed: Schema.Json | undefined
+  ) => Effect.Effect<Meta, Unverified>;
 }
 
 class Unverified extends Data.TaggedError("Unverified")<{
@@ -41,7 +48,7 @@ const decodeCheck = Schema.decodeUnknownResult(
   Schema.Struct({ owner: Schema.NonEmptyString })
 );
 
-const unverified = (code: UploadRefusedError["code"], detail: string) =>
+export const unverified = (code: UploadRefusedError["code"], detail: string) =>
   new Unverified({ code, detail });
 
 export const storedUpload = Effect.fnUntraced(function* storedUpload(
@@ -77,11 +84,11 @@ export const storedUpload = Effect.fnUntraced(function* storedUpload(
     key: grant.key,
     size: grant.size,
     type: grant.type,
-  } satisfies VerifiedUpload;
+  } satisfies StoredObject;
 });
 
-export const verifyUpload = Effect.fnUntraced(function* verifyUpload(
-  { endpoint, scope, secret, signingKey }: Verifier,
+export const verifyUpload = Effect.fnUntraced(function* verifyUpload<Meta>(
+  { endpoint, meta, scope, secret, signingKey }: Verifier<Meta>,
   token: string,
   check: { readonly owner: string }
 ) {
@@ -125,5 +132,8 @@ export const verifyUpload = Effect.fnUntraced(function* verifyUpload(
     );
   }
 
-  return yield* storedUpload({ endpoint, signingKey }, grant);
+  const parsed = yield* meta(grant.meta);
+  const stored = yield* storedUpload({ endpoint, signingKey }, grant);
+
+  return { ...stored, meta: parsed } satisfies VerifiedUpload<Meta>;
 });

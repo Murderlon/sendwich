@@ -690,11 +690,12 @@ const day = 24 * 60 * 60 * 1000;
 
 const refusedVerifying = <R>(
   token: Effect.Effect<string, never, R>,
-  owner = "user-1"
+  owner = "user-1",
+  verifier: Pick<ReturnType<typeof route>, "verify"> = route()
 ) =>
   token.pipe(
     Effect.flatMap((sealed) =>
-      Effect.promise(() => route().verify(sealed, { owner })).pipe(Effect.exit)
+      Effect.promise(() => verifier.verify(sealed, { owner })).pipe(Effect.exit)
     ),
     Effect.map((exit) =>
       Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
@@ -727,6 +728,14 @@ const verifyRefusals = [
         headers: { "content-length": "11", "content-type": "image/png" },
       })
     ).pipe(Effect.andThen(refusedVerifying(grantOf(route())))),
+  ],
+  [
+    "a token whose meta the meta schema no longer takes",
+    refusedVerifying(
+      grantOf(rated(), { ...photo, meta: { rating: "4" } }),
+      "user-1",
+      redeployed
+    ),
   ],
 ] as const;
 
@@ -770,6 +779,14 @@ describe("UploadRefusedError.message", () => {
           [
             "a token S3 holds another object for",
             "conflict",
+            true,
+            [],
+            false,
+            true,
+          ],
+          [
+            "a token whose meta the meta schema no longer takes",
+            "forbidden",
             true,
             [],
             false,

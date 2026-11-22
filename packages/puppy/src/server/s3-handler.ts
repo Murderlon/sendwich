@@ -49,8 +49,8 @@ import type {
   StandardSchemaV1Issue,
 } from "./standard-schema.js";
 import { UploadRefusedError } from "./upload-refused.js";
-import type { VerifiedUpload } from "./verify.js";
-import { storedUpload, verifyUpload } from "./verify.js";
+import type { StoredObject, VerifiedUpload } from "./verify.js";
+import { storedUpload, unverified, verifyUpload } from "./verify.js";
 
 export interface S3Keys {
   readonly accessKeyId: string;
@@ -89,7 +89,7 @@ type ReadUrl = (
 ) => Promise<string>;
 
 export interface Uploaded<Meta = undefined> {
-  readonly object: VerifiedUpload;
+  readonly object: StoredObject;
   readonly owner: string;
   readonly request: Request;
   readonly url: ReadUrl;
@@ -130,13 +130,14 @@ export interface S3Handler<
   Context,
   Input = undefined,
   Data = never,
-  Meta = never,
-> extends RouteTypes<Input, Data, Meta> {
+  SentMeta = never,
+  Meta = undefined,
+> extends RouteTypes<Input, Data, SentMeta> {
   (request: Request, ...context: ContextArgument<Context>): Promise<Response>;
   readonly verify: (
     token: string,
     check: { readonly owner: string }
-  ) => Promise<VerifiedUpload>;
+  ) => Promise<VerifiedUpload<Meta>>;
   readonly url: ReadUrl;
 }
 
@@ -316,11 +317,11 @@ const issuesText = (issues: readonly RefusalIssue[]) =>
     })
     .join("; ");
 
-const parsedWith = <Output>(
+const parsedWith = <Output, Refused>(
   schema: StandardSchemaV1<unknown, Output> | undefined,
   sent: Schema.Json | undefined,
-  refusal: (issues: readonly StandardSchemaV1Issue[]) => Refusal
-): Effect.Effect<Output, Refusal> => {
+  refusal: (issues: readonly StandardSchemaV1Issue[]) => Refused
+): Effect.Effect<Output, Refused> => {
   if (schema === undefined) {
     // SAFETY: Output defaults to undefined on a route without the schema, so the route passes undefined on and drops what the browser sent.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the absent schema fixes Output to its undefined default
@@ -447,7 +448,7 @@ export const s3Handler = <
   SentMeta = never,
 >(
   options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
-): S3Handler<Context, Sent, Data, SentMeta> => {
+): S3Handler<Context, Sent, Data, SentMeta, Meta> => {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -871,7 +872,19 @@ export const s3Handler = <
     verify: (token: string, check: { readonly owner: string }) =>
       Effect.runPromise(
         verifyUpload(
-          { endpoint: bucket.endpoint, scope, secret, signingKey },
+          {
+            endpoint: bucket.endpoint,
+            meta: (sealed) =>
+              parsedWith(options.meta, sealed, () =>
+                unverified(
+                  "forbidden",
+                  "The meta in the upload token no longer matches the meta schema of this route. Upload the file again."
+                )
+              ),
+            scope,
+            secret,
+            signingKey,
+          },
           token,
           check
         ).pipe(

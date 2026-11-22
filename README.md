@@ -183,11 +183,11 @@ const upload = await attachments.verify(token, { owner: user.id });
 await db.posts.insert({ authorId: user.id, fileKey: upload.key });
 ```
 
-`verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type }` when the stored object has the size and type of the grant. Otherwise it rejects with an `UploadRefusedError`. Its `message` is safe to show the user and names no key. Its `detail` is for you: it names the key and what S3 holds. Its `code` is one of these:
+`verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type, meta }` when the stored object has the size and type of the grant. `meta` is the file's meta, parsed by the route's `meta` schema from the copy in the token as for `onUploaded`, so a form can save a caption without trusting the browser. It is `undefined` on a route without a `meta` schema. Otherwise it rejects with an `UploadRefusedError`. Its `message` is safe to show the user and names no key. Its `detail` is for you: it names the key and what S3 holds. Its `code` is one of these:
 
 | `code` | When |
 | --- | --- |
-| `forbidden` | The token is missing, edited, or sealed by another route, or it belongs to another owner. |
+| `forbidden` | The token is missing, edited, or sealed by another route, it belongs to another owner, or its meta no longer matches the route's `meta` schema. |
 | `expired` | The upload started more than 24 hours ago. |
 | `not_found` | S3 has no object at the key, so the upload has not finished. |
 | `conflict` | The object at the key has another size or type, because a later upload replaced it. |
