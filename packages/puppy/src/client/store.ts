@@ -16,7 +16,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { restrictionsOf } from "#protocol";
 import type { Restrictions } from "#protocol";
 
-import { messageOf, retrying, UploadFailure } from "./failure.js";
+import type { UploadFailure } from "./failure.js";
+import { failure, messageOf, retrying } from "./failure.js";
 import type {
   Added,
   Declared,
@@ -119,12 +120,10 @@ interface Sent<Done> {
 }
 
 const transformFailure = (file: File, cause: unknown) =>
-  new UploadFailure({
-    error: {
-      code: "transform",
-      message: `${file.name} could not be prepared for upload: ${messageOf(cause)}`,
-      retryable: false,
-    },
+  failure({
+    code: "transform",
+    detail: `The transform option of the uploader threw for ${file.name}: ${messageOf(cause)}. Fix the transform, or catch the error and return the file unchanged.`,
+    retryable: false,
   });
 
 const stoppedBy = <Done, Meta>(

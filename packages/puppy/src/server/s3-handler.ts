@@ -258,8 +258,20 @@ class Refusal extends Data.TaggedError("Refusal")<{
   readonly body: RefusalBody;
 }> {}
 
-const refuse = (status: number, code: RefusalBody["code"], message: string) =>
-  new Refusal({ body: { code, message }, status });
+const refusalMessages: Readonly<Record<RefusalBody["code"], string>> = {
+  bad_input: "The upload was refused. Check the file and try again.",
+  forbidden: "The upload was not allowed. Try again.",
+  invalid_type: "This type of file is not accepted.",
+  not_stored: "The upload did not finish. Try again.",
+  too_large: "This file is too large to upload.",
+};
+
+const refuse = (
+  status: number,
+  code: RefusalBody["code"],
+  detail: string,
+  message: string = refusalMessages[code]
+) => new Refusal({ body: { code, detail, message }, status });
 
 const badBody = (detail: string) =>
   refuse(
@@ -602,7 +614,12 @@ export const s3Handler = <
     }
 
     if ("deny" in authorization.success) {
-      return yield* refuse(403, "forbidden", authorization.success.deny);
+      return yield* refuse(
+        403,
+        "forbidden",
+        `authorize on the s3Handler route ${parsed.name} returned { deny }, so the route refused the batch. Return { owner, key } to let it upload.`,
+        authorization.success.deny
+      );
     }
 
     const { key, owner } = authorization.success;

@@ -4,11 +4,12 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import type { UploadFailure } from "./failure.js";
 import {
+  failure,
   messageOf,
   networkFailure,
   serverFailure,
-  UploadFailure,
 } from "./failure.js";
 
 export interface Reply {
@@ -170,12 +171,10 @@ const browserXhr = (): Option.Option<XhrConstructor> => {
 };
 
 const stalled = (millis: number) =>
-  new UploadFailure({
-    error: {
-      code: "timeout",
-      message: `The upload stalled: nothing moved for ${millis} ms. Check the connection and try again.`,
-      retryable: true,
-    },
+  failure({
+    code: "timeout",
+    detail: `The upload stalled: nothing moved for ${millis} ms, the timeout option. Check the connection, or raise timeout.`,
+    retryable: true,
   });
 
 const watched =

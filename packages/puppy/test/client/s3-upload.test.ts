@@ -217,7 +217,8 @@ const forbidden = (status: number, code: string, message: string) => ({
   error: {
     code: "forbidden",
     data: s3Error(code, message),
-    message: `S3 refused the upload to ${bucket}/notes/a.txt with ${status} ${code}. ${message} Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+    detail: `S3 refused the upload to ${bucket}/notes/a.txt with ${status} ${code}. ${message} Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+    message: "You are not allowed to upload this file.",
     retryable: false,
   },
   status,
@@ -230,7 +231,8 @@ const refusals = [
     error: {
       code: "forbidden",
       data: "",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 401. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 401. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+      message: "You are not allowed to upload this file.",
       retryable: false,
     },
     status: 401,
@@ -242,7 +244,8 @@ const refusals = [
     ),
     error: {
       code: "too_large",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 400 EntityTooLarge. Your proposed upload exceeds the maximum allowed size Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 400 EntityTooLarge. Your proposed upload exceeds the maximum allowed size Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
+      message: "This file is too large to upload.",
       retryable: false,
     },
     status: 400,
@@ -251,7 +254,8 @@ const refusals = [
     body: "",
     error: {
       code: "too_large",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 413. Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 413. Send a smaller file, or upload it in parts with the multipart option. One PUT to S3 takes at most 5 GB.`,
+      message: "This file is too large to upload.",
       retryable: false,
     },
     status: 413,
@@ -263,7 +267,8 @@ const refusals = [
     ),
     error: {
       code: "server",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 200 SlowDown. Please reduce your request rate. Try again later.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 200 SlowDown. Please reduce your request rate. Try again later.`,
+      message: "The upload did not go through. Try again later.",
       retryable: true,
     },
     status: 200,
@@ -279,7 +284,8 @@ const refusals = [
         "AccessDenied",
         "&quot;notes/a&amp;b&quot; is &lt;locked&gt;."
       ),
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 403 AccessDenied. "notes/a&b" is <locked>. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 403 AccessDenied. "notes/a&b" is <locked>. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
+      message: "You are not allowed to upload this file.",
       retryable: false,
     },
     status: 403,
@@ -291,7 +297,8 @@ const refusals = [
     ),
     error: {
       code: "timeout",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 400 RequestTimeout. Your socket connection to the server was not read from or written to within the timeout period. Try again.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 400 RequestTimeout. Your socket connection to the server was not read from or written to within the timeout period. Try again.`,
+      message: "The upload took too long. Try again.",
       retryable: true,
     },
     status: 400,
@@ -300,7 +307,8 @@ const refusals = [
     body: "<html>Bad Gateway</html>",
     error: {
       code: "server",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 502. Try again later.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 502. Try again later.`,
+      message: "The upload did not go through. Try again later.",
       retryable: true,
     },
     status: 502,
@@ -309,7 +317,8 @@ const refusals = [
     body: s3Error("NoSuchBucket", "The specified bucket does not exist"),
     error: {
       code: "server",
-      message: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs putObject (a PUT of the key) in an existing bucket.`,
+      detail: `S3 refused the upload to ${bucket}/notes/a.txt with 404 NoSuchBucket. The specified bucket does not exist Check that the sign option signs putObject (a PUT of the key) in an existing bucket.`,
+      message: "The upload did not go through. Try again later.",
       retryable: false,
     },
     status: 404,
@@ -357,10 +366,16 @@ describe("a refused S3 upload", () => {
         expect([
           seen.length,
           outcome.failed.map((file) => file.error.code),
-          outcome.failed[0]?.error.message.startsWith(
+          outcome.failed[0]?.error.message,
+          outcome.failed[0]?.error.detail.startsWith(
             "puppy/client cannot send a request to https://photos.example.com/notes/a.txt: "
           ),
-        ]).toStrictEqual([0, ["server"], true]);
+        ]).toStrictEqual([
+          0,
+          ["server"],
+          "The upload did not go through. Try again later.",
+          true,
+        ]);
       })
   );
 
@@ -381,7 +396,9 @@ describe("a refused S3 upload", () => {
         expect(outcome.failed.map((file) => file.error)).toStrictEqual([
           {
             code: "network",
-            message: `S3 at ${bucket}/notes/a.txt could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers the sign option returns in AllowedHeaders.`,
+            detail: `S3 at ${bucket}/notes/a.txt could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers the sign option returns in AllowedHeaders.`,
+            message:
+              "The upload could not connect. Check your connection and try again.",
             retryable: true,
           },
         ]);
@@ -392,38 +409,40 @@ describe("a refused S3 upload", () => {
 const signProblem = (detail: string) =>
   `puppy/client could not sign putObject of "notes/a.txt" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for a PUT of the key, and the headers it was signed with.`;
 
+const refusedMessage = "The upload was refused. Check the file and try again.";
+
 const keyProblem = (detail: string) =>
   `puppy/client could not name the S3 object for a.txt with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/a.txt".`;
 
 describe("s3Upload's callbacks", () => {
   it.effect.each([
     {
+      detail: signProblem("the signing backend is down"),
       key: noteKey,
-      message: signProblem("the signing backend is down"),
       sign: () => {
         throw new Error("the signing backend is down");
       },
     },
     {
-      key: noteKey,
-      message: signProblem(
+      detail: signProblem(
         "it did not return an object with an absolute url and string header values"
       ),
+      key: noteKey,
       sign: () => ({ url: "/notes/a.txt" }),
     },
     {
-      key: noteKey,
-      message: signProblem(
+      detail: signProblem(
         "a header name or value is not valid in an HTTP request"
       ),
+      key: noteKey,
       sign: () => ({
         headers: { "bad header": "x" },
         url: `${bucket}/notes/a.txt`,
       }),
     },
   ])(
-    "fails the file with server, not retryable, and sends nothing: $message",
-    ({ key, message, sign }) =>
+    "fails the file with server, not retryable, and sends nothing: $detail",
+    ({ detail, key, sign }) =>
       Effect.gen(function* uploadMisconfigured() {
         const seen = serve(() => new Response(null, { status: 200 }));
 
@@ -433,39 +452,49 @@ describe("s3Upload's callbacks", () => {
 
         expect(
           outcome.failed.map((file) => [file.attempts, file.error])
-        ).toStrictEqual([[1, { code: "server", message, retryable: false }]]);
+        ).toStrictEqual([
+          [
+            1,
+            {
+              code: "server",
+              detail,
+              message: "The upload did not go through. Try again later.",
+              retryable: false,
+            },
+          ],
+        ]);
         expect(seen).toStrictEqual([]);
       })
   );
 
   it.effect.each([
     {
+      detail: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
       key: () => "",
-      message: keyProblem(
-        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
-      ),
     },
     {
+      detail: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
       key: () => "notes/../secrets/a.txt",
-      message: keyProblem(
-        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
-      ),
     },
     {
+      detail: keyProblem(
+        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
+      ),
       key: () => "notes/\uD83D.txt",
-      message: keyProblem(
-        "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry"
-      ),
     },
     {
+      detail: keyProblem("no album"),
       key: () => {
         throw new Error("no album");
       },
-      message: keyProblem("no album"),
     },
   ])(
-    "fails the batch with server, not retryable, before signing anything: $message",
-    ({ key, message }) =>
+    "fails the batch with server, not retryable, before signing anything: $detail",
+    ({ detail, key }) =>
       Effect.gen(function* nameMisconfigured() {
         const seen = serve(() => new Response(null, { status: 200 }));
         const sign = vi.fn(presigned);
@@ -480,7 +509,12 @@ describe("s3Upload's callbacks", () => {
           sign.mock.calls,
           seen,
         ]).toStrictEqual([
-          { code: "server", message, retryable: false },
+          {
+            code: "server",
+            detail,
+            message: "The upload did not go through. Try again later.",
+            retryable: false,
+          },
           [],
           [],
           [],
@@ -504,14 +538,15 @@ describe("s3Upload's callbacks", () => {
           ]
         );
 
-        const message =
+        const detail =
           'x/a.txt and y/a.txt would both upload to the key "notes/a.txt", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
 
         expect([outcome.error, sign.mock.calls, seen]).toStrictEqual([
           {
             code: "bad_input",
-            data: { code: "bad_input", message },
-            message,
+            data: { code: "bad_input", detail, message: refusedMessage },
+            detail,
+            message: refusedMessage,
             retryable: false,
           },
           [],

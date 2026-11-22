@@ -369,7 +369,7 @@ describe("attachments", () => {
         yield* Effect.sleep("100 millis");
         expect(saves).toStrictEqual([]);
         expect(container.querySelector('li [role="alert"]')?.textContent).toBe(
-          `The upload endpoint ${location.origin}/api/upload/attachments answered 418. Check that the url, method and body options match what the endpoint expects.`
+          "The upload did not go through. Try again later."
         );
 
         yield* browser.click(

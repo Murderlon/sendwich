@@ -12,22 +12,26 @@ export type UploadError =
   | {
       readonly code: "network" | "timeout";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: true;
     }
   | {
       readonly code: "too_large" | "invalid_type" | "transform";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: false;
     }
   | {
       readonly code: "forbidden" | "bad_input";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: false;
       readonly data: unknown;
     }
   | {
       readonly code: "server";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: boolean;
     };
 

@@ -227,8 +227,9 @@ describe("resizeImage", () => {
 
       expect(failed).toEqual({
         code: "transform",
-        message:
-          "broken.jpg could not be prepared for upload: broken.jpg is not a readable image/jpeg image",
+        detail:
+          "The transform option of the uploader threw for broken.jpg: broken.jpg is not a readable image/jpeg image. Fix the transform, or catch the error and return the file unchanged.",
+        message: "This file could not be prepared for upload.",
         retryable: false,
       });
       uploader.destroy();

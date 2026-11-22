@@ -273,7 +273,8 @@ describe("s3Upload multipart", () => {
             1,
             {
               code: "server",
-              message: `S3 stored part 1 of ${s3Bucket}/videos/big.mp4, but the browser could not read its ETag header. Add ETag to ExposeHeaders in the bucket's CORS rules.`,
+              detail: `S3 stored part 1 of ${s3Bucket}/videos/big.mp4, but the browser could not read its ETag header. Add ETag to ExposeHeaders in the bucket's CORS rules.`,
+              message: "The upload did not go through. Try again later.",
               retryable: false,
             },
           ],
@@ -337,7 +338,8 @@ describe("s3Upload multipart", () => {
       body: `<?xml version="1.0" encoding="UTF-8"?>\n<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Code>InternalError</Code><Message>We encountered an internal error. Please try again.</Message></Error>`,
       error: {
         code: "server",
-        message: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200 InternalError. We encountered an internal error. Please try again. Try again later.`,
+        detail: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200 InternalError. We encountered an internal error. Please try again. Try again later.`,
+        message: "The upload did not go through. Try again later.",
         retryable: true,
       },
     },
@@ -346,7 +348,8 @@ describe("s3Upload multipart", () => {
       body: "",
       error: {
         code: "server",
-        message: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200. Check that the sign option signs completeMultipartUpload (a POST of the key with uploadId in the query) in an existing bucket.`,
+        detail: `S3 refused the upload to ${s3Bucket}/videos/big.mp4 with 200. Check that the sign option signs completeMultipartUpload (a POST of the key with uploadId in the query) in an existing bucket.`,
+        message: "The upload did not go through. Try again later.",
         retryable: false,
       },
     },
@@ -676,7 +679,8 @@ describe("s3Upload's multipart option", () => {
           failed: [
             {
               code: "server",
-              message: `puppy/client could not choose how to upload clip.mp4 with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`,
+              detail: `puppy/client could not choose how to upload clip.mp4 with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`,
+              message: "The upload did not go through. Try again later.",
               retryable: false,
             },
           ],

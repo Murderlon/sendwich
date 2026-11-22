@@ -142,14 +142,16 @@ const confirmRefusals = {
   denied: () =>
     refusal(403, {
       code: "forbidden",
-      message:
+      detail:
         "The upload grant expired. Retry the file to start the upload again.",
+      message: "The upload was not allowed. Try again.",
     }),
   gone: () =>
     refusal(409, {
       code: "not_stored",
-      message:
+      detail:
         "S3 holds no object at the key to match the upload, so the file uploads again.",
+      message: "The upload did not finish. Try again.",
     }),
 } as const satisfies Record<Failure, () => Response>;
 

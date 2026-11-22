@@ -660,7 +660,12 @@ describe("httpUpload(...).uploader", () => {
         expect([
           files.map((file) =>
             file.status === "failed"
-              ? [file.name, file.error.code, file.error.message]
+              ? [
+                  file.name,
+                  file.error.code,
+                  file.error.message,
+                  file.error.detail,
+                ]
               : file.status
           ),
           uploader
@@ -676,7 +681,8 @@ describe("httpUpload(...).uploader", () => {
             [
               "photo.png",
               "transform",
-              "photo.png could not be prepared for upload: the decoder crashed",
+              "This file could not be prepared for upload.",
+              "The transform option of the uploader threw for photo.png: the decoder crashed. Fix the transform, or catch the error and return the file unchanged.",
             ],
           ],
           [["resized.png", { name: "resized.png" }]],
@@ -966,8 +972,9 @@ describe("httpUpload(...).uploader", () => {
             attempts: 0,
             error: {
               code: "transform",
-              message:
-                "photo.jpg could not be prepared for upload: canvas is not available",
+              detail:
+                "The transform option of the uploader threw for photo.jpg: canvas is not available. Fix the transform, or catch the error and return the file unchanged.",
+              message: "This file could not be prepared for upload.",
               retryable: false,
             },
             name: "photo.jpg",
@@ -1048,8 +1055,9 @@ describe("httpUpload(...).uploader", () => {
 
         const error = {
           code: "server",
-          message:
+          detail:
             "puppy/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
+          message: "The upload did not go through. Try again later.",
           retryable: false,
         };
 
