@@ -121,6 +121,8 @@ export interface UploadResult<Result, Meta> {
 }
 
 interface BatchOptions<Meta> {
+  readonly concurrency?: number;
+  readonly retry?: { readonly attempts?: number };
   readonly meta?: (file: File) => Meta;
   readonly onProgress?: (progress: Progress) => void;
   readonly signal?: AbortSignal;

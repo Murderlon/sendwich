@@ -354,7 +354,7 @@ A failed file carries `error: { code, message, retryable }`. The backend's statu
 | 429, 5xx | `server`                                         | yes     |
 | other    | `server`                                         | no      |
 
-A lost connection is `network`, and a transform that throws is `transform`. Uploads make one attempt by default. Set `retry: { attempts: 3 }` on the uploader to retry the codes marked yes, with exponential backoff from one second.
+A lost connection is `network`, and a transform that throws is `transform`. Uploads make one attempt by default. Set `retry: { attempts: 3 }` on the uploader, or pass it to `upload(files, { retry })`, to retry the codes marked yes, with exponential backoff from one second. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
 
 ## Working on puppy
 

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { acceptList } from "#protocol";
@@ -22,6 +23,8 @@ import type {
 
 interface BatchSettings<Meta, Input> {
   readonly input?: Input;
+  readonly concurrency?: number;
+  readonly retry?: { readonly attempts?: number };
   readonly meta?: (file: File) => Meta;
   readonly onProgress?: (progress: Progress) => void;
   readonly signal?: AbortSignal;
@@ -62,17 +65,43 @@ const readerOf = <Input>(
   return () => given as Input;
 };
 
-const limits = Schema.decodeUnknownSync(
+const decodeLimits = Schema.decodeUnknownResult(
   Schema.Struct({
-    attempts: atLeastOne,
-    concurrency: atLeastOne,
-    preview: Schema.Union([
-      Schema.Boolean,
-      Schema.Struct({ size: atLeastOne }),
-    ]),
+    concurrency: Schema.optional(atLeastOne),
+    preview: Schema.optional(
+      Schema.Union([Schema.Boolean, Schema.Struct({ size: atLeastOne })])
+    ),
+    retry: Schema.optional(
+      Schema.Struct({ attempts: Schema.optional(atLeastOne) })
+    ),
     sourceAccept: Schema.optional(acceptList),
   })
 );
+
+const limits = (
+  call: "upload" | "uploader",
+  defaultAttempts: number,
+  given: Pick<
+    UploaderSettings<unknown, unknown, unknown>,
+    "concurrency" | "preview" | "retry" | "sourceAccept"
+  >
+) => {
+  const { concurrency, preview, retry, sourceAccept } = decodeLimits(
+    given
+  ).pipe(
+    Result.getOrThrowWith(
+      (issue) =>
+        new TypeError(`puppy ${call} options are not valid: ${issue.message}`)
+    )
+  );
+
+  return {
+    attempts: retry?.attempts ?? defaultAttempts,
+    concurrency: concurrency ?? 3,
+    preview: preview ?? false,
+    sourceAccept,
+  };
+};
 
 const noMeta = <Meta>(): Partial<Meta> => ({});
 
@@ -123,10 +152,16 @@ export const looseHandle = <Done, Meta, Input>({
       withSignal(
         Effect.scoped(
           Effect.gen(function* uploadOnce() {
+            const { attempts, concurrency } = limits(
+              "upload",
+              defaultAttempts,
+              batch
+            );
+
             const store = yield* openStore({
-              attempts: defaultAttempts,
+              attempts,
               autoUpload: false,
-              concurrency: 3,
+              concurrency,
               input: readerOf(batch.input),
               messages,
               metaOf: batch.meta ?? noMeta,
@@ -147,12 +182,11 @@ export const looseHandle = <Done, Meta, Input>({
       )
     ),
   uploader: (uploader: UploaderSettings<Done, Meta, Input> = {}) => {
-    const { attempts, concurrency, preview, sourceAccept } = limits({
-      attempts: uploader.retry?.attempts ?? defaultAttempts,
-      concurrency: uploader.concurrency ?? 3,
-      preview: uploader.preview ?? false,
-      sourceAccept: uploader.sourceAccept,
-    });
+    const { attempts, concurrency, preview, sourceAccept } = limits(
+      "uploader",
+      defaultAttempts,
+      uploader
+    );
 
     const store: StoreOptions<Done, Meta, Input> = {
       attempts,
