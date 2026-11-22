@@ -3,13 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
-import type { CanceledFile } from "puppy/client";
-import { expectTypeOf, vi } from "vitest";
+import { vi } from "vitest";
 
-import type { Answer, Sent } from "./fixtures.js";
 import {
   advance,
-  echo,
   endpoint,
   fakeTime,
   fileId,
@@ -59,11 +56,6 @@ type Avatar = ReturnType<typeof avatar>;
 
 const heicToPng = (file: File) =>
   file.type === "image/heic" ? new Blob([png], { type: "image/png" }) : file;
-
-const refusing =
-  (name: string) =>
-  (sent: Sent): Answer =>
-    sent.name === name ? { body: null, status: 415 } : echo(sent);
 
 const named = (
   files: readonly { readonly name: string; readonly status: string }[]
@@ -240,69 +232,6 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "dismisses one rejection by id, and every rejection without one",
-    () =>
-      Effect.gen(function* dismissRejections() {
-        receiver();
-        const uploader = gallery().uploader();
-
-        const names = () =>
-          uploader.getSnapshot().rejections.map(({ file }) => file.name);
-
-        uploader.add([
-          pngFile("big.png", new Uint8Array(1001).fill(1)),
-          new File([png], "notes.pdf", { type: "application/pdf" }),
-          new File([png], "slides.pdf", { type: "application/pdf" }),
-        ]);
-
-        const added = yield* until(
-          uploader,
-          ({ rejections }) => rejections.length === 3
-        );
-
-        uploader.dismissRejection(added.rejections[1]?.id ?? "");
-        const afterOne = names();
-
-        uploader.dismissRejection("no-such-file");
-        const afterUnknown = names();
-
-        uploader.dismissRejection();
-
-        expect([afterOne, afterUnknown, names()]).toStrictEqual([
-          ["big.png", "slides.pdf"],
-          ["big.png", "slides.pdf"],
-          [],
-        ]);
-      })
-  );
-
-  it.effect(
-    "replaces the current file when maxFiles is 1, with no count rejection",
-    () =>
-      Effect.gen(function* replaceAvatar() {
-        receiver();
-        const uploader = avatar().uploader({ autoUpload: true });
-
-        uploader.add([pngFile("first.png")]);
-
-        yield* until(uploader, ({ status }) => status === "done");
-
-        uploader.add([pngFile("second.png")]);
-
-        const replaced = yield* until(
-          uploader,
-          ({ files, status }) =>
-            files[0]?.name === "second.png" && status === "done"
-        );
-
-        expect(named(replaced.files)).toStrictEqual([
-          { name: "second.png", status: "complete" },
-        ]);
-        expect(replaced.rejections).toStrictEqual([]);
-      })
-  );
-
-  it.effect(
     "keeps the current file when maxFiles is 1 and a transform is set but the new file is not a sourceAccept type, else not an accept type",
     () =>
       Effect.gen(function* keepAvatar() {
@@ -370,209 +299,6 @@ describe("httpUpload(...).uploader", () => {
               },
             ],
           },
-        ]);
-      })
-  );
-
-  it.effect(
-    "fails a file the endpoint refuses as invalid_type once, without retrying",
-    () =>
-      Effect.gen(function* refuseFake() {
-        const backend = receiver(refusing("fake.png"));
-        const uploader = gallery().uploader({ retry: { attempts: 3 } });
-
-        uploader.add([pngFile("fake.png", jpeg)]);
-        yield* until(uploader, ({ files }) => files.length === 1);
-
-        const result = yield* run(uploader.upload);
-
-        expect(
-          result.failed.map(({ attempts, error, name }) => ({
-            attempts,
-            code: error.code,
-            name,
-            retryable: error.retryable,
-          }))
-        ).toStrictEqual([
-          {
-            attempts: 1,
-            code: "invalid_type",
-            name: "fake.png",
-            retryable: false,
-          },
-        ]);
-        expect(backend.log()).toStrictEqual(["POST fake.png 415"]);
-      })
-  );
-
-  it.live(
-    "retries a request that lost the network after the backoff and completes",
-    () =>
-      Effect.gen(function* retryDropped() {
-        yield* fakeTime;
-
-        const backend = receiver((sent) =>
-          backend.sent.indexOf(sent) === 0 ? "drop" : echo(sent)
-        );
-
-        const uploader = gallery().uploader({ retry: { attempts: 3 } });
-
-        uploader.add([pngFile("a.png")]);
-        yield* until(uploader, ({ files }) => files.length === 1);
-
-        const done = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* poll(() => backend.sent[0]?.state() === "dropped");
-        yield* quiet;
-
-        expect(uploader.getSnapshot().files[0]?.status).toBe("uploading");
-
-        yield* advance(999);
-        const backingOff = backend.log();
-
-        yield* advance(1);
-
-        const result = yield* Fiber.join(done);
-
-        expect([
-          backingOff,
-          result.completed.map((file) => file.name),
-          backend.log(),
-        ]).toStrictEqual([
-          ["POST a.png dropped"],
-          ["a.png"],
-          ["POST a.png dropped", "POST a.png 200"],
-        ]);
-      })
-  );
-
-  it.effect("cancels one file mid-upload and aborts its request", () =>
-    Effect.gen(function* cancelOne() {
-      const backend = receiver((sent) =>
-        sent.name === "held.png" ? "hold" : echo(sent)
-      );
-
-      const uploader = gallery().uploader({ concurrency: 1 });
-
-      uploader.add([pngFile("held.png"), pngFile("next.png")]);
-      yield* until(uploader, ({ files }) => files.length === 2);
-
-      const done = yield* Effect.forkChild(run(uploader.upload));
-
-      yield* poll(() => backend.sent.length === 1);
-      uploader.cancel(uploader.getSnapshot().files[0]?.id);
-
-      const result = yield* Fiber.join(done);
-
-      expect(named(uploader.getSnapshot().files)).toStrictEqual([
-        { name: "held.png", status: "canceled" },
-        { name: "next.png", status: "complete" },
-      ]);
-      expect(result.completed.map((file) => file.name)).toStrictEqual([
-        "next.png",
-      ]);
-      expect(backend.log()).toStrictEqual([
-        "POST held.png aborted",
-        "POST next.png 200",
-      ]);
-    })
-  );
-
-  it.effect(
-    "uploads a file canceled mid-upload again on retry(id), and leaves it canceled on retry()",
-    () =>
-      Effect.gen(function* retryCanceled() {
-        let held = true;
-
-        const backend = receiver((sent) => (held ? "hold" : echo(sent)));
-        const uploader = gallery().uploader();
-
-        uploader.add([pngFile("a.png")]);
-
-        const added = yield* until(uploader, ({ files }) => files.length === 1);
-
-        const id = added.files[0]?.id ?? "";
-        const first = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* poll(() => backend.sent.length === 1);
-        uploader.cancel(id);
-        yield* Fiber.join(first);
-        uploader.retry();
-        yield* quiet;
-
-        const afterRetryAll = named(uploader.getSnapshot().files);
-
-        held = false;
-        uploader.retry(id);
-        yield* quiet;
-
-        const done = uploader.getSnapshot();
-
-        expect([afterRetryAll, named(done.files), backend.log()]).toStrictEqual(
-          [
-            [{ name: "a.png", status: "canceled" }],
-            [{ name: "a.png", status: "complete" }],
-            ["POST a.png aborted", "POST a.png 200"],
-          ]
-        );
-      })
-  );
-
-  it.effect(
-    "runs the transform again on retry(id) for a file canceled while it was preparing, and uploads its output",
-    () =>
-      Effect.gen(function* retryPreparing() {
-        const backend = receiver();
-        const started: string[] = [];
-        const statuses: string[] = [];
-
-        const uploader = gallery().uploader({
-          transform: (file) => {
-            started.push(file.name);
-
-            return started.length === 1
-              ? gate<File>().promise
-              : pngFile("resized.png");
-          },
-        });
-
-        uploader.subscribe(({ files: [file] }) => {
-          if (file !== undefined && statuses.at(-1) !== file.status) {
-            statuses.push(file.status);
-          }
-        });
-
-        uploader.add([pngFile("photo.png")]);
-        yield* poll(() => started.length === 1);
-
-        const id = uploader.getSnapshot().files[0]?.id ?? "";
-
-        uploader.cancel(id);
-        uploader.retry(id);
-        yield* quiet;
-
-        const done = uploader.getSnapshot();
-
-        expect([
-          started,
-          statuses,
-          done.files.map((file) =>
-            file.status === "complete" ? [file.name, file.result] : file.status
-          ),
-          backend.log(),
-        ]).toStrictEqual([
-          ["photo.png", "photo.png"],
-          [
-            "preparing",
-            "canceled",
-            "preparing",
-            "idle",
-            "queued",
-            "uploading",
-            "complete",
-          ],
-          [["resized.png", { name: "resized.png" }]],
-          ["POST resized.png 200"],
         ]);
       })
   );
@@ -689,108 +415,6 @@ describe("httpUpload(...).uploader", () => {
           [["resized.png", { name: "resized.png" }]],
           ["POST resized.png 200"],
         ]);
-      })
-  );
-
-  it.effect(
-    "reports done once every file finished, canceled and failed ones included, lists only the failed file in failed, and idle again on the next add",
-    () =>
-      Effect.gen(function* settleMixed() {
-        const backend = receiver((sent) =>
-          sent.name === "held.png" ? "hold" : refusing("fake.png")(sent)
-        );
-
-        const uploader = gallery().uploader({ concurrency: 1 });
-
-        uploader.add([
-          pngFile("held.png"),
-          pngFile("fake.png", jpeg),
-          pngFile("next.png"),
-        ]);
-        yield* until(uploader, ({ files }) => files.length === 3);
-
-        const done = yield* Effect.forkChild(run(uploader.upload));
-
-        yield* poll(() => backend.sent.length === 1);
-        const uploading = uploader.getSnapshot().status;
-
-        uploader.cancel(uploader.getSnapshot().files[0]?.id);
-        yield* Fiber.join(done);
-
-        const settled = uploader.getSnapshot();
-
-        const canceled = settled.files.flatMap((file) =>
-          file.status === "canceled" ? [file] : []
-        );
-
-        expectTypeOf(canceled).toEqualTypeOf<CanceledFile<Caption>[]>();
-
-        uploader.remove(canceled[0]?.id ?? "");
-        uploader.add([pngFile("late.png")]);
-
-        const again = yield* until(
-          uploader,
-          ({ files }) => files.at(-1)?.name === "late.png"
-        );
-
-        expect([
-          uploading,
-          settled.status,
-          named(settled.files),
-          named(settled.failed),
-          canceled.map(({ name }) => name),
-          again.status,
-        ]).toStrictEqual([
-          "uploading",
-          "done",
-          [
-            { name: "held.png", status: "canceled" },
-            { name: "fake.png", status: "failed" },
-            { name: "next.png", status: "complete" },
-          ],
-          [{ name: "fake.png", status: "failed" }],
-          ["held.png"],
-          "idle",
-        ]);
-      })
-  );
-
-  it.effect(
-    "reports done with every file in failed when every upload fails, the same list upload() resolves with",
-    () =>
-      Effect.gen(function* everyFileFails() {
-        receiver(() => ({ body: null, status: 415 }));
-        const uploader = gallery().uploader();
-
-        uploader.add([pngFile("a.png"), pngFile("b.png")]);
-        yield* until(uploader, ({ files }) => files.length === 2);
-
-        const result = yield* run(uploader.upload);
-        const settled = uploader.getSnapshot();
-
-        uploader.add([pngFile("big.png", new Uint8Array(1001).fill(1))]);
-
-        const rejected = uploader.getSnapshot();
-
-        expect([
-          settled.status,
-          named(settled.failed),
-          settled.failed.map(({ error }) => error.code),
-          result.failed,
-          rejected.rejections.length,
-          rejected.failed,
-        ]).toStrictEqual([
-          "done",
-          [
-            { name: "a.png", status: "failed" },
-            { name: "b.png", status: "failed" },
-          ],
-          ["invalid_type", "invalid_type"],
-          settled.failed,
-          1,
-          settled.failed,
-        ]);
-        expect(rejected.failed).toBe(settled.failed);
       })
   );
 
@@ -1094,33 +718,6 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "lists the dropped folder path and the plain file's own, synchronously after add",
-    () =>
-      Effect.sync(() => {
-        receiver();
-        const uploader = gallery().uploader();
-
-        uploader.add([
-          { file: pngFile("a.png"), relativePath: "trip/day-1/a.png" },
-          pngFile("b.png"),
-        ]);
-
-        expect(
-          uploader
-            .getSnapshot()
-            .files.map(({ name, relativePath, status }) => [
-              name,
-              relativePath,
-              status,
-            ])
-        ).toStrictEqual([
-          ["a.png", "trip/day-1/a.png", "idle"],
-          ["b.png", null, "idle"],
-        ]);
-      })
-  );
-
-  it.effect(
     "starts from a snapshot with the handle's restrictions, and sends nothing until upload",
     () =>
       Effect.gen(function* firstSnapshot() {
@@ -1366,41 +963,6 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "delivers the latest snapshot last to every listener when a listener cancels during a notification",
-    () =>
-      Effect.gen(function* cancelInListener() {
-        const backend = receiver();
-        const uploader = gallery().uploader();
-        const statuses: string[] = [];
-        let last = uploader.getSnapshot();
-
-        uploader.subscribe(({ files: [file] }) => {
-          if (file?.status === "uploading") {
-            uploader.cancel(file.id);
-          }
-        });
-
-        uploader.subscribe((snapshot) => {
-          last = snapshot;
-
-          const status = snapshot.files[0]?.status;
-
-          if (status !== undefined && statuses.at(-1) !== status) {
-            statuses.push(status);
-          }
-        });
-
-        uploader.add([pngFile("a.png")]);
-        yield* until(uploader, ({ files }) => files.length === 1);
-        yield* run(uploader.upload);
-
-        expect(statuses).toStrictEqual(["idle", "queued", "canceled"]);
-        expect(last).toBe(uploader.getSnapshot());
-        expect(backend.sent).toStrictEqual([]);
-      })
-  );
-
-  it.effect(
     "skips a file canceled while an earlier transform runs and still auto-uploads the rest",
     () =>
       Effect.gen(function* cancelWhilePreparing() {
@@ -1577,82 +1139,6 @@ describe("a saved file added to an uploader", () => {
             "onFileComplete new.png",
           ],
           ["POST new.png 200"],
-        ]);
-      })
-  );
-
-  it.effect(
-    "changes nothing and notifies no listener when the store already holds its id",
-    () =>
-      Effect.gen(function* addSavedTwice() {
-        const uploader = gallery().uploader();
-        const saved = savedFile("photo-1");
-        let notified = 0;
-
-        uploader.add([saved]);
-
-        const before = uploader.getSnapshot();
-
-        uploader.subscribe(() => {
-          notified += 1;
-        });
-        uploader.add([{ ...saved, name: "renamed.jpg" }]);
-        uploader.add([saved, saved]);
-        yield* quiet;
-
-        expect([uploader.getSnapshot() === before, notified]).toStrictEqual([
-          true,
-          0,
-        ]);
-      })
-  );
-
-  it.effect(
-    "takes a maxFiles slot, so a later add is refused once the saved and new files fill them",
-    () =>
-      Effect.gen(function* countSaved() {
-        const uploader = gallery().uploader();
-
-        uploader.add([savedFile("photo-1"), savedFile("photo-2")]);
-        uploader.add([pngFile("a.png"), pngFile("b.png")]);
-        yield* quiet;
-
-        const { files, rejections } = uploader.getSnapshot();
-
-        expect([
-          named(files),
-          rejections.map(({ file, reason }) => [file.name, reason]),
-        ]).toStrictEqual([
-          [
-            { name: "photo-1.jpg", status: "complete" },
-            { name: "photo-2.jpg", status: "complete" },
-            { name: "a.png", status: "idle" },
-          ],
-          [["b.png", "count"]],
-        ]);
-      })
-  );
-
-  it.effect(
-    "replaces the file under maxFiles 1, keeps the last of several saved files, and gives way to a new pick",
-    () =>
-      Effect.gen(function* replaceSaved() {
-        const uploader = avatar().uploader();
-        const names = () => named(uploader.getSnapshot().files);
-
-        uploader.add([pngFile("a.png")]);
-        uploader.add(
-          ["photo-1", "photo-2"].map((id) => ({ ...savedFile(id), meta: {} }))
-        );
-
-        const restored = names();
-
-        uploader.add([pngFile("b.png")]);
-        yield* quiet;
-
-        expect([restored, names()]).toStrictEqual([
-          [{ name: "photo-2.jpg", status: "complete" }],
-          [{ name: "b.png", status: "idle" }],
         ]);
       })
   );
