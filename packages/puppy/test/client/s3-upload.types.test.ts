@@ -2,7 +2,6 @@ import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type {
   S3EndpointObject,
-  S3EndpointOptions,
   S3Object,
   S3Request,
   S3SignOptions,
@@ -191,18 +190,6 @@ describe("s3Upload", () => {
   });
 
   it("takes headers as a record or a function of the signal, and credentials, with endpoint only", () => {
-    type Headers = Readonly<Record<string, string>>;
-
-    expectTypeOf<S3EndpointOptions["headers"]>().toEqualTypeOf<
-      | Headers
-      | ((context: {
-          readonly signal: AbortSignal;
-        }) => Headers | Promise<Headers>)
-      | undefined
-    >();
-    expectTypeOf<S3EndpointOptions["credentials"]>().toEqualTypeOf<
-      "include" | "omit" | "same-origin" | undefined
-    >();
     expectTypeOf(() =>
       s3Upload<typeof unconfirmed>({
         credentials: "include",

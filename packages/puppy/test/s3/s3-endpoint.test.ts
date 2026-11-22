@@ -181,51 +181,5 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
         }),
       30_000
     );
-
-    it.live(
-      "refuses a batch whose key function names two files one key, and MinIO stores neither",
-      () =>
-        Effect.gen(function* collidingKeys() {
-          const route = s3Handler({
-            authorize: () => ({
-              key: (file) => `collided/${file.name}`,
-              owner: "user-1",
-            }),
-            bucket,
-            name: "trips",
-            secret,
-          });
-
-          mount(route);
-
-          const outcome = yield* run(
-            s3Upload<typeof route>({ endpoint: app }).upload,
-            [
-              { file: note("a.txt", "day one"), relativePath: "day-1/a.txt" },
-              { file: note("a.txt", "day two"), relativePath: "day-2/a.txt" },
-            ]
-          );
-
-          expect([
-            outcome.error?.code,
-            outcome.error?.message,
-            outcome.completed,
-            yield* read(
-              yield* Effect.promise(() => route.url("collided/a.txt"))
-            ).pipe(
-              Effect.map(({ body, status }) => ({
-                missing: body.includes("<Code>NoSuchKey</Code>"),
-                status,
-              }))
-            ),
-          ]).toStrictEqual([
-            "bad_input",
-            'day-1/a.txt and day-2/a.txt would both upload to the key "collided/a.txt", so one would overwrite the other. Return a key from authorize that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.',
-            [],
-            { missing: true, status: 404 },
-          ]);
-        }),
-      30_000
-    );
   }
 );

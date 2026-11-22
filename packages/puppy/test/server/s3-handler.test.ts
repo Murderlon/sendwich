@@ -1865,21 +1865,14 @@ describe("s3Handler file paths and meta", () => {
           secret,
         });
 
-        const { json } = yield* post(handler, {
-          files: [{ ...photo, meta: { rating: "4".repeat(5000) } }],
-          type: "start",
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4".repeat(5000) },
         });
-
-        const [granted] = yield* Schema.decodeUnknownEffect(startResponse)(
-          json
-        ).pipe(
-          Effect.map(({ files }) => files),
-          Effect.orDie
-        );
 
         s3Replies(pngObject);
 
-        yield* post(handler, { grant: granted.grant, type: "complete" });
+        yield* post(handler, { grant, type: "complete" });
 
         expect([
           authorize.mock.calls.map(([{ files }]) => files),
@@ -1900,23 +1893,16 @@ describe("s3Handler file paths and meta", () => {
 
         const handler = ratedRoute({ onUploaded });
 
-        const { json } = yield* post(handler, {
-          files: [{ ...photo, meta: { rating: "4" } }],
-          type: "start",
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4" },
         });
-
-        const [granted] = yield* Schema.decodeUnknownEffect(startResponse)(
-          json
-        ).pipe(
-          Effect.map(({ files }) => files),
-          Effect.orDie
-        );
 
         s3Replies(pngObject);
 
-        expect(
-          yield* post(handler, { grant: granted.grant, type: "complete" })
-        ).toStrictEqual({ json: { data: { saved: true } }, status: 200 });
+        expect(yield* post(handler, { grant, type: "complete" })).toStrictEqual(
+          { json: { data: { saved: true } }, status: 200 }
+        );
         expect(
           onUploaded.mock.calls.map(([{ meta, object }]) => [object.key, meta])
         ).toStrictEqual([["rated/4/me.png", { rating: 4 }]]);
@@ -1986,17 +1972,10 @@ describe("s3Handler file paths and meta", () => {
     "refuses complete as forbidden, without asking S3 or running onUploaded, when the grant's meta no longer matches the route's meta schema",
     () =>
       Effect.gen(function* changedSchema() {
-        const { json } = yield* post(ratedRoute(), {
-          files: [{ ...photo, meta: { rating: "4" } }],
-          type: "start",
+        const grant = yield* grantOf(ratedRoute(), {
+          ...photo,
+          meta: { rating: "4" },
         });
-
-        const [granted] = yield* Schema.decodeUnknownEffect(startResponse)(
-          json
-        ).pipe(
-          Effect.map(({ files }) => files),
-          Effect.orDie
-        );
 
         const onUploaded = vi.fn(() => ({ saved: true }));
 
@@ -2014,7 +1993,7 @@ describe("s3Handler file paths and meta", () => {
         s3Replies(pngObject);
 
         expect(
-          yield* post(redeployed, { grant: granted.grant, type: "complete" })
+          yield* post(redeployed, { grant, type: "complete" })
         ).toStrictEqual({
           json: {
             code: "forbidden",

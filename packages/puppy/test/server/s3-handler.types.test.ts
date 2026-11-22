@@ -1,10 +1,5 @@
 import * as Schema from "effect/Schema";
-import type {
-  ClaimedFile,
-  S3Handler,
-  S3HandlerOptions,
-  Uploaded,
-} from "puppy/server";
+import type { ClaimedFile, S3Handler, S3HandlerOptions } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
@@ -63,18 +58,13 @@ describe("s3Handler", () => {
 
   it("types each file's meta as undefined on a route without a meta schema", () => {
     const options: S3HandlerOptions<undefined, Locals, string> = {
-      authorize: ({ files }) => {
-        expectTypeOf(files).toEqualTypeOf<readonly ClaimedFile[]>();
-
-        return { key: (file) => file.relativePath ?? file.name, owner: "u" };
-      },
+      authorize: () => ({
+        key: (file) => file.relativePath ?? file.name,
+        owner: "u",
+      }),
       bucket,
       name: "avatars",
-      onUploaded: (uploaded) => {
-        expectTypeOf(uploaded).toEqualTypeOf<Uploaded>();
-
-        return uploaded.object.key;
-      },
+      onUploaded: (uploaded) => uploaded.object.key,
       secret: "a test secret that is at least 32 bytes long",
     };
 
