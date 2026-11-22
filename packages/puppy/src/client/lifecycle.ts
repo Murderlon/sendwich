@@ -6,7 +6,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { FileRejection, Restrictions } from "#protocol";
-import { pathInFolder } from "#protocol";
+import { pathInFolder, sizeTexts } from "#protocol";
 
 import type { Plan } from "./strategy.js";
 import type {
@@ -72,8 +72,11 @@ export const initial = <Done, Meta>(): State<Done, Meta> => ({
 export const defaultMessages: Messages = {
   count: ({ file, maxFiles }) =>
     `${file.name} was left out. This upload takes at most ${maxFiles} ${maxFiles === 1 ? "file" : "files"}.`,
-  size: ({ file, maxSize, size }) =>
-    `${file.name} is ${size} bytes, over the limit of ${maxSize} bytes.`,
+  size: ({ file, maxSize, size }) => {
+    const [sizeText, limitText] = sizeTexts(size, maxSize);
+
+    return `${file.name} is ${sizeText}. The limit is ${limitText}.`;
+  },
   type: ({ accept, file }) =>
     `${file.name} is not an accepted type. Accepted types: ${accept.join(", ")}.`,
 };

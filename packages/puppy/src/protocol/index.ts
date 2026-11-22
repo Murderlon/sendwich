@@ -31,6 +31,7 @@ export {
   mediaTypeOf,
   restrictionsOf,
   sizeBytes,
+  sizeTexts,
 } from "./restrictions.js";
 
 export type {

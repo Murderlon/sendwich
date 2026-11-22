@@ -356,7 +356,24 @@ describe("s3Handler start", () => {
       json: {
         code: "too_large",
         detail:
-          "huge.png is 1000001 bytes, over the limit of 1000000 bytes. Upload a smaller file.",
+          "huge.png is 1,000,001 bytes, over the limit of 1,000,000 bytes. Upload a smaller file.",
+        message: "This file is too large to upload.",
+      },
+      name: "a file over maxSize by a byte",
+    },
+    {
+      files: [
+        {
+          name: "huge.png",
+          relativePath: null,
+          size: 2_500_000,
+          type: "image/png",
+        },
+      ] as const,
+      json: {
+        code: "too_large",
+        detail:
+          "huge.png is 2.5 MB, over the limit of 1 MB. Upload a smaller file.",
         message: "This file is too large to upload.",
       },
       name: "a file over maxSize",

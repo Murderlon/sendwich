@@ -37,6 +37,7 @@ import {
   restrictionsOf,
   signRequest,
   sizeBytes,
+  sizeTexts,
   startRequest,
 } from "#protocol";
 
@@ -342,6 +343,16 @@ const jsonBytes = (value: Schema.Json | undefined) =>
     ? 0
     : new TextEncoder().encode(JSON.stringify(value)).length;
 
+const overLimit = (file: FileClaim, maxSize: number) => {
+  const [size, limit] = sizeTexts(file.size, maxSize);
+
+  return refuse(
+    400,
+    "too_large",
+    `${file.name} is ${size}, over the limit of ${limit}. Upload a smaller file.`
+  );
+};
+
 const checkFiles = (
   restrictions: Restrictions,
   files: readonly FileClaim[]
@@ -377,11 +388,7 @@ const checkFiles = (
               "invalid_type",
               `${file.name} has ${file.type === "" ? "no valid media type" : `the type "${file.type}"`}, and this route accepts ${restrictions.accept.join(", ")}. Upload a file of an accepted type.`
             )
-          : refuse(
-              400,
-              "too_large",
-              `${file.name} is ${file.size} bytes, over the limit of ${checked.failure.maxSize} bytes. Upload a smaller file.`
-            )
+          : overLimit(file, checked.failure.maxSize)
       );
     }
   }

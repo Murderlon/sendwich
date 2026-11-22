@@ -89,7 +89,7 @@ describe("httpUpload(...).upload", () => {
               file: big,
               id: fileId,
               maxSize: 1000,
-              message: "big.png is 1001 bytes, over the limit of 1000 bytes.",
+              message: "big.png is 1,001 bytes. The limit is 1,000 bytes.",
               reason: "size",
               size: 1001,
             },
