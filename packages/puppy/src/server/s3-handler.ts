@@ -520,7 +520,7 @@ export const s3Handler = <
     const label = labelOf(file);
     const bytes = jsonBytes(meta);
 
-    if (options.meta !== undefined && bytes > maxMetaBytes) {
+    if (bytes > maxMetaBytes) {
       return yield* refuse(
         400,
         "bad_input",
@@ -574,8 +574,7 @@ export const s3Handler = <
         file.type !== "" && restrictions.acceptsType(file.type)
           ? file.type
           : contentTypeOf(""),
-      ...(options.meta !== undefined &&
-        file.meta !== undefined && { meta: file.meta }),
+      ...(file.meta !== undefined && { meta: file.meta }),
     };
 
     return {
@@ -590,8 +589,9 @@ export const s3Handler = <
     request: Request,
     context: Context
   ) {
-    const files = message.files.map((file): Claim => ({
+    const files = message.files.map(({ meta, ...file }): Claim => ({
       ...file,
+      ...(options.meta !== undefined && meta !== undefined && { meta }),
       type: Option.getOrElse(mediaTypeOf(file.type), () => ""),
     }));
 
