@@ -31,6 +31,7 @@ export const TicketAttachments = ({
             <input
               aria-label={`Caption for ${file.name}`}
               value={file.meta.caption ?? ""}
+              disabled={file.status === "queued" || file.status === "uploading"}
               onChange={(event) => {
                 uploader.setMeta(file.id, { caption: event.target.value });
               }}

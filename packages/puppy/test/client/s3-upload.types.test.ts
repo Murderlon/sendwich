@@ -7,6 +7,7 @@ import type {
   S3EndpointObject,
   S3Object,
   S3RouteMeta,
+  SavedFile,
   UploadHandle,
 } from "puppy/client";
 import { s3Handler } from "puppy/server";
@@ -175,6 +176,24 @@ describe("s3Upload", () => {
     expectTypeOf<S3RouteMeta<typeof captioned>>().toEqualTypeOf<{
       readonly caption: string;
     }>();
+  });
+
+  it("puts back a saved file from its id, name, size, type and result, with a null token for a file the app stored earlier", () => {
+    const saved = {
+      id: "albums/a.png",
+      name: "a.png",
+      result: { key: "albums/a.png", token: null },
+      size: 12,
+      type: "image/png",
+    };
+
+    expectTypeOf<S3EndpointObject["token"]>().toEqualTypeOf<string | null>();
+    expectTypeOf(
+      s3Upload<typeof rated>({ endpoint: "/api/uploads/album" }).uploader
+    ).toBeCallableWith({ files: [saved, { ...saved, meta: { rating: "5" } }] });
+    expectTypeOf<
+      CompletedFile<S3EndpointObject, { readonly rating: string }>
+    >().toExtend<SavedFile<S3EndpointObject, { readonly rating: string }>>();
   });
 
   it("takes any meta through a route whose meta schema accepts unknown or any", () => {

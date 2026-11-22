@@ -15,12 +15,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { restrictionsOf } from "#protocol";
-import type { Restrictions } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, retrying, serverFailure } from "./failure.js";
 import type {
   Added,
+  Admission,
   Declared,
   Incoming,
   Snapshot,
@@ -33,6 +33,8 @@ import {
   addedOf,
   admit,
   asFile,
+  awaitUpload,
+  backedOff,
   cancel,
   complete,
   dismissRejection,
@@ -52,8 +54,10 @@ import {
   reprepare,
   reset,
   sameView,
+  screen,
   setMeta,
   snapshotOf,
+  stopAwaiting,
   unqueue,
 } from "./lifecycle.js";
 import { randomKey } from "./shared.js";
@@ -62,6 +66,7 @@ import type {
   CompletedFile,
   Messages,
   PreviewOption,
+  SavedFile,
   Transform,
   UploadResult,
   Uploader,
@@ -76,7 +81,9 @@ export interface StoreOptions<Done, Meta, Input> {
   readonly attempts: number;
   readonly transforms: readonly Transform[];
   readonly preview?: PreviewOption | undefined;
-  readonly sourceAccept?: readonly string[] | undefined;
+  readonly source?:
+    | { readonly accept?: readonly string[]; readonly maxSize?: number }
+    | undefined;
   readonly metaOf: (file: File) => Partial<Meta>;
   readonly onBeforeAdd?: ((file: File) => File | false) | undefined;
   readonly onBeforeUpload?:
@@ -89,7 +96,7 @@ export interface StoreOptions<Done, Meta, Input> {
   readonly onFileComplete?:
     | ((file: CompletedFile<Done, Meta>) => void)
     | undefined;
-  readonly files?: readonly CompletedFile<Done, Meta>[] | undefined;
+  readonly files?: readonly SavedFile<Done, Meta>[] | undefined;
 }
 
 class HookFailure extends Data.TaggedError("HookFailure")<{
@@ -119,11 +126,6 @@ interface Change<Done, Meta> {
 interface Previewing {
   readonly id: string;
   readonly file: File;
-}
-
-interface Sent<Done> {
-  readonly outcome: Result.Result<Done, UploadFailure>;
-  readonly tries: number;
 }
 
 const transformFailure = (file: File, cause: unknown) =>
@@ -226,12 +228,20 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const loaded = new Map<string, number>();
   const start = initial<Done, Meta>();
 
-  const accept = options.sourceAccept ?? restrictions.accept;
+  const accept = options.source?.accept ?? restrictions.accept;
 
-  const admission: Restrictions =
-    options.transforms.length === 0
-      ? restrictions
-      : { ...restrictionsOf({ accept }), maxFiles: restrictions.maxFiles };
+  const sourceRules = restrictionsOf({ ...options.source, accept });
+
+  const admission: Admission = {
+    bound: options.autoUpload,
+    checks:
+      options.transforms.length === 0
+        ? [sourceRules, restrictions]
+        : [sourceRules],
+    maxFiles: restrictions.maxFiles,
+    messages: options.messages,
+    status: options.transforms.length === 0 ? "idle" : "preparing",
+  };
 
   const declared: Declared = { accept, maxFiles: restrictions.maxFiles };
 
@@ -392,33 +402,46 @@ export const openStore = Effect.fnUntraced(function* openStore<
   );
 
   const runPlan = ({ id, plan }: Started<Done>) =>
-    Effect.gen(function* runFilePlan() {
-      const attempts = yield* Ref.make(0);
-
-      const outcome = yield* Ref.update(attempts, (count) => count + 1).pipe(
-        Effect.andThen(
-          plan.run((bytes) => {
-            loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
+    plan
+      .run((bytes) => {
+        loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
+      })
+      .pipe(
+        Effect.result,
+        Effect.tap(() =>
+          Effect.sync(() => {
+            loaded.delete(id);
           })
-        ),
-        Effect.retry(retries),
-        Effect.result
+        )
       );
 
-      loaded.delete(id);
+  const wakeWhenDue = (id: string) =>
+    Effect.gen(function* scheduleWake() {
+      const now = yield* Clock.currentTimeMillis;
 
-      const sent: Sent<Done> = {
-        outcome,
-        tries: yield* Ref.get(attempts),
-      };
+      const due =
+        current().state.files.find(
+          ({ view }) => view.id === id && view.status === "queued"
+        )?.due ?? 0;
 
-      return sent;
+      if (due > 0) {
+        yield* FiberSet.run(
+          tasks,
+          Effect.sleep(Math.max(0, due - now)).pipe(
+            Effect.andThen(commit((state) => backedOff(state, id, due)))
+          )
+        );
+      }
     });
 
-  const settle = (id: string, { outcome, tries }: Sent<Done>) =>
+  const settle = (id: string, outcome: Result.Result<Done, UploadFailure>) =>
     Result.match(outcome, {
       onFailure: ({ error }) =>
-        commit((state) => fail(state, id, error, tries), id),
+        commit(
+          (state, now) =>
+            fail(state, id, error, { attempts: options.attempts, now }),
+          id
+        ).pipe(Effect.andThen(wakeWhenDue(id))),
       onSuccess: (done) =>
         commit((state) => complete(state, id, done), id).pipe(
           Effect.flatMap((before) =>
@@ -486,7 +509,11 @@ export const openStore = Effect.fnUntraced(function* openStore<
     transformed(source).pipe(
       Effect.matchEffect({
         onFailure: ({ error }) =>
-          commit((state) => fail(state, id, error, 0), id),
+          commit(
+            (state, now) =>
+              fail(state, id, error, { attempts: options.attempts, now }),
+            id
+          ),
         onSuccess: (file) =>
           commit(
             (state) =>
@@ -651,48 +678,42 @@ export const openStore = Effect.fnUntraced(function* openStore<
         added.kind === "saved" ? [added.view] : []
       );
 
-      const picked = yield* Effect.sync(() =>
-        files.flatMap((added) => {
-          if (added.kind === "saved") {
-            return [];
-          }
-
-          const kept = options.onBeforeAdd?.(added.file) ?? added.file;
-
-          return kept === false
-            ? []
-            : [
-                {
-                  file: kept,
-                  meta: options.metaOf(kept),
-                  relativePath: added.relativePath,
-                },
-              ];
-        })
+      const keyed = yield* Effect.all(
+        files.flatMap((added) =>
+          added.kind === "local"
+            ? [
+                randomKey.pipe(
+                  Effect.map((key) => ({ ...added, id: `file-${key}` }))
+                ),
+              ]
+            : []
+        )
       );
 
-      const incoming = yield* Effect.all(
-        picked.map(({ file, meta, relativePath }) =>
-          randomKey.pipe(
-            Effect.map((key): Incoming<Meta> => ({
-              file,
-              id: `file-${key}`,
-              meta,
-              relativePath,
-            }))
-          )
+      const [fresh, duplicates] = screen(current().state, keyed);
+
+      const incoming = yield* Effect.sync(() =>
+        fresh.flatMap(
+          ({ file, id, picked, relativePath }): Incoming<Meta>[] => {
+            const kept = options.onBeforeAdd?.(file) ?? file;
+
+            return kept === false
+              ? []
+              : [
+                  {
+                    file: kept,
+                    id,
+                    meta: options.metaOf(kept),
+                    picked,
+                    relativePath,
+                  },
+                ];
+          }
         )
       );
 
       yield* commit((state) =>
-        admit(
-          state,
-          admission,
-          options.messages,
-          incoming,
-          saved,
-          options.transforms.length === 0 ? "idle" : "preparing"
-        )
+        admit(state, admission, incoming, saved, duplicates)
       );
 
       return new Set(incoming.map(({ id }) => id));
@@ -742,20 +763,31 @@ export const openStore = Effect.fnUntraced(function* openStore<
       }
     });
 
+  const queueWaiting = waitFor(
+    ({ state }) => !state.files.some(({ view }) => view.status === "preparing")
+  ).pipe(
+    Effect.andThen(() => {
+      const waiting = new Set(
+        current().snapshot.files.flatMap((view) =>
+          view.status === "idle" || view.status === "failed" ? [view.id] : []
+        )
+      );
+
+      return waiting.size === 0
+        ? Effect.succeedNone
+        : startBatch(waiting, ["idle", "failed"]).pipe(Effect.map(Option.some));
+    })
+  );
+
   const upload = Effect.gen(function* uploadAll() {
-    yield* waitFor(
-      ({ state }) =>
-        !state.files.some(({ view }) => view.status === "preparing")
+    const started = yield* Effect.acquireUseRelease(
+      commit(awaitUpload),
+      () => queueWaiting,
+      () => commit(stopAwaiting)
     );
 
-    const waiting = new Set(
-      current().snapshot.files.flatMap((view) =>
-        view.status === "idle" || view.status === "failed" ? [view.id] : []
-      )
-    );
-
-    if (waiting.size > 0) {
-      yield* Fiber.join(yield* startBatch(waiting, ["idle", "failed"]));
+    if (Option.isSome(started)) {
+      yield* Fiber.join(started.value);
     }
 
     const { snapshot } = yield* waitFor(
@@ -802,6 +834,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
     outcome: () => outcomeOf(current().snapshot),
     retry,
     snapshot: () => current().snapshot,
+    sources: () =>
+      new Map(
+        localViews(current().state).map(({ file, view }) => [view.id, file])
+      ),
     upload,
   };
 });

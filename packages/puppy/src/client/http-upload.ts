@@ -44,7 +44,7 @@ const decodeOptions = Schema.decodeUnknownResult(
     field: Schema.optionalKey(Schema.NonEmptyString),
     fields: Schema.optionalKey(hook),
     method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
-    url: Schema.NonEmptyString,
+    url: Schema.Union([Schema.NonEmptyString, hook]),
   }).check(
     Schema.makeFilter(
       (options) =>
@@ -67,6 +67,16 @@ const recordFrom = <Meta, Input>(
 const fieldsProblem = (detail: string) =>
   serverFailure(
     `puppy/client could not build the form fields from the fields option of httpUpload: ${detail}. Return an object of field names to string values.`
+  );
+
+const urlProblem = (detail: string) =>
+  serverFailure(
+    `puppy/client could not get the upload url from the url option of httpUpload: ${detail}. Return the url to send the file to, such as "/api/photos/" plus the file's name.`
+  );
+
+const unresolved = (url: string) => () =>
+  serverFailure(
+    `puppy/client cannot resolve the url "${url}" of httpUpload. Outside the browser, pass an absolute url such as "https://api.example.com/photos".`
   );
 
 const headersProblem = (detail: string) =>
@@ -277,7 +287,18 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
       )
     );
 
-  const planOf = (prepared: PreparedFile<Meta>, input: Input, url: URL) =>
+  const { url: urlOption } = options;
+
+  const urlFor = (context: Context<Meta, Input>) =>
+    (Predicate.isFunction(urlOption)
+      ? called((signal) => urlOption({ ...context, signal }), urlProblem, [
+          Schema.NonEmptyString,
+          "it did not return a non-empty string",
+        ])
+      : Effect.succeed(urlOption)
+    ).pipe(Effect.flatMap((url) => resolveUrl(url, unresolved(url))));
+
+  const planOf = (prepared: PreparedFile<Meta>, input: Input) =>
     Effect.gen(function* planFile() {
       const { file, meta, relativePath } = prepared;
 
@@ -289,19 +310,21 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
         relativePath,
       };
 
-      const body = raw
-        ? file
-        : formOf(
-            parsed.field ?? "file",
-            options.fields === undefined
-              ? {}
-              : yield* recordFrom(options.fields, context, fieldsProblem),
-            file
-          );
-
       const plan: Plan<Result> = {
         run: (onLoaded) =>
           Effect.gen(function* send() {
+            const url = yield* urlFor(context);
+
+            const body = raw
+              ? file
+              : formOf(
+                  parsed.field ?? "file",
+                  options.fields === undefined
+                    ? {}
+                    : yield* recordFrom(options.fields, context, fieldsProblem),
+                  file
+                );
+
             const reply = yield* transport({
               body,
               credentials: parsed.credentials ?? "same-origin",
@@ -337,14 +360,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
 
   const strategy: Strategy<Result, Meta, Input> = {
     prepare: ({ files, input }) =>
-      resolveUrl(options.url, () =>
-        serverFailure(
-          `puppy/client cannot resolve the url "${options.url}" of httpUpload. Outside the browser, pass an absolute url such as "https://api.example.com/photos".`
-        )
-      ).pipe(
-        Effect.flatMap((url) =>
-          Effect.all(files.map((prepared) => planOf(prepared, input, url)))
-        ),
+      Effect.all(files.map((prepared) => planOf(prepared, input))).pipe(
         Effect.map((plans) => new Map(plans))
       ),
     restrictions: restrictionsOf(parsed),

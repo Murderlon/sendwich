@@ -189,6 +189,43 @@ it.live(
 );
 
 it.live(
+  "fetches credentials without an expiration once and signs with them however much time passes",
+  () =>
+    Effect.gen(function* staticCredentials() {
+      yield* fakeTime;
+      vi.setSystemTime(1_369_353_600_000);
+
+      const fetchCredentials = vi.fn((): S3Credentials => ({
+        accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+        secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      }));
+
+      const sign = signWithCredentials({
+        ...options,
+        credentials: fetchCredentials,
+      });
+
+      const first = new URL((yield* run(sign, put)).url);
+
+      vi.setSystemTime(1_369_353_600_000 + 400 * 24 * 3_600_000);
+
+      const later = new URL((yield* run(sign, put)).url);
+
+      expect([
+        fetchCredentials.mock.calls.length,
+        first.searchParams.get("X-Amz-Credential"),
+        first.searchParams.has("X-Amz-Security-Token"),
+        later.searchParams.get("X-Amz-Date"),
+      ]).toStrictEqual([
+        1,
+        "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
+        false,
+        "20140628T000000Z",
+      ]);
+    })
+);
+
+it.live(
   "rejects malformed and expired credentials with actionable messages",
   () =>
     Effect.gen(function* invalidCredentials() {
@@ -198,18 +235,18 @@ it.live(
       for (const answer of [
         { ...credentials, accessKeyId: "" },
         { ...credentials, expiration: "not a date" },
-        { accessKeyId: "key", secretAccessKey: "secret" },
+        { accessKeyId: "key" },
       ]) {
         const sign = signWithCredentials({
           ...options,
-          // @ts-expect-error -- credentials are untrusted at the JavaScript boundary and may omit expiration
+          // @ts-expect-error -- credentials are untrusted at the JavaScript boundary and may omit the secret
           credentials: () => answer,
         });
 
         yield* run(() =>
           expect(sign(put)).rejects.toHaveProperty(
             "message",
-            "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration } with non-empty strings and an ISO 8601 expiration."
+            "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration? } with non-empty strings, and expiration as an ISO 8601 date when the credentials expire."
           )
         );
       }

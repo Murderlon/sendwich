@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type { FileRejection, Restrictions } from "#protocol";
 import { pathInFolder, sizeTexts } from "#protocol";
 
+import { backoffMillis } from "./failure.js";
 import type { Plan } from "./strategy.js";
 import type {
   CompletedFile,
@@ -16,6 +17,7 @@ import type {
   Progress,
   Rejection,
   DroppedFile,
+  SavedFile,
   UploadError,
   UploadFile,
   UploaderSnapshot,
@@ -35,13 +37,18 @@ export interface Tracked<Done, Meta> {
   readonly view: View<Done, Meta>;
   readonly source: Source;
   readonly transformed: boolean;
+  readonly bound: boolean;
+  readonly picked: string | null;
   readonly plan: Plan<Done> | null;
   readonly started: number;
+  readonly attempts: number;
+  readonly due: number;
 }
 
 export interface State<Done, Meta> {
   readonly files: readonly Tracked<Done, Meta>[];
   readonly rejections: readonly Rejection[];
+  readonly awaiting: number;
 }
 
 export interface Picked {
@@ -57,6 +64,7 @@ export type Added<Done, Meta> =
 export interface Incoming<Meta> extends Omit<Picked, "kind"> {
   readonly id: string;
   readonly meta: Partial<Meta>;
+  readonly picked: string;
 }
 
 export interface Started<Done> {
@@ -65,6 +73,7 @@ export interface Started<Done> {
 }
 
 export const initial = <Done, Meta>(): State<Done, Meta> => ({
+  awaiting: 0,
   files: [],
   rejections: [],
 });
@@ -72,6 +81,7 @@ export const initial = <Done, Meta>(): State<Done, Meta> => ({
 export const defaultMessages: Messages = {
   count: ({ file, maxFiles }) =>
     `${file.name} was left out. This upload takes at most ${maxFiles} ${maxFiles === 1 ? "file" : "files"}.`,
+  duplicate: ({ file }) => `${file.name} is already in the list.`,
   size: ({ file, maxSize, size }) => {
     const [sizeText, limitText] = sizeTexts(size, maxSize);
 
@@ -81,21 +91,12 @@ export const defaultMessages: Messages = {
     `${file.name} is not an accepted type. Accepted types: ${accept.join(", ")}.`,
 };
 
-const active: ReadonlySet<Status> = new Set([
-  "preparing",
-  "queued",
-  "uploading",
-]);
-
-const isActive = <Done, Meta>(view: View<Done, Meta>) =>
-  active.has(view.status);
-
 const decodePath = Schema.decodeOption(pathInFolder);
 
 const pathOf = (path: string) => Option.getOrNull(decodePath(path));
 
 export const addedOf = <Done, Meta>(
-  entry: File | DroppedFile | CompletedFile<Done, Meta>
+  entry: File | DroppedFile | SavedFile<Done, Meta>
 ): Added<Done, Meta> => {
   if ("arrayBuffer" in entry) {
     return {
@@ -109,7 +110,7 @@ export const addedOf = <Done, Meta>(
     };
   }
 
-  if ("file" in entry) {
+  if (!("result" in entry)) {
     return {
       file: entry.file,
       kind: "local",
@@ -117,7 +118,8 @@ export const addedOf = <Done, Meta>(
     };
   }
 
-  const { id, meta, name, preview, relativePath, result, size, type } = entry;
+  const { id, meta = {}, name, preview = null, result, size, type } = entry;
+  const { relativePath = null } = entry;
 
   return {
     kind: "saved",
@@ -133,6 +135,32 @@ export const addedOf = <Done, Meta>(
       type,
     },
   };
+};
+
+const fingerprintOf = ({ file, relativePath }: Picked) =>
+  JSON.stringify([file.name, file.size, file.lastModified, relativePath]);
+
+export const screen = <Done, Meta, Entry extends Picked>(
+  state: State<Done, Meta>,
+  picks: readonly Entry[]
+) => {
+  const present = new Set(
+    state.files.flatMap(({ picked, view }) =>
+      picked === null || view.status === "canceled" ? [] : [picked]
+    )
+  );
+
+  return Array.partition(picks, (pick) => {
+    const picked = fingerprintOf(pick);
+
+    if (present.has(picked)) {
+      return Result.fail(pick);
+    }
+
+    present.add(picked);
+
+    return Result.succeed({ ...pick, picked });
+  });
 };
 
 export const localViews = <Done, Meta>(state: State<Done, Meta>) =>
@@ -174,7 +202,7 @@ const baseOf = <Done, Meta>({
 });
 
 const rejectionOf = (
-  restrictions: Restrictions,
+  { accept }: Restrictions,
   messages: Messages,
   { file, id }: Pick<Incoming<unknown>, "file" | "id">,
   rejection: FileRejection
@@ -192,7 +220,7 @@ const rejectionOf = (
   }
 
   const type = {
-    accept: restrictions.accept,
+    accept,
     file,
     id,
     reason: "type" as const,
@@ -200,6 +228,32 @@ const rejectionOf = (
 
   return { ...type, message: messages.type(type) };
 };
+
+const checked = (
+  checks: readonly Restrictions[],
+  messages: Messages,
+  entry: Pick<Incoming<unknown>, "file" | "id">
+): Result.Result<void, Rejection> => {
+  for (const restrictions of checks) {
+    const result = restrictions.check(entry.file);
+
+    if (Result.isFailure(result)) {
+      return Result.fail(
+        rejectionOf(restrictions, messages, entry, result.failure)
+      );
+    }
+  }
+
+  return Result.void;
+};
+
+export interface Admission {
+  readonly checks: readonly Restrictions[];
+  readonly maxFiles: number | null;
+  readonly messages: Messages;
+  readonly status: "idle" | "preparing";
+  readonly bound: boolean;
+}
 
 const edit = <Done, Meta>(
   state: State<Done, Meta>,
@@ -224,30 +278,35 @@ const moveTo =
   (status: "idle" | "preparing" | "queued" | "canceled") =>
   <Done, Meta>(tracked: Tracked<Done, Meta>): Tracked<Done, Meta> => ({
     ...tracked,
+    attempts: 0,
+    bound: false,
+    due: 0,
     plan: null,
     view: { ...baseOf(tracked.view), status },
   });
 
 export const admit = <Done, Meta>(
   state: State<Done, Meta>,
-  restrictions: Restrictions,
-  messages: Messages,
+  { bound, checks, messages, status, ...admission }: Admission,
   incoming: readonly Incoming<Meta>[],
   saved: readonly CompletedFile<Done, Meta>[],
-  status: "idle" | "preparing"
+  duplicates: readonly Pick<Incoming<Meta>, "file" | "id">[]
 ): State<Done, Meta> => {
   const fresh = unseen(state, saved);
 
-  if (incoming.length === 0 && saved.length > 0 && fresh.length === 0) {
+  if (
+    incoming.length === 0 &&
+    duplicates.length === 0 &&
+    saved.length > 0 &&
+    fresh.length === 0
+  ) {
     return state;
   }
 
-  const maxFiles = restrictions.maxFiles ?? Number.POSITIVE_INFINITY;
+  const maxFiles = admission.maxFiles ?? Number.POSITIVE_INFINITY;
 
   const [passed, refused] = Array.partition(incoming, (entry) =>
-    Result.mapError(restrictions.check(entry.file), (rejection) =>
-      rejectionOf(restrictions, messages, entry, rejection)
-    ).pipe(Result.map(() => entry))
+    checked(checks, messages, entry).pipe(Result.map(() => entry))
   );
 
   const slots =
@@ -277,6 +336,10 @@ export const admit = <Done, Meta>(
     files: [
       ...(replace ? [] : state.files),
       ...restored.map((view): Tracked<Done, Meta> => ({
+        attempts: 0,
+        bound: false,
+        due: 0,
+        picked: null,
         plan: null,
         source: { kind: "saved" },
         started: 0,
@@ -284,7 +347,11 @@ export const admit = <Done, Meta>(
         view,
       })),
       ...accepted.map(
-        ({ file, id, meta, relativePath }): Tracked<Done, Meta> => ({
+        ({ file, id, meta, picked, relativePath }): Tracked<Done, Meta> => ({
+          attempts: 0,
+          bound,
+          due: 0,
+          picked,
           plan: null,
           source: { file, kind: "local" },
           started: 0,
@@ -302,7 +369,15 @@ export const admit = <Done, Meta>(
         })
       ),
     ],
-    rejections: [...refused, ...overflow],
+    rejections: [
+      ...duplicates.map(({ file, id }): Rejection => {
+        const duplicate = { file, id, reason: "duplicate" as const };
+
+        return { ...duplicate, message: messages.duplicate(duplicate) };
+      }),
+      ...refused,
+      ...overflow,
+    ],
   };
 };
 
@@ -318,14 +393,11 @@ export const prepared = <Done, Meta>(
     {
       onNone: () => state,
       onSome: (target) =>
-        Result.match(restrictions.check(file), {
+        Result.match(checked([restrictions], messages, { file, id }), {
           onFailure: (rejection) => ({
             ...state,
             files: state.files.filter((tracked) => tracked !== target),
-            rejections: [
-              ...state.rejections,
-              rejectionOf(restrictions, messages, { file, id }, rejection),
-            ],
+            rejections: [...state.rejections, rejection],
           }),
           onSuccess: () =>
             edit(
@@ -426,7 +498,10 @@ export const pump = <Done, Meta>(
 
   const starting = new Set(
     state.files
-      .filter(({ plan, view }) => view.status === "queued" && plan !== null)
+      .filter(
+        ({ due, plan, view }) =>
+          view.status === "queued" && plan !== null && due === 0
+      )
       .slice(0, Math.max(0, concurrency - uploading))
   );
 
@@ -436,6 +511,7 @@ export const pump = <Done, Meta>(
       (tracked) => starting.has(tracked),
       (tracked) => ({
         ...tracked,
+        attempts: tracked.attempts + 1,
         started: now,
         view: {
           ...baseOf(tracked.view),
@@ -489,13 +565,40 @@ export const fail = <Done, Meta>(
   state: State<Done, Meta>,
   id: string,
   error: UploadError,
-  attempts: number
+  { attempts, now }: { readonly attempts: number; readonly now: number }
 ): State<Done, Meta> =>
-  edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) => ({
-    ...tracked,
-    plan: null,
-    view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
-  }));
+  edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) =>
+    tracked.view.status === "uploading" &&
+    error.retryable &&
+    tracked.attempts < attempts
+      ? {
+          ...tracked,
+          due: now + backoffMillis(tracked.attempts),
+          view: { ...baseOf(tracked.view), status: "queued" },
+        }
+      : {
+          ...tracked,
+          plan: null,
+          view: {
+            ...baseOf(tracked.view),
+            attempts: tracked.attempts,
+            error,
+            status: "failed",
+          },
+        }
+  );
+
+export const backedOff = <Done, Meta>(
+  state: State<Done, Meta>,
+  id: string,
+  due: number
+): State<Done, Meta> =>
+  edit(
+    state,
+    (tracked) =>
+      among(new Set([id]), ["queued"])(tracked) && tracked.due === due,
+    (tracked) => ({ ...tracked, due: 0 })
+  );
 
 export const reprepare = <Done, Meta>(
   state: State<Done, Meta>,
@@ -506,8 +609,16 @@ export const reprepare = <Done, Meta>(
     (tracked) =>
       among(new Set([id]), ["canceled", "failed"])(tracked) &&
       !tracked.transformed,
-    moveTo("preparing")
+    (tracked) => ({ ...moveTo("preparing")(tracked), bound: true })
   );
+
+export const awaitUpload = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => ({ ...state, awaiting: state.awaiting + 1 });
+
+export const stopAwaiting = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => ({ ...state, awaiting: state.awaiting - 1 });
 
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
@@ -560,7 +671,8 @@ export const setMeta = <Done, Meta>(
 ): State<Done, Meta> =>
   edit(
     state,
-    ({ view }) => view.id === id,
+    ({ view }) =>
+      view.id === id && view.status !== "queued" && view.status !== "uploading",
     (tracked) => ({
       ...tracked,
       view: { ...tracked.view, meta: { ...tracked.view.meta, ...meta } },
@@ -584,7 +696,9 @@ export const dismissRejection = <Done, Meta>(
 export const reset = <Done, Meta>(
   state: State<Done, Meta>
 ): State<Done, Meta> =>
-  state.files.length === 0 && state.rejections.length === 0 ? state : initial();
+  state.files.length === 0 && state.rejections.length === 0
+    ? state
+    : { ...initial(), awaiting: state.awaiting };
 
 interface Share {
   readonly loaded: number;
@@ -647,20 +761,34 @@ const sameProgress = (left: Progress, right: Progress) =>
   left.bytesPerSecond === right.bytesPerSecond &&
   left.eta === right.eta;
 
-const statusOf = <Done, Meta>(
-  views: readonly View<Done, Meta>[]
-): Snapshot<Done, Meta>["status"] => {
-  const kept = views.filter((view) => view.status !== "canceled");
+const statusOf = <Done, Meta>({
+  awaiting,
+  files,
+}: State<Done, Meta>): Snapshot<Done, Meta>["status"] => {
+  const kept = files.filter(({ view }) => view.status !== "canceled");
 
-  if (kept.some(isActive)) {
+  const sending = ({ bound, view }: Tracked<Done, Meta>) =>
+    view.status === "queued" ||
+    view.status === "uploading" ||
+    ((view.status === "preparing" || view.status === "idle") &&
+      (bound || awaiting > 0));
+
+  if (kept.some(sending)) {
     return "uploading";
   }
 
-  if (kept.length === 0 || kept.some((view) => view.status === "idle")) {
+  if (
+    kept.length === 0 ||
+    kept.some(
+      ({ view }) => view.status === "idle" || view.status === "preparing"
+    )
+  ) {
     return "idle";
   }
 
-  return kept.some((view) => view.status === "failed") ? "error" : "success";
+  return kept.some(({ view }) => view.status === "failed")
+    ? "error"
+    : "success";
 };
 
 const failedOf = <Done, Meta>(
@@ -681,7 +809,10 @@ const failedOf = <Done, Meta>(
 export const sameView = <Done, Meta>(
   left: State<Done, Meta>,
   right: State<Done, Meta>
-) => left.files === right.files && left.rejections === right.rejections;
+) =>
+  left.files === right.files &&
+  left.rejections === right.rejections &&
+  (left.awaiting === right.awaiting || statusOf(left) === statusOf(right));
 
 export interface Declared {
   readonly accept: readonly string[];
@@ -706,7 +837,7 @@ export const snapshotOf = <Done, Meta>(
         ? previous.progress
         : progress,
     rejections: state.rejections,
-    status: statusOf(files),
+    status: statusOf(state),
   };
 };
 

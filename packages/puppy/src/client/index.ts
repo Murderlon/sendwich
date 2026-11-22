@@ -10,6 +10,7 @@ export type { S3Request, Size } from "#protocol/types";
 
 export type {
   BatchUploadOptions,
+  BatchUploadResult,
   BoundUploader,
   CanceledFile,
   CompletedFile,
@@ -32,6 +33,7 @@ export type {
   S3RouteMeta,
   S3RouteResult,
   S3SignOptions,
+  SavedFile,
   S3UploadContext,
   S3SignedRequest,
   Transform,

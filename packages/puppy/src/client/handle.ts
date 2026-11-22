@@ -3,7 +3,8 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { acceptList } from "#protocol";
+import { acceptList, sizeBytes } from "#protocol";
+import type { Size } from "#protocol/types";
 
 import { abandon, addedOf } from "./lifecycle.js";
 import { atLeastOne } from "./shared.js";
@@ -16,6 +17,7 @@ import type {
   Messages,
   PreviewOption,
   Progress,
+  SavedFile,
   Transform,
   UploadFile,
   UploadHandle,
@@ -37,7 +39,11 @@ interface UploaderSettings<Done, Meta, Input> {
   readonly retry?: { readonly attempts?: number };
   readonly transform?: Transform | readonly Transform[];
   readonly preview?: PreviewOption;
-  readonly sourceAccept?: readonly string[];
+  readonly source?: {
+    readonly accept?: readonly string[];
+    readonly maxSize?: Size;
+  };
+  readonly meta?: (file: File) => Meta;
   readonly onBeforeAdd?: (file: File) => File | false;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<Done, Meta>[];
@@ -45,7 +51,7 @@ interface UploaderSettings<Done, Meta, Input> {
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Done, Meta>) => void;
-  readonly files?: readonly CompletedFile<Done, Meta>[];
+  readonly files?: readonly SavedFile<Done, Meta>[];
 }
 
 export interface HandleSpec<Done, Meta, Input> {
@@ -75,7 +81,12 @@ const decodeLimits = Schema.decodeUnknownResult(
     retry: Schema.optional(
       Schema.Struct({ attempts: Schema.optional(atLeastOne) })
     ),
-    sourceAccept: Schema.optional(acceptList),
+    source: Schema.optional(
+      Schema.Struct({
+        accept: Schema.optionalKey(acceptList),
+        maxSize: Schema.optionalKey(sizeBytes),
+      })
+    ),
   })
 );
 
@@ -84,12 +95,10 @@ const limits = (
   defaultAttempts: number,
   given: Pick<
     UploaderSettings<unknown, unknown, unknown>,
-    "concurrency" | "preview" | "retry" | "sourceAccept"
+    "concurrency" | "preview" | "retry" | "source"
   >
 ) => {
-  const { concurrency, preview, retry, sourceAccept } = decodeLimits(
-    given
-  ).pipe(
+  const { concurrency, preview, retry, source } = decodeLimits(given).pipe(
     Result.getOrThrowWith(
       (issue) =>
         new TypeError(`puppy ${call} options are not valid: ${issue.message}`)
@@ -100,7 +109,7 @@ const limits = (
     attempts: retry?.attempts ?? defaultAttempts,
     concurrency: concurrency ?? 3,
     preview: preview ?? false,
-    sourceAccept,
+    source,
   };
 };
 
@@ -178,7 +187,26 @@ export const looseHandle = <Done, Meta, Input>({
             );
           }
 
-          return yield* store.upload;
+          const { canceled, completed, failed, rejections } =
+            yield* store.upload;
+
+          const sources = store.sources();
+
+          const withInput = <Entry extends { readonly id: string }>(
+            entries: readonly Entry[]
+          ) =>
+            entries.flatMap((entry) => {
+              const file = sources.get(entry.id);
+
+              return file === undefined ? [] : [{ ...entry, file }];
+            });
+
+          return {
+            canceled: withInput(canceled),
+            completed: withInput(completed),
+            failed: withInput(failed),
+            rejections,
+          };
         })
       ).pipe(Effect.orDie)
     ),
@@ -190,7 +218,7 @@ export const looseHandle = <Done, Meta, Input>({
     const read = Predicate.isFunction(given) ? given : () => given;
     const once = read();
 
-    const { attempts, concurrency, preview, sourceAccept } = limits(
+    const { attempts, concurrency, preview, source } = limits(
       "uploader",
       defaultAttempts,
       once
@@ -203,7 +231,7 @@ export const looseHandle = <Done, Meta, Input>({
       files: once.files,
       input: () => readerOf(read().input)(),
       messages,
-      metaOf: noMeta,
+      metaOf: (file) => (read().meta ?? noMeta)(file),
       get onBeforeAdd() {
         return read().onBeforeAdd;
       },
@@ -214,7 +242,7 @@ export const looseHandle = <Done, Meta, Input>({
         return read().onFileComplete;
       },
       preview,
-      sourceAccept,
+      source,
       strategy,
       transforms: once.transform === undefined ? [] : [once.transform].flat(),
     };
