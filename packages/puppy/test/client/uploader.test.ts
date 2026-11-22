@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
-import type { FailedFile } from "puppy/client";
+import type { FailedFile, UploaderOptions } from "puppy/client";
 import { vi } from "vitest";
 
 import {
@@ -27,6 +27,10 @@ import {
 
 interface Caption {
   readonly caption?: string;
+}
+
+interface Album {
+  readonly album: string;
 }
 
 const limits = {
@@ -655,6 +659,53 @@ describe("httpUpload(...).uploader", () => {
           ],
           [{ name: "a.png", status: "failed" }],
           [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "reads input and the hooks from an options getter at each use, and the other options once",
+    () =>
+      Effect.gen(function* optionsGetter() {
+        const backend = receiver();
+        const completed: string[] = [];
+
+        const albums = httpUpload<unknown, unknown, Album>({
+          fields: ({ input }) => ({ album: input.album }),
+          url: endpoint,
+        });
+
+        let options: UploaderOptions<unknown, unknown, Album> = {
+          autoUpload: false,
+          input: { album: "A-1" },
+        };
+
+        const uploader = albums.uploader(() => options);
+
+        uploader.add([pngFile("a.png")]);
+        options = {
+          autoUpload: true,
+          input: { album: "A-2" },
+          onBeforeAdd: (file) => (file.name === "c.png" ? false : file),
+          onFileComplete: ({ name }) => {
+            completed.push(name);
+          },
+        };
+        yield* run(uploader.upload);
+        uploader.add([pngFile("b.png"), pngFile("c.png")]);
+        yield* quiet;
+
+        expect([
+          backend.sent.map(({ fields, name }) => [name, fields]),
+          named(uploader.getSnapshot().files),
+          completed,
+        ]).toStrictEqual([
+          [["a.png", { album: "A-2" }]],
+          [
+            { name: "a.png", status: "complete" },
+            { name: "b.png", status: "idle" },
+          ],
+          ["a.png"],
         ]);
       })
   );

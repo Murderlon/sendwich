@@ -1,6 +1,6 @@
 # The stateful uploader
 
-`httpUpload(options).uploader(uploaderOptions)` returns a framework-free store. Bindings render its snapshot. The one-shot `httpUpload(options).upload(files)` runs the same store inside one scope.
+`httpUpload(options).uploader(uploaderOptions)` returns a framework-free store. Bindings render its snapshot. `uploaderOptions` may also be a getter. The store calls it for `input` at each batch and for `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and reads every other option once, when it is built. Each binding passes its framework's options through this getter, so the rule for which options stay live lives in the client and not in four bindings. The one-shot `httpUpload(options).upload(files)` runs the same store inside one scope.
 
 The store does not know how bytes travel. It takes a strategy: the restrictions, known when the store is built, and `prepare(batch)`, which turns one batch into a plan per file. A plan's `run(onLoaded)` uploads that file. `httpUpload` is the only strategy today (`src/client/http-upload.ts`, with the seam in `src/client/strategy.ts`). Later uploaders, such as presigned S3 and tus, plug in at the same place.
 

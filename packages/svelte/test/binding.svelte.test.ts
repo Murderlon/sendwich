@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import { useUploader } from "@puppy/svelte";
 import * as Effect from "effect/Effect";
 import { flushSync, hydrate, mount, unmount } from "svelte";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 import Attachments from "./attachments.svelte";
+import { attachments } from "./upload.js";
 import type { AttachmentsUploader, FixtureProps } from "./upload.js";
 
 declare module "vitest/browser" {
@@ -26,6 +28,10 @@ const pngBytes = Uint8Array.from(
 );
 
 const png = (name: string) => new File([pngBytes], name, { type: "image/png" });
+
+const keep = (file: File) => file;
+
+const refuse = (): false => false;
 
 const browser = {
   click: (target: Element) => Effect.promise(() => userEvent.click(target)),
@@ -446,6 +452,48 @@ describe("@puppy/svelte", () => {
 
         yield* browser.unmount(first.component);
         yield* browser.unmount(second.component);
+      })
+  );
+
+  it.live(
+    "reads the input and hooks from the options getter at each batch",
+    () =>
+      Effect.gen(function* liveOptions() {
+        const album = $state({ refuse: false, ticketId: "A-1" });
+        const uploaders: AttachmentsUploader[] = [];
+
+        const stop = $effect.root(() => {
+          uploaders.push(
+            useUploader(attachments, () => ({
+              input: { ticketId: album.ticketId },
+              onBeforeAdd: album.refuse ? refuse : keep,
+            }))
+          );
+        });
+
+        const [uploader] = uploaders;
+
+        if (uploader === undefined) {
+          throw new TypeError("The root did not create its uploader");
+        }
+
+        uploader.add([png("first.png")]);
+        album.ticketId = "A-2";
+
+        const { completed } = yield* Effect.promise(() => uploader.upload());
+
+        album.refuse = true;
+        uploader.add([png("refused.png")]);
+
+        expect([
+          completed.map(({ result }) => result),
+          uploader.getSnapshot().files.map(({ name }) => name),
+        ]).toStrictEqual([
+          [{ caption: null, name: "first.png", ticketId: "A-2" }],
+          ["first.png"],
+        ]);
+
+        stop();
       })
   );
 });

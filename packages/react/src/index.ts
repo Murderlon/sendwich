@@ -1,5 +1,4 @@
-import * as Predicate from "effect/Predicate";
-import type { BoundUploader, Uploader, UploaderOptions } from "puppy/client";
+import type { BoundUploader, Uploader } from "puppy/client";
 import { createDropzone } from "puppy/dom";
 import type {
   DropHandlers,
@@ -21,58 +20,27 @@ interface UploaderSource<Result, Meta, Options extends readonly unknown[]> {
   readonly uploader: (...options: Options) => Uploader<Result, Meta>;
 }
 
-type InputValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | readonly InputValue[]
-  | { readonly [key: string]: InputValue };
-
-type InputGetter = () => InputValue;
-
-type LiveOptions<Result, Meta> = UploaderOptions<Result, Meta, InputValue>;
-
-const isGetter = (input: InputValue | InputGetter): input is InputGetter =>
-  Predicate.isFunction(input);
-
-const liveOf = <Result, Meta>([given]: readonly unknown[]) =>
-  // SAFETY: every handle's uploader options object has the LiveOptions fields with these types, and the binding reads nothing else from it.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime check can name it
-  given as LiveOptions<Result, Meta> | undefined;
+type ObjectOptions<Options extends readonly unknown[]> = {
+  readonly [Index in keyof Options]: Exclude<
+    Options[Index],
+    (...options: never) => void
+  >;
+};
 
 const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
   handle: UploaderSource<Result, Meta, Options>,
-  latest: { readonly current: LiveOptions<Result, Meta> | undefined }
+  latest: { readonly current: unknown }
 ): Omit<Uploader<Result, Meta>, "destroy"> => {
   let uploader: Uploader<Result, Meta> | null = null;
   let destroyed = false;
   let unmounted = false;
   let subscribers = 0;
 
-  const read = () => latest.current ?? {};
-
   const build = () => {
-    const options: LiveOptions<Result, Meta> = {
-      ...read(),
-      input: () => {
-        const { input } = read();
-
-        return isGetter(input) ? input() : input;
-      },
-      onBeforeAdd: (file) => read().onBeforeAdd?.(file) ?? file,
-      onBeforeUpload: (batch): false | undefined | Promise<false | undefined> =>
-        read().onBeforeUpload?.(batch),
-      onFileComplete: (file) => {
-        read().onFileComplete?.(file);
-      },
-    };
-
-    const args: readonly unknown[] = [options];
+    const args: readonly unknown[] = [() => latest.current ?? {}];
 
     destroyed = false;
-    // SAFETY: options is the caller's own uploader options with input swapped for a getter and the hooks for forwarders of the same signature, which every handle's uploader accepts.
+    // SAFETY: args holds a getter for the caller's own uploader options, which every handle's uploader accepts in place of the options.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime value can carry it
     uploader = handle.uploader(...(args as Options));
 
@@ -140,13 +108,13 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
 
 export const useUploader = <Result, Meta, Options extends readonly unknown[]>(
   handle: UploaderSource<Result, Meta, Options>,
-  ...options: Options
+  ...options: ObjectOptions<Options>
 ): BoundUploader<Result, Meta> => {
-  const latest = useRef(liveOf<Result, Meta>(options));
+  const latest = useRef<unknown>(options[0]);
   const [uploader] = useState(() => lazyUploader(handle, latest));
 
   useInsertionEffect(() => {
-    latest.current = liveOf<Result, Meta>(options);
+    [latest.current] = options;
   });
 
   const snapshot = useSyncExternalStore(
