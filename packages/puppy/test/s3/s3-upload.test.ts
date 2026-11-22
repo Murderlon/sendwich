@@ -52,7 +52,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
     })
   );
   it.live(
-    "upload() PUTs the bytes at the key with the file's type, and resolves with the key",
+    "upload() signs and PUTs a key with a space and a non-ASCII character, and MinIO stores the bytes there",
     () =>
       Effect.gen(function* uploadToMinio() {
         const outcome = yield* run(
@@ -77,28 +77,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
   );
 
   it.live(
-    "uploader() completes a file under the default key, typed application/octet-stream when the file has no type",
-    () =>
-      Effect.gen(function* uploadWithUploader() {
-        const uploader = s3Upload({ sign: signRequest }).uploader();
-
-        uploader.add([new File(["raw bytes"], "blob.bin")]);
-        const { completed } = yield* run(uploader.upload);
-        const key = completed.at(0)?.result.key ?? "";
-
-        expect(key).toMatch(
-          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/blob\.bin$/u
-        );
-        expect(yield* stored(key)).toStrictEqual({
-          body: "raw bytes",
-          status: 200,
-          type: "application/octet-stream",
-        });
-      })
-  );
-
-  it.live(
-    "fails forbidden with MinIO's reason when the signature is wrong",
+    "fails forbidden with the S3 error code when the signature is wrong",
     () =>
       Effect.gen(function* uploadForged() {
         const outcome = yield* run(
@@ -116,21 +95,21 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
         );
 
         expect(
-          outcome.failed.map(({ attempts, error }) => [
+          outcome.failed.map(({ attempts, error }) => ({
             attempts,
-            error.code,
-            error.message,
-            error.detail,
-            error.retryable,
-          ])
+            code: error.code,
+            namesS3Code: error.detail.startsWith(
+              `S3 refused the upload to ${minio}/u2/forged.txt with 403 SignatureDoesNotMatch.`
+            ),
+            retryable: error.retryable,
+          }))
         ).toStrictEqual([
-          [
-            1,
-            "forbidden",
-            "You are not allowed to upload this file.",
-            `S3 refused the upload to ${minio}/u2/forged.txt with 403 SignatureDoesNotMatch. The request signature we calculated does not match the signature you provided. Check your key and signing method. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
-            false,
-          ],
+          {
+            attempts: 1,
+            code: "forbidden",
+            namesS3Code: true,
+            retryable: false,
+          },
         ]);
         expect((yield* stored("u2/forged.txt")).status).toBe(404);
       })

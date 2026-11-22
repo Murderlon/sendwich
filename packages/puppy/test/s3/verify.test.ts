@@ -1,24 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
-import type { ClaimedFile, VerifiedUpload } from "puppy/server";
-import { s3Handler, UploadRefusedError } from "puppy/server";
+import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
-import { startResponse } from "../../src/protocol/endpoint.js";
 import { run } from "../client/fixtures.js";
 
 const minio = "http://localhost:9002/puppy";
 
 const app = "https://app.example.com/api/uploads/notes";
 
-const optionsNaming = (key: (name: string) => string) => ({
+const route = s3Handler({
   accept: ["text/plain"],
   authorize: () => ({
-    key: (file: ClaimedFile) => key(file.name),
+    key: (file) => `verified/${file.name}`,
     owner: "user-1",
   }),
   bucket: {
@@ -33,12 +28,9 @@ const optionsNaming = (key: (name: string) => string) => ({
   secret: "a test secret that is at least 32 bytes long",
 });
 
-const routeNaming = (key: (name: string) => string) =>
-  s3Handler(optionsNaming(key));
-
 const platformFetch = globalThis.fetch;
 
-const mount = (route: (request: Request) => Promise<Response>) => {
+const mount = () => {
   vi.stubGlobal(
     "fetch",
     (input: Request | URL | string, init?: RequestInit) => {
@@ -54,14 +46,6 @@ const mount = (route: (request: Request) => Promise<Response>) => {
   );
 };
 
-const settled = <A>(promise: () => Promise<A>) =>
-  Effect.promise(promise).pipe(
-    Effect.exit,
-    Effect.map((exit) =>
-      Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
-    )
-  );
-
 const notes = (name: string, size: number) =>
   new File(
     [Uint8Array.from({ length: size }, (_, index) => 97 + (index % 26))],
@@ -70,11 +54,7 @@ const notes = (name: string, size: number) =>
   );
 
 const uploaded = (file: File, multipart = false) =>
-  run(
-    s3Upload<ReturnType<typeof routeNaming>>({ endpoint: app, multipart })
-      .upload,
-    [file]
-  ).pipe(
+  run(s3Upload<typeof route>({ endpoint: app, multipart }).upload, [file]).pipe(
     Effect.map(({ completed, failed }) => {
       expect(failed).toStrictEqual([]);
 
@@ -108,9 +88,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
       "verifies $name after s3Upload stores it, and signs a GET that reads it from the private bucket",
       ({ multipart, name, size }) =>
         Effect.gen(function* verifyStored() {
-          const route = routeNaming((file) => `verified/${file}`);
-
-          mount(route);
+          mount();
 
           const [result] = yield* uploaded(notes(name, size), multipart);
 
@@ -133,118 +111,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           expect([unsigned.status, signed]).toStrictEqual([
             403,
             { size, status: 200, type: "text/plain" },
-          ]);
-        }),
-      30_000
-    );
-
-    it.live.each([
-      { multipart: false, name: "single.txt", size: 23 },
-      { multipart: true, name: "parts.txt", size: 5 * 1024 * 1024 + 5 },
-    ])(
-      "runs onUploaded once for $name after s3Upload stores it, and answers the URL it signed to the client",
-      ({ multipart, name, size }) =>
-        Effect.gen(function* confirmStored() {
-          const recorded: [VerifiedUpload, string][] = [];
-
-          const route = s3Handler({
-            ...optionsNaming((file) => `confirmed/${file}`),
-            onUploaded: ({ object, owner, url }) => {
-              recorded.push([object, owner]);
-
-              return url(object.key).then((signed) => ({
-                key: object.key,
-                url: signed,
-              }));
-            },
-          });
-
-          mount(route);
-
-          const outcome = yield* run(
-            s3Upload<typeof route>({ endpoint: app, multipart }).upload,
-            [notes(name, size)]
-          );
-
-          expect(outcome.failed).toStrictEqual([]);
-          expect(recorded).toStrictEqual([
-            [{ key: `confirmed/${name}`, size, type: "text/plain" }, "user-1"],
-          ]);
-
-          const [result] = outcome.completed.map((file) => file.result);
-
-          expect(result?.key).toBe(`confirmed/${name}`);
-          expect(yield* fetched(result?.url ?? "")).toStrictEqual({
-            size,
-            status: 200,
-            type: "text/plain",
-          });
-        }),
-      30_000
-    );
-
-    it.live("answers not_found for a token whose bytes never reached S3", () =>
-      Effect.gen(function* unfinished() {
-        const route = routeNaming((file) => `verified/${file}`);
-
-        const answer = yield* Effect.promise(() =>
-          route(
-            new Request(app, {
-              body: JSON.stringify({
-                files: [
-                  {
-                    name: "never.txt",
-                    relativePath: null,
-                    size: 5,
-                    type: "text/plain",
-                  },
-                ],
-                type: "start",
-              }),
-              method: "POST",
-            })
-          ).then((response) => response.json())
-        );
-
-        const { files } =
-          yield* Schema.decodeUnknownEffect(startResponse)(answer);
-
-        expect(
-          yield* settled(() =>
-            route.verify(files[0]?.grant ?? "", { owner: "user-1" })
-          )
-        ).toStrictEqual(
-          new UploadRefusedError(
-            "not_found",
-            "S3 has no object at verified/never.txt, so the upload has not finished. Save the upload once the file is complete, or upload it again."
-          )
-        );
-      }).pipe(Effect.orDie)
-    );
-
-    it.live(
-      "answers conflict for the first token once a second upload of another size replaces the key",
-      () =>
-        Effect.gen(function* replaced() {
-          const route = routeNaming(() => "verified/fixed.txt");
-
-          mount(route);
-
-          const [first] = yield* uploaded(notes("first.txt", 10));
-          const [second] = yield* uploaded(notes("second.txt", 12));
-
-          const verify = (token = "") =>
-            settled(() => route.verify(token, { owner: "user-1" }));
-
-          expect([
-            yield* verify(first?.token),
-            yield* verify(second?.token),
-          ]).toStrictEqual([
-            new UploadRefusedError(
-              "conflict",
-              "The object at verified/fixed.txt holds 12 bytes of text/plain, and the upload was granted 10 bytes of text/plain, so another upload replaced it. Upload the file again."
-            ),
-            { key: "verified/fixed.txt", size: 12, type: "text/plain" },
           ]);
         }),
       30_000

@@ -761,34 +761,42 @@ describe("s3Handler open", () => {
     {
       grantFor: grantOf,
       name: "a grant from start, which names no upload",
+      operation: { operation: "uploadPart", partNumber: 1 } as const,
     },
     {
       grantFor: openedOf,
       name: "the grant of another upload",
+      operation: { operation: "uploadPart", partNumber: 1 } as const,
     },
-  ])("refuses to sign a part of up-2 with $name", ({ grantFor }) =>
-    Effect.gen(function* foreignUpload() {
-      const handler = avatars();
-      const grant = yield* grantFor(handler, photo);
+    {
+      grantFor: openedOf,
+      name: "the grant of another upload",
+      operation: { operation: "completeMultipartUpload" } as const,
+    },
+  ])(
+    "refuses to sign $operation.operation of up-2 with $name",
+    ({ grantFor, operation }) =>
+      Effect.gen(function* foreignUpload() {
+        const handler = avatars();
+        const grant = yield* grantFor(handler, photo);
 
-      expect(
-        yield* post(handler, {
-          grant,
-          operation: "uploadPart",
-          partNumber: 1,
-          type: "sign",
-          uploadId: "up-2",
-        })
-      ).toStrictEqual({
-        json: {
-          code: "forbidden",
-          detail:
-            "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
-          message: "The upload was not allowed. Try again.",
-        },
-        status: 403,
-      });
-    })
+        expect(
+          yield* post(handler, {
+            grant,
+            type: "sign",
+            uploadId: "up-2",
+            ...operation,
+          })
+        ).toStrictEqual({
+          json: {
+            code: "forbidden",
+            detail:
+              "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
+            message: "The upload was not allowed. Try again.",
+          },
+          status: 403,
+        });
+      })
   );
 
   it.effect("rethrows S3's refusal to create the upload", () =>

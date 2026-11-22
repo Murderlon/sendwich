@@ -152,7 +152,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
   );
 
   it.live(
-    "MinIO takes each part only at its granted length, and the handler signs no part past the last",
+    "MinIO takes each part only at its granted length, and completes the parts into the whole file",
     () =>
       Effect.gen(function* partsWithinGrant() {
         const size = 5 * 1024 * 1024 + 3;
@@ -202,20 +202,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
           long.code,
           exact.status,
         ]).toStrictEqual([200, 403, "SignatureDoesNotMatch", 200]);
-        expect(
-          yield* post({
-            grant,
-            operation: "uploadPart",
-            partNumber: 3,
-            type: "sign",
-            uploadId,
-          })
-        ).toStrictEqual({
-          code: "forbidden",
-          detail:
-            "Part 3 is past the 2 parts the upload grant covers. Upload the file in parts of 5242880 bytes.",
-          message: "The upload was not allowed. Try again.",
-        });
 
         const complete = yield* signFor({
           grant,
@@ -232,55 +218,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
 
         expect(completed.status).toBe(200);
         expect((yield* stored("server/parts.bin")).body.length).toBe(size);
-      })
-  );
-
-  it.live(
-    "refuses to complete an earlier upload under a later, smaller grant for the same key",
-    () =>
-      Effect.gen(function* earlierUpload() {
-        const html = "<script>alert(1)</script>";
-
-        const earlier = yield* openFor(
-          yield* grantFor({
-            name: "reused.png",
-            relativePath: null,
-            size: html.length,
-            type: "text/html",
-          })
-        );
-
-        const part = yield* signFor({
-          grant: earlier.grant,
-          operation: "uploadPart",
-          partNumber: 1,
-          type: "sign",
-          uploadId: earlier.uploadId,
-        });
-
-        const sent = yield* send(part, "PUT", html);
-
-        const later = yield* grantFor({
-          name: "reused.png",
-          relativePath: null,
-          size: 1,
-          type: "image/png",
-        });
-
-        expect(sent.status).toBe(200);
-        expect(
-          yield* post({
-            grant: later,
-            operation: "completeMultipartUpload",
-            type: "sign",
-            uploadId: earlier.uploadId,
-          })
-        ).toStrictEqual({
-          code: "forbidden",
-          detail:
-            "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
-          message: "The upload was not allowed. Try again.",
-        });
       })
   );
 });

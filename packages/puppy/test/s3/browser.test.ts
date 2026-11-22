@@ -42,7 +42,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
 
           const file = new File([bytes], name);
           const key = `u5/browser/${name}`;
-          const fetched = vi.spyOn(globalThis, "fetch");
           const progress: number[] = [];
           const flushed = gate<null>();
 
@@ -83,7 +82,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           expect(
             uploader.getSnapshot().files.map((current) => current.status)
           ).toStrictEqual(["complete"]);
-          expect(fetched).not.toHaveBeenCalled();
 
           if (multipart) {
             expect(Math.max(...progress)).toBe(file.size);

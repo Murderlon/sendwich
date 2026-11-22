@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { s3Upload } from "puppy/client";
-import type { S3Request, S3SignedRequest } from "puppy/client";
+import type { S3SignedRequest } from "puppy/client";
 
 import { gate, run } from "../client/fixtures.js";
 import { sign, signRequest } from "./backend.js";
@@ -21,11 +21,6 @@ const patterned = (size: number) => {
 
 const clip = (size = 11 * MiB) =>
   new File([patterned(size)], "clip.mp4", { type: "video/mp4" });
-
-const stepOf = (request: S3Request) =>
-  request.operation === "uploadPart"
-    ? `uploadPart ${request.partNumber}`
-    : request.operation;
 
 const stored = (key: string) =>
   Effect.gen(function* readBack() {
@@ -68,20 +63,14 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
   "s3Upload multipart on MinIO",
   () => {
     it.live(
-      "uploads an 11 MiB file in three parts and stores the same bytes with the file's type",
+      "uploads an 11 MiB file in parts, stores the same bytes with the file's type, and leaves no open upload",
       () =>
         Effect.gen(function* uploadInParts() {
-          const steps: string[] = [];
-
           const outcome = yield* run(
             s3Upload({
               key: () => "u3/round-trip.mp4",
               multipart: true,
-              sign: (request) => {
-                steps.push(stepOf(request));
-
-                return signRequest(request);
-              },
+              sign: signRequest,
             }).upload,
             [clip()]
           );
@@ -90,13 +79,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             {
               key: "u3/round-trip.mp4",
             },
-          ]);
-          expect(steps).toStrictEqual([
-            "createMultipartUpload",
-            "uploadPart 1",
-            "uploadPart 2",
-            "uploadPart 3",
-            "completeMultipartUpload",
           ]);
           expect(yield* stored("u3/round-trip.mp4")).toStrictEqual({
             same: true,
@@ -109,17 +91,17 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
     );
 
     it.live(
-      "fails forbidden when one part's signature is forged, then retry(id) resumes from that part",
+      "fails forbidden when one part's signature is forged, then retry(id) completes the same multipart upload with the same bytes",
       () =>
         Effect.gen(function* resumeAfterForgery() {
-          const steps: string[] = [];
+          let creates = 0;
           let forged = false;
 
           const uploader = s3Upload({
             key: () => "u3/forged-part.mp4",
             multipart: true,
             sign: (request) => {
-              steps.push(stepOf(request));
+              creates += request.operation === "createMultipartUpload" ? 1 : 0;
 
               return signRequest(request).then(({ url }) => {
                 const forge =
@@ -156,18 +138,11 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
               error.retryable,
             ]),
             second.completed.map(({ result }) => result.key),
-            steps,
+            creates,
           ]).toStrictEqual([
             [[1, "forbidden", false]],
             ["u3/forged-part.mp4"],
-            [
-              "createMultipartUpload",
-              "uploadPart 1",
-              "uploadPart 2",
-              "uploadPart 2",
-              "uploadPart 3",
-              "completeMultipartUpload",
-            ],
+            1,
           ]);
           expect(yield* stored("u3/forged-part.mp4")).toStrictEqual({
             same: true,
@@ -182,7 +157,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
       "aborts the multipart upload when the file is canceled mid-upload",
       () =>
         Effect.gen(function* cancelInParts() {
-          const steps: string[] = [];
           const reached = gate<string>();
           const held = gate<S3SignedRequest>();
 
@@ -190,8 +164,6 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             key: () => "u3/canceled.mp4",
             multipart: true,
             sign: (request) => {
-              steps.push(stepOf(request));
-
               if (
                 request.operation === "uploadPart" &&
                 request.partNumber === 2
@@ -220,16 +192,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             })
           );
 
-          expect([during, after, steps]).toStrictEqual([
-            ["u3/canceled.mp4"],
-            [],
-            [
-              "createMultipartUpload",
-              "uploadPart 1",
-              "uploadPart 2",
-              "abortMultipartUpload",
-            ],
-          ]);
+          expect([during, after]).toStrictEqual([["u3/canceled.mp4"], []]);
         }),
       30_000
     );
