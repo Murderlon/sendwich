@@ -130,7 +130,7 @@ type InputField<Input, Value> = undefined extends Input
   ? { readonly input?: Value }
   : { readonly input: Value };
 
-type BatchUploadOptions<Meta, Input> = BatchOptions<Meta> &
+export type BatchUploadOptions<Meta, Input> = BatchOptions<Meta> &
   InputField<Input, Input>;
 
 export interface DroppedFile {
@@ -145,7 +145,7 @@ export type Transform = (
 
 export type PreviewOption = boolean | { readonly size: number };
 
-type UploaderOptions<Result, Meta, Input> = InputField<
+export type UploaderOptions<Result, Meta, Input> = InputField<
   Input,
   Input | (() => Input)
 > & {

@@ -1,5 +1,5 @@
 import * as Predicate from "effect/Predicate";
-import type { BoundUploader, Uploader } from "puppy/client";
+import type { BoundUploader, Uploader, UploaderOptions } from "puppy/client";
 import { createDropzone } from "puppy/dom";
 import type {
   DropHandlers,
@@ -33,26 +33,19 @@ type InputValue =
 
 type InputGetter = () => InputValue;
 
-interface LiveOptions {
-  readonly input?: InputValue | InputGetter;
-  readonly onBeforeAdd?: (file: File) => File | false;
-  readonly onBeforeUpload?: (
-    batch: never
-  ) => false | undefined | Promise<false | undefined>;
-  readonly onFileComplete?: (file: never) => void;
-}
+type LiveOptions<Result, Meta> = UploaderOptions<Result, Meta, InputValue>;
 
 const isGetter = (input: InputValue | InputGetter): input is InputGetter =>
   Predicate.isFunction(input);
 
-const liveOf = ([given]: readonly unknown[]) =>
+const liveOf = <Result, Meta>([given]: readonly unknown[]) =>
   // SAFETY: every handle's uploader options object has the LiveOptions fields with these types, and the binding reads nothing else from it.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the handle's option type lives in its generic parameters, so no runtime check can name it
-  given as LiveOptions | undefined;
+  given as LiveOptions<Result, Meta> | undefined;
 
 const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
   handle: UploaderSource<Result, Meta, Options>,
-  latest: { readonly current: LiveOptions | undefined }
+  latest: { readonly current: LiveOptions<Result, Meta> | undefined }
 ): Omit<Uploader<Result, Meta>, "destroy"> => {
   let uploader: Uploader<Result, Meta> | null = null;
   let destroyed = false;
@@ -62,7 +55,7 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
   const read = () => latest.current ?? {};
 
   const build = () => {
-    const options: LiveOptions = {
+    const options: LiveOptions<Result, Meta> = {
       ...read(),
       input: () => {
         const { input } = read();
@@ -150,11 +143,11 @@ export const useUploader = <Result, Meta, Options extends readonly unknown[]>(
   handle: UploaderSource<Result, Meta, Options>,
   ...options: Options
 ): BoundUploader<Result, Meta> => {
-  const latest = useRef(liveOf(options));
+  const latest = useRef(liveOf<Result, Meta>(options));
   const [uploader] = useState(() => lazyUploader(handle, latest));
 
   useInsertionEffect(() => {
-    latest.current = liveOf(options);
+    latest.current = liveOf<Result, Meta>(options);
   });
 
   const snapshot = useSyncExternalStore(
