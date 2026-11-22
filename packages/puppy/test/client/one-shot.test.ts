@@ -56,7 +56,6 @@ describe("httpUpload(...).upload", () => {
             status: "complete",
             type: "image/png",
           })),
-          error: null,
           failed: [],
           rejections: [],
         });
@@ -82,7 +81,6 @@ describe("httpUpload(...).upload", () => {
 
         expect(result).toStrictEqual({
           completed: [],
-          error: null,
           failed: [],
           rejections: [
             {

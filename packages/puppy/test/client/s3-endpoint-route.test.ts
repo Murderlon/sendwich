@@ -470,8 +470,15 @@ describe("s3Upload with endpoint, authenticated", () => {
           [textFile("a.txt", "text/plain")]
         );
 
-        expect([outcome.error, seen]).toStrictEqual([
-          { code: "server", detail, message: serverMessage, retryable: false },
+        expect([outcome.failed.map(({ error }) => error), seen]).toStrictEqual([
+          [
+            {
+              code: "server",
+              detail,
+              message: serverMessage,
+              retryable: false,
+            },
+          ],
           [],
         ]);
       })
@@ -503,14 +510,22 @@ describe("s3Upload with endpoint, paths and meta", () => {
           { meta: (file) => ({ count: file.name === "a.txt" ? 1n : 1 }) }
         );
 
-        expect([outcome.error, seen]).toStrictEqual([
-          {
-            code: "server",
-            detail:
-              "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
-            message: serverMessage,
-            retryable: false,
-          },
+        const error = {
+          code: "server",
+          detail:
+            "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
+          message: serverMessage,
+          retryable: false,
+        };
+
+        expect([
+          outcome.failed.map((file) => [file.name, file.error]),
+          seen,
+        ]).toStrictEqual([
+          [
+            ["b.txt", error],
+            ["a.txt", error],
+          ],
           [],
         ]);
       })
@@ -567,9 +582,15 @@ describe("s3Upload with endpoint, paths and meta", () => {
           ]
         );
 
-        const detail = outcome.error?.detail;
+        const [refused] = outcome.failed;
+        const detail = refused?.error.detail;
 
-        expect([outcome.error, outcome.completed, s3Log(seen)]).toStrictEqual([
+        expect([
+          refused?.error,
+          outcome.failed.length,
+          outcome.completed,
+          s3Log(seen),
+        ]).toStrictEqual([
           {
             code: "bad_input",
             data: { code: "bad_input", detail, message: refusedMessage },
@@ -577,6 +598,7 @@ describe("s3Upload with endpoint, paths and meta", () => {
             message: refusedMessage,
             retryable: false,
           },
+          2,
           [],
           [],
         ]);

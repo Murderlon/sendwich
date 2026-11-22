@@ -111,7 +111,6 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly maxFiles: number | null;
   readonly files: readonly UploadFile<Result, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError | null;
   readonly status: "idle" | "uploading" | "done";
   readonly failed: readonly FailedFile<Meta>[];
   readonly progress: Progress;
@@ -121,7 +120,6 @@ export interface UploadResult<Result, Meta> {
   readonly completed: readonly CompletedFile<Result, Meta>[];
   readonly failed: readonly FailedFile<Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError | null;
 }
 
 interface BatchOptions<Meta> {

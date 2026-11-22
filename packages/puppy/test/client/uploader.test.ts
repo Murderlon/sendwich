@@ -1,10 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
+import type { FailedFile } from "puppy/client";
 import { vi } from "vitest";
 
 import {
@@ -51,6 +50,14 @@ const gallery = () =>
       meta.caption === undefined ? {} : { caption: meta.caption },
     maxFiles: 3,
   });
+
+const failedRows = (files: readonly FailedFile<unknown>[]) =>
+  files.map(({ attempts, error, name, status }) => [
+    name,
+    status,
+    attempts,
+    error,
+  ]);
 
 const named = (
   files: readonly { readonly name: string; readonly status: string }[]
@@ -457,7 +464,7 @@ describe("httpUpload(...).uploader", () => {
         const result = yield* run(uploader.upload);
 
         expect([declined, declinedStatuses]).toStrictEqual([
-          { completed: [], error: null, failed: [], rejections: [] },
+          { completed: [], failed: [], rejections: [] },
           ["idle", "idle"],
         ]);
         expect(result.completed.map((file) => file.meta)).toStrictEqual([
@@ -473,7 +480,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "returns the batch to idle with the batch error when its requests cannot be built, until reset clears it",
+    "fails each file of the batch with the batch error when its requests cannot be built, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {
         const backend = receiver();
@@ -486,12 +493,12 @@ describe("httpUpload(...).uploader", () => {
           maxFiles: 3,
         }).uploader();
 
-        uploader.add([pngFile("a.png")]);
-        yield* until(uploader, ({ files }) => files.length === 1);
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* until(uploader, ({ files }) => files.length === 2);
 
         const result = yield* run(uploader.upload);
 
-        const error = {
+        const refusal = {
           code: "server",
           detail:
             "puppy/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
@@ -499,58 +506,67 @@ describe("httpUpload(...).uploader", () => {
           retryable: false,
         };
 
-        const refused = uploader.getSnapshot();
-
-        uploader.reset();
-
-        const cleared = uploader.getSnapshot();
-
-        expect(result).toStrictEqual({
-          completed: [],
-          error,
-          failed: [],
-          rejections: [],
-        });
         expect([
-          refused.error,
-          named(refused.files),
-          refused.status,
-          cleared.error,
-          cleared.files,
-          cleared.status,
+          failedRows(result.failed),
+          result.completed,
+          failedRows(uploader.getSnapshot().failed),
+          backend.sent,
         ]).toStrictEqual([
-          error,
-          [{ name: "a.png", status: "idle" }],
-          "idle",
-          null,
+          [
+            ["a.png", "failed", 1, refusal],
+            ["b.png", "failed", 1, refusal],
+          ],
           [],
-          "idle",
+          [
+            ["a.png", "failed", 1, refusal],
+            ["b.png", "failed", 1, refusal],
+          ],
+          [],
         ]);
-        expect(backend.sent).toStrictEqual([]);
       })
   );
 
   it.effect(
-    "rejects upload() with the error the input getter threw, and sends nothing",
+    "fails each file with a server error naming the input getter when it throws, settles upload(), and sends nothing",
     () =>
       Effect.gen(function* throwingInput() {
         const backend = receiver();
-        const broke = new Error("input getter failed");
 
         const uploader = gallery().uploader({
           input: () => {
-            throw broke;
+            throw new Error("input getter failed");
           },
         });
 
         uploader.add([pngFile("a.png")]);
 
-        const exit = yield* Effect.exit(run(uploader.upload));
+        const first = yield* run(uploader.upload);
 
         expect([
-          Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit,
+          first.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error,
+          ]),
+          named(uploader.getSnapshot().files),
           backend.sent,
-        ]).toStrictEqual([broke, []]);
+        ]).toStrictEqual([
+          [
+            [
+              "a.png",
+              0,
+              {
+                code: "server",
+                detail:
+                  "The input option of the uploader threw: input getter failed. Fix the input getter so it returns the input of the batch.",
+                message: "The upload did not go through. Try again later.",
+                retryable: false,
+              },
+            ],
+          ],
+          [{ name: "a.png", status: "failed" }],
+          [],
+        ]);
       })
   );
 
@@ -589,7 +605,6 @@ describe("httpUpload(...).uploader", () => {
         ]).toStrictEqual([
           {
             accept: ["image/png"],
-            error: null,
             failed: [],
             files: [],
             maxFiles: 3,
@@ -676,7 +691,7 @@ describe("httpUpload(...).uploader", () => {
         }).toStrictEqual({
           aborted: [true],
           files: command === "cancel" ? ["canceled"] : [],
-          result: { completed: [], error: null, failed: [], rejections: [] },
+          result: { completed: [], failed: [], rejections: [] },
           sent: 0,
         });
       })
@@ -710,7 +725,6 @@ describe("httpUpload(...).uploader", () => {
 
         expect(result).toStrictEqual({
           completed: [],
-          error: null,
           failed: [],
           rejections: [],
         });
@@ -850,7 +864,7 @@ describe("httpUpload(...).uploader", () => {
           uploader.getSnapshot().files.map(({ status }) => status),
           thrown,
         ]).toStrictEqual([
-          { completed: [], error: null, failed: [], rejections: [] },
+          { completed: [], failed: [], rejections: [] },
           ["idle"],
           [broke],
         ]);

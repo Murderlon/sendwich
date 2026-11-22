@@ -42,7 +42,6 @@ export interface Tracked<Done, Meta> {
 export interface State<Done, Meta> {
   readonly files: readonly Tracked<Done, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly error: UploadError | null;
 }
 
 export interface Picked {
@@ -66,7 +65,6 @@ export interface Started<Done> {
 }
 
 export const initial = <Done, Meta>(): State<Done, Meta> => ({
-  error: null,
   files: [],
   rejections: [],
 });
@@ -356,11 +354,7 @@ export const queue = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string>,
   from: readonly Status[]
-): State<Done, Meta> => {
-  const next = edit(state, movable(ids, from), moveTo("queued"));
-
-  return next === state ? state : { ...next, error: null };
-};
+): State<Done, Meta> => edit(state, movable(ids, from), moveTo("queued"));
 
 export const unqueue = <Done, Meta>(
   state: State<Done, Meta>,
@@ -375,8 +369,17 @@ export const unqueue = <Done, Meta>(
 export const refuseBatch = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string>,
-  error: UploadError
-): State<Done, Meta> => ({ ...unqueue(state, ids), error });
+  error: UploadError,
+  attempts: number
+): State<Done, Meta> =>
+  edit(
+    state,
+    (tracked) => among(ids, ["queued"])(tracked) && tracked.plan === null,
+    (tracked) => ({
+      ...tracked,
+      view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
+    })
+  );
 
 export const planned = <Done, Meta>(
   state: State<Done, Meta>,
@@ -569,11 +572,7 @@ export const dismissRejection = <Done, Meta>(
 export const reset = <Done, Meta>(
   state: State<Done, Meta>
 ): State<Done, Meta> =>
-  state.files.length === 0 &&
-  state.rejections.length === 0 &&
-  state.error === null
-    ? state
-    : initial();
+  state.files.length === 0 && state.rejections.length === 0 ? state : initial();
 
 interface Share {
   readonly loaded: number;
@@ -666,10 +665,7 @@ const failedOf = <Done, Meta>(
 export const sameView = <Done, Meta>(
   left: State<Done, Meta>,
   right: State<Done, Meta>
-) =>
-  left.files === right.files &&
-  left.rejections === right.rejections &&
-  left.error === right.error;
+) => left.files === right.files && left.rejections === right.rejections;
 
 export interface Declared {
   readonly accept: readonly string[];
@@ -686,7 +682,6 @@ export const snapshotOf = <Done, Meta>(
 
   return {
     accept,
-    error: state.error,
     failed: failedOf(files, previous),
     files,
     maxFiles,

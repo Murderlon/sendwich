@@ -61,7 +61,6 @@ export const TicketAttachments = ({
           </li>
         ))}
       </ul>
-      {uploader.error && <p role="alert">{uploader.error.message}</p>}
       <button
         type="submit"
         disabled={

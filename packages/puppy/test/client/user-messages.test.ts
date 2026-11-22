@@ -38,9 +38,8 @@ const leaksOf = ({ message }: UploadError) =>
   leaks.flatMap(({ name, pattern }) => (pattern.test(message) ? [name] : []));
 
 const errorOf = <Result, Meta>({
-  error,
   failed,
-}: UploadResult<Result, Meta>): UploadError | null => failed[0]?.error ?? error;
+}: UploadResult<Result, Meta>): UploadError | null => failed[0]?.error ?? null;
 
 const failing = <Result, Meta>(
   handle: UploadHandle<Result, Meta, undefined>,
@@ -223,6 +222,20 @@ const httpOwnCases = [
     ),
   ],
   ["the url does not resolve", failing(httpUpload({ url: "/photos" }))],
+  [
+    "the input getter threw",
+    Effect.gen(function* inputThrew() {
+      const uploader = httpUpload({ url: endpoint }).uploader({
+        input: () => {
+          throw new Error("the form at https://app.example.com is gone");
+        },
+      });
+
+      uploader.add([textFile("a.txt", "text/plain")]);
+
+      return errorOf(yield* run(uploader.upload));
+    }),
+  ],
   [
     "the transform threw",
     answering(() => Response.json({})).pipe(
@@ -579,6 +592,7 @@ const expectedCodes = [
   ["headers threw", "server"],
   ["fields answered no object", "server"],
   ["the url does not resolve", "server"],
+  ["the input getter threw", "server"],
   ["the transform threw", "transform"],
   ["S3 answered 403 AccessDenied", "forbidden"],
   ["S3 answered 400 EntityTooLarge", "too_large"],

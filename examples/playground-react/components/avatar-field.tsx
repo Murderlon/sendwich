@@ -58,7 +58,6 @@ export const AvatarField = ({
         </p>
       )}
       {file?.status === "failed" && <p role="alert">{file.error.message}</p>}
-      {uploader.error !== null && <p role="alert">{uploader.error.message}</p>}
       {uploader.rejections.map((rejection) => (
         <p key={rejection.id} role="alert">
           {rejection.message}

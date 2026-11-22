@@ -150,14 +150,14 @@ describe("s3Upload(...).upload", () => {
         );
 
         expect([
-          outcome.error,
+          outcome.failed,
           outcome.completed.map(({ relativePath, result }) => [
             relativePath,
             result.key,
           ]),
           signed,
         ]).toStrictEqual([
-          null,
+          [],
           [
             ["trip/day-1/a.txt", "trip/day-1/a.txt"],
             [null, "loose/a.txt"],
@@ -494,18 +494,18 @@ describe("s3Upload's callbacks", () => {
         ]);
 
         expect([
-          outcome.error,
-          outcome.failed,
+          outcome.failed.map(({ error }) => error),
           sign.mock.calls,
           seen,
         ]).toStrictEqual([
-          {
-            code: "server",
-            detail,
-            message: "The upload did not go through. Try again later.",
-            retryable: false,
-          },
-          [],
+          [
+            {
+              code: "server",
+              detail,
+              message: "The upload did not go through. Try again later.",
+              retryable: false,
+            },
+          ],
           [],
           [],
         ]);
@@ -531,14 +531,24 @@ describe("s3Upload's callbacks", () => {
         const detail =
           'x/a.txt and y/a.txt would both upload to the key "notes/a.txt", so one would overwrite the other. Return a key from the key option of s3Upload that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
 
-        expect([outcome.error, sign.mock.calls, seen]).toStrictEqual([
-          {
-            code: "bad_input",
-            data: { code: "bad_input", detail, message: refusedMessage },
-            detail,
-            message: refusedMessage,
-            retryable: false,
-          },
+        const error = {
+          code: "bad_input",
+          data: { code: "bad_input", detail, message: refusedMessage },
+          detail,
+          message: refusedMessage,
+          retryable: false,
+        };
+
+        expect([
+          outcome.failed.map((file) => [file.name, file.error]),
+          sign.mock.calls,
+          seen,
+        ]).toStrictEqual([
+          [
+            ["a.txt", error],
+            ["b.txt", error],
+            ["a.txt", error],
+          ],
           [],
           [],
         ]);

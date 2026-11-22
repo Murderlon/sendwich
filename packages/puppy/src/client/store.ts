@@ -17,7 +17,7 @@ import { restrictionsOf } from "#protocol";
 import type { Restrictions } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
-import { failure, messageOf, retrying } from "./failure.js";
+import { failure, messageOf, retrying, serverFailure } from "./failure.js";
 import type {
   Added,
   Declared,
@@ -132,6 +132,11 @@ const transformFailure = (file: File, cause: unknown) =>
     retryable: false,
   });
 
+const inputFailure = (cause: unknown) =>
+  serverFailure(
+    `The input option of the uploader threw: ${messageOf(cause)}. Fix the input getter so it returns the input of the batch.`
+  );
+
 const stoppedBy = <Done, Meta>(
   before: State<Done, Meta>,
   next: State<Done, Meta>
@@ -195,7 +200,6 @@ const outcomeOf = <Done, Meta>(
   snapshot: Snapshot<Done, Meta>
 ): UploadResult<Done, Meta> => ({
   completed: snapshot.files.filter((view) => view.status === "complete"),
-  error: snapshot.error,
   failed: snapshot.failed,
   rejections: snapshot.rejections,
 });
@@ -274,7 +278,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   let notified = current().snapshot;
 
-  const readInput = Effect.sync(options.input);
+  const readInput = Effect.try({ catch: inputFailure, try: options.input });
 
   let notifying = false;
 
@@ -557,7 +561,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     );
   };
 
-  const batch = (ids: ReadonlySet<string>) =>
+  const authorize = (ids: ReadonlySet<string>, tries: Ref.Ref<number>) =>
     Effect.gen(function* authorizeBatch() {
       if (
         !current().state.files.some(
@@ -583,18 +587,24 @@ export const openStore = Effect.fnUntraced(function* openStore<
       );
 
       if (sending.length > 0) {
-        const plans = yield* options.strategy.prepare({
-          files: sending,
-          input,
-        });
+        const plans = yield* Ref.update(tries, (count) => count + 1).pipe(
+          Effect.andThen(options.strategy.prepare({ files: sending, input }))
+        );
 
         yield* commit((state) => planned(state, plans));
       }
     }).pipe(
       Effect.catchTag("UploadFailure", ({ error }) =>
-        commit((state) => refuseBatch(state, ids, error))
+        Ref.get(tries).pipe(
+          Effect.flatMap((attempts) =>
+            commit((state) => refuseBatch(state, ids, error, attempts))
+          )
+        )
       )
     );
+
+  const batch = (ids: ReadonlySet<string>) =>
+    Ref.make(0).pipe(Effect.flatMap((tries) => authorize(ids, tries)));
 
   const waitFor = (ready: (now: Held<Done, Meta>) => boolean) =>
     SubscriptionRef.changes(held).pipe(
