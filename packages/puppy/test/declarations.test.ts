@@ -19,7 +19,7 @@ const manifest = Schema.decodeUnknownSync(
   )
 )(fs.readFileSync(path.join(packageDirectory, "package.json"), "utf-8"));
 
-const app = fs.mkdtempSync(path.join(tmpdir(), "puppy-declarations-"));
+const apps = fs.mkdtempSync(path.join(tmpdir(), "puppy-declarations-"));
 
 const modified = (file: string) => fs.statSync(file).mtimeMs;
 
@@ -59,21 +59,15 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  fs.rmSync(app, { force: true, recursive: true });
+  fs.rmSync(apps, { force: true, recursive: true });
 });
 
-const typecheckApp = () => {
-  fs.mkdirSync(path.join(app, "node_modules"));
+const typecheckApp = (name: string, source: string) => {
+  const app = path.join(apps, name);
+
+  fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
   fs.symlinkSync(packageDirectory, path.join(app, "node_modules/puppy"));
-  fs.writeFileSync(
-    path.join(app, "app.ts"),
-    Object.keys(manifest.exports)
-      .map(
-        (entry, index) =>
-          `export * as entry${index} from "puppy/${entry.slice(2)}";\n`
-      )
-      .join("")
-  );
+  fs.writeFileSync(path.join(app, "app.ts"), source);
   fs.writeFileSync(
     path.join(app, "tsconfig.json"),
     JSON.stringify({
@@ -91,6 +85,7 @@ const typecheckApp = () => {
   );
 
   const { status, stdout } = spawnSync(compiler, ["-p", app, "--listFiles"], {
+    cwd: app,
     encoding: "utf-8",
   });
 
@@ -112,10 +107,52 @@ const typecheckApp = () => {
 
 describe("published declarations", () => {
   it("typecheck in an app with skipLibCheck off, lib ES2022 and DOM, and no @types/node, and load no declarations outside puppy", () => {
-    expect(typecheckApp()).toStrictEqual({
-      errors: [],
+    expect(
+      typecheckApp(
+        "every-entry",
+        Object.keys(manifest.exports)
+          .map(
+            (entry, index) =>
+              `export * as entry${index} from "puppy/${entry.slice(2)}";\n`
+          )
+          .join("")
+      )
+    ).toStrictEqual({ errors: [], foreign: [], status: 0 });
+  });
+
+  it("report each misuse once, in words that name the mistake", () => {
+    const misuses = [
+      'import { s3Upload } from "puppy/client";',
+      'import { s3Handler } from "puppy/server";',
+      "declare const secret: string | undefined;",
+      "export const route = s3Handler({",
+      '  authorize: () => ({ key: () => "k", owner: "u" }),',
+      '  bucket: { credentials: { accessKeyId: "a", secretAccessKey: "b" }, endpoint: "https://b.example.com", region: "us-east-1" },',
+      '  name: "avatars",',
+      "  onUploaded: ({ object }) => ({ key: object.key }),",
+      "  secret,",
+      "});",
+      'export const keyed = s3Upload({ endpoint: "/api", key: () => "k" });',
+      'export const captioned = s3Upload<{ caption: string }>({ endpoint: "/api" });',
+      'export const signed = s3Upload({ headers: { a: "b" }, sign: () => ({ url: "https://b.example.com" }) });',
+    ];
+
+    expect(typecheckApp("misuses", misuses.join("\n"))).toStrictEqual({
+      errors: [
+        "app.ts(9,3): error TS2769: No overload matches this call.",
+        "  The last overload gave the following error.",
+        "    Type 'string | undefined' is not assignable to type 'string'.",
+        "      Type 'undefined' is not assignable to type 'string'.",
+        "app.ts(11,33): error TS2769: No overload matches this call.",
+        "  The last overload gave the following error.",
+        `    Type '"/api"' is not assignable to type '"endpoint goes without sign and key, and its one type argument is typeof your s3Handler route"'.`,
+        `app.ts(12,58): error TS2322: Type '"/api"' is not assignable to type '"endpoint goes without sign and key, and its one type argument is typeof your s3Handler route"'.`,
+        "app.ts(13,34): error TS2769: No overload matches this call.",
+        "  The last overload gave the following error.",
+        `    Type '{ a: string; }' is not assignable to type '"headers go to an s3Handler route through endpoint. With sign, return each S3 request's headers from sign"'.`,
+      ],
       foreign: [],
-      status: 0,
+      status: 1,
     });
   });
 });

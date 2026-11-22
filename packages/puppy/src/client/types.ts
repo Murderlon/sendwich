@@ -349,9 +349,9 @@ export interface S3SignOptions<Meta, Input> extends S3UploadCommon {
   readonly key?: (
     context: Omit<S3UploadContext<Meta, Input>, "signal">
   ) => string;
-  readonly endpoint?: never;
-  readonly headers?: never;
-  readonly credentials?: never;
+  readonly endpoint?: "endpoint goes without sign and key, and its one type argument is typeof your s3Handler route";
+  readonly headers?: "headers go to an s3Handler route through endpoint. With sign, return each S3 request's headers from sign";
+  readonly credentials?: "credentials go to an s3Handler route through endpoint, and sign sends none to S3";
 }
 
 export interface S3EndpointOptions extends S3UploadCommon {

@@ -462,7 +462,7 @@ export function s3Upload<Meta, Input>(
     );
   };
 
-  const { headers: routeOption } = options;
+  const routeOption = options.sign === undefined ? options.headers : undefined;
 
   const routeHeaders = (
     Predicate.isFunction(routeOption)

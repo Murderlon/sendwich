@@ -347,7 +347,7 @@ const grantRefusal = ({ reason }: GrantRefused) =>
       : "The upload grant is not valid for this route. Retry the file to start the upload again."
   );
 
-export const s3Handler = <
+export function s3Handler<
   Input = undefined,
   Context = undefined,
   Data = never,
@@ -355,8 +355,23 @@ export const s3Handler = <
   Meta = undefined,
   SentMeta = never,
 >(
+  options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta> & {
+    readonly onUploaded?: undefined;
+  }
+): S3Handler<Context, Sent, never, SentMeta, Meta>;
+export function s3Handler<
+  Input = undefined,
+  Context = undefined,
+  Data = unknown,
+  Sent = Input,
+  Meta = undefined,
+  SentMeta = never,
+>(
   options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
-): S3Handler<Context, Sent, Data, SentMeta, Meta> => {
+): S3Handler<Context, Sent, NoInfer<Data>, SentMeta, Meta>;
+export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
+  options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
+): S3Handler<Context, Sent, Data, SentMeta, Meta> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -802,4 +817,4 @@ export const s3Handler = <
         )
       ),
   });
-};
+}
