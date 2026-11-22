@@ -32,7 +32,9 @@ export type VueUploaderOptions<Options> = {
 };
 
 type VueArguments<Arguments extends readonly unknown[]> = {
-  readonly [Index in keyof Arguments]: VueUploaderOptions<Arguments[Index]>;
+  readonly [Index in keyof Arguments]: VueUploaderOptions<
+    Exclude<Arguments[Index], (...options: never) => void>
+  >;
 };
 
 export type VueDropzoneOptions = {

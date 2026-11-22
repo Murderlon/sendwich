@@ -687,6 +687,7 @@ describe("httpUpload(...).uploader", () => {
         let options: UploaderOptions<unknown, unknown, Album> = {
           autoUpload: false,
           input: { album: "A-1" },
+          onBeforeUpload: () => false,
         };
 
         const uploader = albums.uploader(() => options);

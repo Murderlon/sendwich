@@ -455,6 +455,30 @@ describe("@puppy/svelte", () => {
       })
   );
 
+  it("keeps an effect that adds files from tracking the state the options getter reads", () => {
+    const album = $state({ refuse: false });
+    let runs = 0;
+
+    const stop = $effect.root(() => {
+      const uploader = useUploader(attachments, () => ({
+        input: { ticketId: "A-1" },
+        onBeforeAdd: album.refuse ? refuse : keep,
+      }));
+
+      $effect(() => {
+        runs += 1;
+        uploader.add([png(`run-${runs}.png`)]);
+      });
+    });
+
+    flushSync();
+    album.refuse = true;
+    flushSync();
+    stop();
+
+    expect(runs).toBe(1);
+  });
+
   it.live(
     "reads the input and hooks from the options getter at each batch",
     () =>
