@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
-import { run, textFile, until } from "./fixtures.js";
+import { advance, fakeTime, poll, run, textFile, until } from "./fixtures.js";
 import {
   app,
   confirmingRoute,
@@ -117,6 +118,90 @@ describe("s3Upload with endpoint", () => {
           { key: "avatars/user-1/a.txt", size: 4, type: "text/plain" },
           { key: "avatars/user-1/b.txt", size: 4, type: "text/plain" },
         ]);
+      })
+  );
+
+  it.live(
+    "retries a start request the route answered 503, after the backoff, under the attempts every request has",
+    () =>
+      Effect.gen(function* retriedStart() {
+        yield* fakeTime;
+
+        const route = routeFor(() => ({
+          key: () => "notes/a.txt",
+          owner: "user-1",
+        }));
+
+        let busy = 1;
+
+        const seen = serve((request) =>
+          request
+            .clone()
+            .text()
+            .then((body) => {
+              if (body.includes('"start"') && busy > 0) {
+                busy -= 1;
+
+                return new Response("busy", { status: 503 });
+              }
+
+              return route(request);
+            })
+        );
+
+        const done = yield* Effect.forkChild(
+          run(s3Upload({ endpoint: app }).upload, [
+            textFile("a.txt", "text/plain"),
+          ])
+        );
+
+        yield* poll(() => seen.length === 1);
+        yield* advance(999);
+        const backingOff = routeLog(seen);
+
+        yield* advance(1);
+
+        const outcome = yield* Fiber.join(done);
+
+        expect([
+          backingOff,
+          outcome.completed.map(({ name }) => name),
+          routeLog(seen),
+        ]).toStrictEqual([
+          [["start", ""]],
+          ["a.txt"],
+          [
+            ["start", ""],
+            ["start", ""],
+            ["sign", "putObject"],
+          ],
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "sends one start request when retry.attempts is 1, and fails each file with the attempt it made",
+    () =>
+      Effect.gen(function* unretriedStart() {
+        const seen = serve(() =>
+          Promise.resolve(new Response("busy", { status: 503 }))
+        );
+
+        const outcome = yield* run(
+          s3Upload({ endpoint: app }).upload,
+          [textFile("a.txt", "text/plain")],
+          { retry: { attempts: 1 } }
+        );
+
+        expect([
+          outcome.failed.map(({ attempts, error, name }) => [
+            name,
+            attempts,
+            error.code,
+            error.retryable,
+          ]),
+          routeLog(seen),
+        ]).toStrictEqual([[["a.txt", 1, "server", true]], [["start", ""]]]);
       })
   );
 

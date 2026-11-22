@@ -589,7 +589,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
       if (sending.length > 0) {
         const plans = yield* Ref.update(tries, (count) => count + 1).pipe(
-          Effect.andThen(options.strategy.prepare({ files: sending, input }))
+          Effect.andThen(options.strategy.prepare({ files: sending, input })),
+          Effect.retry(retries)
         );
 
         yield* commit((state) => planned(state, plans));
