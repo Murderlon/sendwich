@@ -13,6 +13,8 @@ import type {
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
+import type { NoMeta } from "../../src/client/types.js";
+
 interface Caption {
   readonly caption: string;
 }
@@ -20,8 +22,6 @@ interface Caption {
 interface Album {
   readonly albumId: string;
 }
-
-type NoMeta = Readonly<Record<string, never>>;
 
 const url = "https://photos.s3.us-east-1.amazonaws.com/a.png?X-Amz-Signature=s";
 
@@ -148,7 +148,7 @@ describe("s3Upload", () => {
 
   it("refuses a meta type in the route slot at the call", () => {
     expectTypeOf(
-      // @ts-expect-error -- the first type argument of an endpoint is its route, and meta goes after it.
+      // @ts-expect-error -- the one type argument of an endpoint is its route, which sets the meta type.
       () => s3Upload<Caption>({ endpoint: "/api" })
     ).toBeFunction();
     expectTypeOf(
@@ -157,12 +157,11 @@ describe("s3Upload", () => {
     ).toBeFunction();
   });
 
-  it("takes the meta type after the route", () => {
+  it("refuses a meta type after the route, because the route sets meta", () => {
     expectTypeOf(
-      s3Upload<typeof albums, Caption>({ endpoint: "/api/uploads/album" })
-    ).toEqualTypeOf<
-      UploadHandle<{ url: string }, Caption, { readonly albumId: string }>
-    >();
+      // @ts-expect-error -- the route's meta schema alone sets the meta type, so an endpoint takes no meta type argument.
+      () => s3Upload<typeof albums, Caption>({ endpoint: "/api/uploads/album" })
+    ).toBeFunction();
   });
 
   it("takes the meta the route's meta schema accepts, not what it parses to", () => {

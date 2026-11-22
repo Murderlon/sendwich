@@ -393,10 +393,9 @@ const objectOf = ({ grant, key }: Granted): S3Object =>
 
 export function s3Upload<
   Route extends S3Route = S3Route<undefined, unknown, never>,
-  Meta = S3RouteMeta<Route>,
 >(
   options: S3EndpointOptions
-): UploadHandle<S3RouteResult<Route>, Meta, S3RouteInput<Route>>;
+): UploadHandle<S3RouteResult<Route>, S3RouteMeta<Route>, S3RouteInput<Route>>;
 export function s3Upload<Meta = NoMeta, Input = undefined>(
   options: S3SignOptions<Meta, Input>
 ): UploadHandle<S3Object, Meta, Input>;

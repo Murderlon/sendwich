@@ -285,9 +285,7 @@ describe("s3Upload with endpoint", () => {
         const seen = serve(route);
 
         const outcome = yield* run(
-          s3Upload<typeof route, { readonly count: bigint | number }>({
-            endpoint: app,
-          }).upload,
+          s3Upload<typeof route>({ endpoint: app }).upload,
           [
             textFile("b.txt", "text/plain"),
             {
@@ -295,6 +293,7 @@ describe("s3Upload with endpoint", () => {
               relativePath: "trip/a.txt",
             },
           ],
+          // @ts-expect-error -- the test sends meta JSON cannot carry to a route without a meta schema, as a JavaScript caller could, which the types reject.
           { meta: (file) => ({ count: file.name === "a.txt" ? 1n : 1 }) }
         );
 
@@ -882,10 +881,9 @@ describe("s3Upload with endpoint, paths and meta", () => {
         const seen = serve(route);
 
         const outcome = yield* run(
-          s3Upload<typeof route, { readonly caption: string }>({
-            endpoint: app,
-          }).upload,
+          s3Upload<typeof route>({ endpoint: app }).upload,
           [textFile("a.txt", "text/plain")],
+          // @ts-expect-error -- the test sends meta the route's meta schema refuses, as a JavaScript caller could, which the types reject.
           { meta: () => ({ caption: "hi" }) }
         );
 

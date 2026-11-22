@@ -26,6 +26,7 @@ import { placeOf, resolveUrl, transportFor } from "./transport.js";
 import type {
   HttpUploadContext,
   HttpUploadOptions,
+  NoMeta,
   UploadError,
   UploadHandle,
 } from "./types.js";
@@ -188,11 +189,7 @@ const refusalOf = (
   }
 };
 
-export const httpUpload = <
-  Result = unknown,
-  Meta = Readonly<Record<string, never>>,
-  Input = undefined,
->(
+export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   options: HttpUploadOptions<Meta, Input>
 ): UploadHandle<Result, Meta, Input> => {
   const parsed = decodeOptions(options).pipe(
