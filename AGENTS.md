@@ -29,7 +29,7 @@ puppy is a client library for uploading files over HTTP to the app's own backend
 | --- | --- | --- | --- |
 | `#protocol` | `packages/puppy/src/protocol/` | Private, through the package.json `imports` field. The rules every end must agree on: restriction matching and size parsing, the S3 request shapes and part layout, SigV4 presigning. `#protocol/types` holds the types public declarations name, and imports no Effect | nothing |
 | `puppy/client` | `packages/puppy/src/client/` | `httpUpload`, `s3Upload` and `signWithCredentials`, the uploader store, the per-file lifecycle, retries, progress | `#protocol` |
-| `puppy/server` | `packages/puppy/src/server/` | `s3Handler`: the route that authorizes a batch, seals a grant per file, presigns each S3 request within it, and confirms each finished upload, plus `verify` and `url` for the app's backend, and `toNodeHandler` to mount it on `node:http` or Express. It reads no `node:` module, because it also loads on edge runtimes | `#protocol` |
+| `puppy/server` | `packages/puppy/src/server/` | `s3Handler`: the route that authorizes a batch, seals a grant per file, presigns each S3 request within it, and confirms each finished upload, plus `verify` and `url` for the app's backend | `#protocol` |
 | `puppy/dom` | `packages/puppy/src/dom/` | Vanilla dropzone, file input, and paste bindings | `puppy/client` |
 | `puppy/image` | `packages/puppy/src/image/` | `resizeImage` and other transforms | `puppy/client` with `import type` only |
 | `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `packages/<framework>/src/` | Framework bindings over the uploader store | `puppy/client`, `puppy/dom`, their own framework |

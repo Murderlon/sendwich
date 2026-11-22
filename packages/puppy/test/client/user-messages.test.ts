@@ -1,6 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test feeds toNodeHandler a body as the Node stream a server reads
-import { Readable } from "node:stream";
-
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -9,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { httpUpload, s3Upload } from "puppy/client";
 import type { UploadError, UploadHandle, UploadResult } from "puppy/client";
-import { s3Handler, toNodeHandler, UploadRefusedError } from "puppy/server";
+import { s3Handler, UploadRefusedError } from "puppy/server";
 import { vi } from "vitest";
 
 import { advance, fakeTime, presignedFor, run, textFile } from "./fixtures.js";
@@ -427,34 +424,8 @@ const redeployed = s3Handler({
   secret,
 });
 
-const postedToNode = (body: Uint8Array) =>
-  Effect.callback<Response>((resume) => {
-    let status = 0;
-
-    toNodeHandler(route())(
-      Object.assign(Readable.from([body]), {
-        headers: { "content-type": "application/json" },
-        method: "POST",
-        url: "/api/uploads",
-      }),
-      {
-        end: (sent) => {
-          resume(Effect.succeed(new Response(sent ?? null, { status })));
-        },
-        headersSent: false,
-        writeHead: (code) => {
-          status = code;
-        },
-      }
-    );
-  });
-
 const refusals = [
   ["a body that is not JSON", postedText(route(), "not json")],
-  [
-    "a body over 16 MiB through toNodeHandler",
-    postedToNode(new Uint8Array(16 * 1024 ** 2 + 1)),
-  ],
   ["a body over 16 MiB", postedText(route(), " ".repeat(16 * 1024 ** 2 + 1))],
   ["a start without files", posted(route(), { type: "start" })],
   [
@@ -675,7 +646,6 @@ const expectedCodes = [
   ["the route's headers rejected", "server"],
   ["meta held a value JSON cannot carry", "server"],
   ["s3Handler refused a body that is not JSON", "bad_input"],
-  ["s3Handler refused a body over 16 MiB through toNodeHandler", "bad_input"],
   ["s3Handler refused a body over 16 MiB", "bad_input"],
   ["s3Handler refused a start without files", "bad_input"],
   ["s3Handler refused more files than maxFiles", "bad_input"],
