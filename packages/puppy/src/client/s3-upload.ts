@@ -11,7 +11,6 @@ import type {
   CompleteRequest,
   OpenRequest,
   RefusalBody,
-  S3Request,
   SignRequest,
 } from "#protocol";
 import {
@@ -30,6 +29,7 @@ import {
   startResponse,
   tagOf,
 } from "#protocol";
+import type { S3Request } from "#protocol/types";
 
 import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, serverFailure, userMessages } from "./failure.js";
@@ -462,7 +462,7 @@ export function s3Upload<Meta, Input>(
     );
   };
 
-  const { headers: routeOption } = options;
+  const routeOption = options.sign === undefined ? options.headers : undefined;
 
   const routeHeaders = (
     Predicate.isFunction(routeOption)

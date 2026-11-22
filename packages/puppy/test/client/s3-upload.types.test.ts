@@ -2,15 +2,16 @@ import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import type {
   CompletedFile,
+  NoMeta,
   S3EndpointObject,
   S3Object,
+  S3RouteMeta,
   SavedFile,
+  SavedFileOf,
   UploadHandle,
 } from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
-
-import type { NoMeta } from "../../src/client/types.js";
 
 interface Caption {
   readonly caption: string;
@@ -157,6 +158,24 @@ describe("s3Upload", () => {
     ).toEqualTypeOf<
       UploadHandle<S3EndpointObject, { readonly rating: string }, undefined>
     >();
+  });
+
+  it("names a saved file of a handle by the handle alone", () => {
+    const captioned = s3Handler({
+      ...routeOptions,
+      meta: Schema.toStandardSchemaV1(
+        Schema.Struct({ caption: Schema.String })
+      ),
+    });
+
+    const attachments = s3Upload<typeof captioned>({ endpoint: "/api" });
+
+    expectTypeOf<SavedFileOf<typeof attachments>>().toEqualTypeOf<
+      SavedFile<S3EndpointObject, { readonly caption: string }>
+    >();
+    expectTypeOf<S3RouteMeta<typeof captioned>>().toEqualTypeOf<{
+      readonly caption: string;
+    }>();
   });
 
   it("puts back a saved file from its id, name, size, type and result, with a null token for a file the app stored earlier", () => {

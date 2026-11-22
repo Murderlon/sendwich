@@ -119,8 +119,18 @@ describe("s3Upload with endpoint", () => {
             )
           )
         ).toStrictEqual([
-          { key: "avatars/user-1/a.txt", size: 4, type: "text/plain" },
-          { key: "avatars/user-1/b.txt", size: 4, type: "text/plain" },
+          {
+            key: "avatars/user-1/a.txt",
+            meta: undefined,
+            size: 4,
+            type: "text/plain",
+          },
+          {
+            key: "avatars/user-1/b.txt",
+            meta: undefined,
+            size: 4,
+            type: "text/plain",
+          },
         ]);
       })
   );

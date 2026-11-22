@@ -9,28 +9,26 @@ import { objectUrl, presign } from "#protocol";
 
 import type { Grant } from "./grant.js";
 import { openGrant } from "./grant.js";
+import type { StoredObject, VerifiedUpload } from "./s3-handler.js";
 import { headObject } from "./s3.js";
 import type { UploadRefusedError } from "./upload-refused.js";
-
-export interface VerifiedUpload {
-  readonly key: string;
-  readonly size: number;
-  readonly type: string;
-}
 
 interface Bucket {
   readonly endpoint: URL;
   readonly signingKey: Effect.Effect<SigningKey>;
 }
 
-interface Verifier extends Bucket {
+interface Verifier<Meta> extends Bucket {
   readonly secret: string;
   readonly scope: string;
+  readonly meta: (
+    sealed: Schema.Json | undefined
+  ) => Effect.Effect<Meta, Unverified>;
 }
 
 class Unverified extends Data.TaggedError("Unverified")<{
   readonly code: UploadRefusedError["code"];
-  readonly message: string;
+  readonly detail: string;
 }> {}
 
 const headLifetime = 60;
@@ -41,8 +39,8 @@ const decodeCheck = Schema.decodeUnknownResult(
   Schema.Struct({ owner: Schema.NonEmptyString })
 );
 
-const unverified = (code: UploadRefusedError["code"], message: string) =>
-  new Unverified({ code, message });
+export const unverified = (code: UploadRefusedError["code"], detail: string) =>
+  new Unverified({ code, detail });
 
 export const storedUpload = Effect.fnUntraced(function* storedUpload(
   { endpoint, signingKey }: Bucket,
@@ -77,11 +75,11 @@ export const storedUpload = Effect.fnUntraced(function* storedUpload(
     key: grant.key,
     size: grant.size,
     type: grant.type,
-  } satisfies VerifiedUpload;
+  } satisfies StoredObject;
 });
 
-export const verifyUpload = Effect.fnUntraced(function* verifyUpload(
-  { endpoint, scope, secret, signingKey }: Verifier,
+export const verifyUpload = Effect.fnUntraced(function* verifyUpload<Meta>(
+  { endpoint, meta, scope, secret, signingKey }: Verifier<Meta>,
   token: string,
   check: { readonly owner: string }
 ) {
@@ -125,5 +123,8 @@ export const verifyUpload = Effect.fnUntraced(function* verifyUpload(
     );
   }
 
-  return yield* storedUpload({ endpoint, signingKey }, grant);
+  const parsed = yield* meta(grant.meta);
+  const stored = yield* storedUpload({ endpoint, signingKey }, grant);
+
+  return { ...stored, meta: parsed } satisfies VerifiedUpload<Meta>;
 });

@@ -11,10 +11,10 @@ export type {
   S3Keys,
   UploadBatch,
   Uploaded,
+  StoredObject,
+  VerifiedUpload,
 } from "./s3-handler.js";
 
-export type { VerifiedUpload } from "./verify.js";
-
-export type { Size } from "#protocol";
+export type { Size } from "#protocol/types";
 
 export type { StandardSchemaV1 } from "./standard-schema.js";

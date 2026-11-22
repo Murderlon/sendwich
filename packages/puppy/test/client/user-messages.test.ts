@@ -1,12 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { httpUpload, s3Upload } from "puppy/client";
 import type { UploadError, UploadHandle, UploadResult } from "puppy/client";
-import { s3Handler } from "puppy/server";
+import { s3Handler, UploadRefusedError } from "puppy/server";
 import { vi } from "vitest";
 
-import { presignedFor, run, textFile } from "./fixtures.js";
+import { advance, fakeTime, presignedFor, run, textFile } from "./fixtures.js";
 
 const endpoint = "https://api.example.com/photos";
 
@@ -34,7 +37,7 @@ const leaks = [
   { name: "a code identifier", pattern: /\b[a-z]+_[a-z]+\b|\b[a-z]+[A-Z]\w*/u },
 ];
 
-const leaksOf = ({ message }: UploadError) =>
+const leaksOf = ({ message }: { readonly message: string }) =>
   leaks.flatMap(({ name, pattern }) => (pattern.test(message) ? [name] : []));
 
 const errorOf = <Result, Meta>({
@@ -465,6 +468,7 @@ const redeployed = s3Handler({
 
 const refusals = [
   ["a body that is not JSON", postedText(route(), "not json")],
+  ["a body over 16 MiB", postedText(route(), " ".repeat(16 * 1024 ** 2 + 1))],
   ["a start without files", posted(route(), { type: "start" })],
   [
     "more files than maxFiles",
@@ -688,6 +692,7 @@ const expectedCodes = [
   ["the route's headers rejected", "server"],
   ["meta held a value JSON cannot carry", "server"],
   ["s3Handler refused a body that is not JSON", "bad_input"],
+  ["s3Handler refused a body over 16 MiB", "bad_input"],
   ["s3Handler refused a start without files", "bad_input"],
   ["s3Handler refused more files than maxFiles", "bad_input"],
   ["s3Handler refused a type accept leaves out", "invalid_type"],
@@ -726,6 +731,90 @@ describe("UploadError.message", () => {
           error?.code ?? "no error",
           error === null ? [] : leaksOf(error),
         ]).toStrictEqual([codeOf.get(name), []]);
+      })
+  );
+});
+
+const day = 24 * 60 * 60 * 1000;
+
+const refusedVerifying = <R>(token: Effect.Effect<string, never, R>) =>
+  token.pipe(
+    Effect.flatMap((sealed) =>
+      Effect.promise(() => route().verify(sealed, { owner: "user-1" })).pipe(
+        Effect.exit
+      )
+    ),
+    Effect.map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
+    )
+  );
+
+const verifyRefusals = [
+  ["a missing token", refusedVerifying(Effect.succeed(""))],
+  [
+    "a token 24 hours old",
+    fakeTime.pipe(
+      Effect.andThen(grantOf(route())),
+      Effect.tap(() => advance(day)),
+      (token) => refusedVerifying(token),
+      Effect.scoped
+    ),
+  ],
+  [
+    "a token S3 holds no object for",
+    s3Stub(new Response(null, { status: 404 })).pipe(
+      Effect.andThen(refusedVerifying(grantOf(route())))
+    ),
+  ],
+  [
+    "a token S3 holds another object for",
+    s3Stub(
+      new Response(null, {
+        headers: { "content-length": "11", "content-type": "image/png" },
+      })
+    ).pipe(Effect.andThen(refusedVerifying(grantOf(route())))),
+  ],
+  [
+    "a token S3 cannot be reached for",
+    grantOf(route()).pipe(
+      Effect.tap(() => unreachable),
+      (token) => refusedVerifying(token)
+    ),
+  ],
+] as const;
+
+describe("verify's errors", () => {
+  it.live(
+    "name no URL, status, option, key or code in any error verify throws, and every detail says what happened",
+    () =>
+      Effect.gen(function* everyRefusal() {
+        const seen: (readonly [string, unknown])[] = [];
+
+        for (const [name, build] of verifyRefusals) {
+          seen.push([name, yield* build]);
+        }
+
+        expect(
+          seen.map(([name, error]) =>
+            error instanceof Error &&
+            Predicate.hasProperty(error, "detail") &&
+            Predicate.isString(error.detail)
+              ? [
+                  name,
+                  error instanceof UploadRefusedError ? error.code : error.name,
+                  leaksOf(error),
+                  error.message.includes("me.png"),
+                  error.detail.length > 0,
+                ]
+              : [name, error]
+          )
+        ).toStrictEqual([
+          ["a missing token", "forbidden", [], false, true],
+          ["a token 24 hours old", "expired", [], false, true],
+          ["a token S3 holds no object for", "not_found", [], false, true],
+          ["a token S3 holds another object for", "conflict", [], false, true],
+          ["a token S3 cannot be reached for", "S3Failure", [], false, true],
+        ]);
       })
   );
 });

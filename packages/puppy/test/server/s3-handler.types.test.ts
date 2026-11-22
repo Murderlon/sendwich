@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import type { ClaimedFile, S3Handler } from "puppy/server";
+import type { S3RouteResult } from "puppy/client";
+import type { ClaimedFile, S3Handler, VerifiedUpload } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
@@ -71,7 +72,79 @@ describe("s3Handler", () => {
     });
 
     expectTypeOf(route).toEqualTypeOf<
-      S3Handler<undefined, undefined, number, { readonly rating: string }>
+      S3Handler<
+        undefined,
+        undefined,
+        number,
+        { readonly rating: string },
+        { readonly rating: number }
+      >
     >();
+  });
+});
+
+declare const maybeSecret: string | undefined;
+
+describe("s3Handler's type errors", () => {
+  it("reports a secret that may be undefined on secret alone, and not again on onUploaded", () => {
+    expectTypeOf(() =>
+      s3Handler({
+        authorize: () => ({ key: (file) => file.name, owner: "u" }),
+        bucket,
+        name: "avatars",
+        onUploaded: ({ object }) => ({ key: object.key }),
+        // @ts-expect-error -- secret must be a string, and the call reports no other error.
+        secret: maybeSecret,
+      })
+    ).toBeFunction();
+  });
+
+  it("types what onUploaded answers as unknown when the type arguments name the context and leave the data out", () => {
+    const route = s3Handler<undefined, Locals>({
+      authorize: (_batch, { user }) => ({
+        key: (file) => file.name,
+        owner: user,
+      }),
+      bucket,
+      name: "avatars",
+      onUploaded: ({ object }) => Promise.resolve({ id: object.key }),
+      secret: "a test secret that is at least 32 bytes long",
+    });
+
+    expectTypeOf<S3RouteResult<typeof route>>().toEqualTypeOf<unknown>();
+  });
+});
+
+describe("verify", () => {
+  it("answers the meta schema's output as meta, and undefined on a route without a meta schema", () => {
+    const avatars = s3Handler({
+      authorize: () => ({ key: (file) => file.name, owner: "u" }),
+      bucket,
+      meta: Schema.toStandardSchemaV1(
+        Schema.Struct({
+          caption: Schema.String,
+          rating: Schema.FiniteFromString,
+        })
+      ),
+      name: "avatars",
+      secret: "a test secret that is at least 32 bytes long",
+    });
+
+    const attachments = s3Handler({
+      authorize: () => ({ key: (file) => file.name, owner: "u" }),
+      bucket,
+      name: "attachments",
+      secret: "a test secret that is at least 32 bytes long",
+    });
+
+    expectTypeOf(avatars.verify).returns.resolves.toEqualTypeOf<
+      VerifiedUpload<{ readonly caption: string; readonly rating: number }>
+    >();
+    expectTypeOf(attachments.verify).returns.resolves.toEqualTypeOf<{
+      readonly key: string;
+      readonly size: number;
+      readonly type: string;
+      readonly meta: undefined;
+    }>();
   });
 });

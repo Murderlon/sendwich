@@ -99,6 +99,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             )
           ).toStrictEqual({
             key: `verified/${name}`,
+            meta: undefined,
             size,
             type: "text/plain",
           });

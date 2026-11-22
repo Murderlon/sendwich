@@ -12,6 +12,11 @@
       "@puppy/source": "./src/protocol/index.ts",
       "types": "./dist/protocol/index.d.ts",
       "default": "./dist/protocol/index.js"
+    },
+    "#protocol/types": {
+      "@puppy/source": "./src/protocol/types.ts",
+      "types": "./dist/protocol/types.d.ts",
+      "default": "./dist/protocol/types.js"
     }
   },
   "exports": {

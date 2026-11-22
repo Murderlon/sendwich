@@ -6,7 +6,7 @@ export { signWithCredentials } from "./sigv4.js";
 
 export type { S3Credentials, SignWithCredentialsOptions } from "./sigv4.js";
 
-export type { S3Request, Size } from "#protocol";
+export type { S3Request, Size } from "#protocol/types";
 
 export type {
   BatchUploadOptions,
@@ -14,12 +14,14 @@ export type {
   BoundUploader,
   CanceledFile,
   CompletedFile,
+  SavedFileOf,
   DroppedFile,
   FailedFile,
   FileBase,
   HttpUploadContext,
   HttpUploadOptions,
   Messages,
+  NoMeta,
   PreviewOption,
   Progress,
   Rejection,
@@ -28,6 +30,7 @@ export type {
   S3Object,
   S3Route,
   S3RouteInput,
+  S3RouteMeta,
   S3RouteResult,
   S3SignOptions,
   SavedFile,

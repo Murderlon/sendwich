@@ -4,7 +4,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { acceptList, sizeBytes } from "#protocol";
-import type { Size } from "#protocol";
+import type { Size } from "#protocol/types";
 
 import { abandon, addedOf } from "./lifecycle.js";
 import { atLeastOne } from "./shared.js";

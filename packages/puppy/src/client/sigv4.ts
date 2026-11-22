@@ -6,8 +6,8 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { S3Request } from "#protocol";
 import { objectUrl, presign, requestOf } from "#protocol";
+import type { S3Request } from "#protocol/types";
 
 import { messageOf } from "./failure.js";
 import { hook } from "./shared.js";

@@ -21,7 +21,6 @@ export default defineEventHandler(
       relativePath: null,
       result: { key: object.key, url },
       size: object.size,
-      status: "complete",
       type: object.type,
     };
   }

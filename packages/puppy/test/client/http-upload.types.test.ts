@@ -3,15 +3,15 @@ import type {
   BatchUploadResult,
   CompletedFile,
   FailedFile,
+  NoMeta,
   SavedFile,
+  SavedFileOf,
   UploadError,
   UploadHandle,
   Uploader,
   UploadResult,
 } from "puppy/client";
 import { describe, expectTypeOf, it } from "vitest";
-
-import type { NoMeta } from "../../src/client/types.js";
 
 interface Photo {
   readonly id: string;
@@ -60,6 +60,18 @@ describe("httpUpload's handle", () => {
     >().toEqualTypeOf<
       CompletedFile<Photo, Caption> & { readonly file: File }
     >();
+  });
+
+  it("names a saved file of a handle by the handle alone, whether or not it takes input", () => {
+    expectTypeOf<SavedFileOf<typeof photos>>().toEqualTypeOf<
+      SavedFile<Photo, Caption>
+    >();
+    expectTypeOf<SavedFileOf<typeof albums>>().toEqualTypeOf<
+      SavedFile<Photo, Caption>
+    >();
+    expectTypeOf<
+      SavedFileOf<ReturnType<typeof httpUpload<Photo>>>
+    >().toEqualTypeOf<SavedFile<Photo, NoMeta>>();
   });
 
   it("keeps the options argument and its input property required when the handle takes input", () => {

@@ -21,7 +21,6 @@ export type {
   OpenRequest,
   RefusalBody,
   RefusalIssue,
-  RouteTypes,
   SignRequest,
   StartRequest,
 } from "./endpoint.js";
@@ -34,16 +33,11 @@ export {
   sizeTexts,
 } from "./restrictions.js";
 
-export type {
-  FileClaim,
-  FileRejection,
-  Restrictions,
-  Size,
-} from "./restrictions.js";
+export type { FileRejection, Restrictions } from "./restrictions.js";
 
 export { contentTypeOf, partSizeOf, partsOf, requestOf, tagOf } from "./s3.js";
 
-export type { Part, RequestLine, S3Request } from "./s3.js";
+export type { Part, RequestLine } from "./s3.js";
 
 export { objectUrl, presign } from "./sigv4.js";
 

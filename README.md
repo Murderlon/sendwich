@@ -37,11 +37,13 @@ Each file is one request. The default is a multipart `POST` with the file in the
 
 A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
+`httpUpload<Result, Meta, Input>` takes the result, meta and input types in that order. To type the input of a handle whose files take no meta, pass `NoMeta` from `puppy/client` as the meta type, as in `httpUpload<{ id: string }, NoMeta, { albumId: string }>`.
+
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Each entry of the three lists carries `file`, the `File` you passed, or the `file` of a `{ file, relativePath }`, so a script can match each result to its input. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
 A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. The check runs before `onBeforeAdd` and any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
 
-`accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
+`maxSize` is a byte count, such as `8000000`, or a size such as `"8MB"`, `"1.5GiB"` or `"512KiB"`. A size is a number in plain digits, then one of `B`, `KB`, `MB`, `GB`, `KiB`, `MiB` and `GiB` with no space between. Its decimal part may start with at most two zeros, and it must come to a whole number of bytes. `"8 MB"` fails to typecheck, and so does a size built in a template such as `` `${n}MB` ``, so pass a computed size as a byte count, such as `n * 1_000_000`. `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
 puppy has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.
 
@@ -96,6 +98,10 @@ Mount the route. This one is a Next route handler:
 ```ts
 export const POST = (request: Request) => avatars(request);
 ```
+
+The route reads at most 16 MiB of the request body. `s3Upload` sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, comes near that. It stops reading a larger body and answers `413` with a refusal before `authorize` runs.
+
+The route is a fetch handler, `(request, context) => Promise<Response>`, so Next, Hono, Bun and other fetch-style frameworks mount it directly. `node:http` and Express pass `(req, res)` rather than a `Request`, so they need a fetch adapter.
 
 Point `s3Upload` at it, and pass the handler's type. A type-only import ships no server code to the browser:
 
@@ -185,16 +191,16 @@ const upload = await attachments.verify(token, { owner: user.id });
 await db.posts.insert({ authorId: user.id, fileKey: upload.key });
 ```
 
-`verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type }` when the stored object has the size and type of the grant. Otherwise it rejects with an `UploadRefusedError`, whose `message` says what to do next and whose `code` is one of these:
+`verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type, meta }` when the stored object has the size and type of the grant. `meta` is the file's meta, parsed by the route's `meta` schema from the copy in the token as for `onUploaded`, so a form can save a caption without trusting the browser. It is `undefined` on a route without a `meta` schema. Otherwise it rejects with an `UploadRefusedError`. Its `message` is safe to show the user and names no key. Its `detail` is for you: it names the key and what S3 holds. Its `code` is one of these:
 
 | `code` | When |
 | --- | --- |
-| `forbidden` | The token is missing, edited, or sealed by another route, or it belongs to another owner. |
+| `forbidden` | The token is missing, edited, or sealed by another route, it belongs to another owner, or its meta no longer matches the route's `meta` schema. |
 | `expired` | The upload started more than 24 hours ago. |
 | `not_found` | S3 has no object at the key, so the upload has not finished. |
 | `conflict` | The object at the key has another size or type, because a later upload replaced it. |
 
-Any other answer from S3 rejects with an `Error` that names the status. An empty `owner` throws a `TypeError`.
+When S3 gives any other answer or cannot be reached, `verify` rejects with an `Error` whose `message` is safe to show and whose `detail` names the status, the key and what to check. An empty `owner` throws a `TypeError`.
 
 Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
@@ -218,7 +224,7 @@ const uploader = useUploader(attachments, {
 
 `token: null` marks a file the record already holds. A file the browser uploads always resolves with a string token.
 
-`uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
+`SavedFileOf<typeof attachments>` is the type of such an object, with the result and meta types of the handle. `uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
 
 On submit, send each complete file's `id` and `result.token`. The backend calls `verify` on the files whose token is not null. It keeps a file whose token is null only when the record already has its `id`. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
 

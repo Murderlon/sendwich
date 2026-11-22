@@ -98,6 +98,29 @@ const settled = <A>(promise: () => Promise<A>) =>
 const thrown = (handler: (request: Request) => Promise<Response>, body: Body) =>
   settled(() => handler(requestOf(body)));
 
+const streamed = (chunks: number) => {
+  const chunkBytes = 64 * 1024;
+  const read = { bytes: 0, canceled: false };
+
+  const body = new ReadableStream<Uint8Array>({
+    cancel: () => {
+      read.canceled = true;
+    },
+    pull: (controller) => {
+      if (read.bytes === chunks * chunkBytes) {
+        controller.close();
+
+        return;
+      }
+
+      read.bytes += chunkBytes;
+      controller.enqueue(new Uint8Array(chunkBytes).fill(32));
+    },
+  });
+
+  return { body, read };
+};
+
 const grantOf = Effect.fnUntraced(function* grantOf(
   handler: (request: Request) => Promise<Response>,
   file: Claim = photo
@@ -557,6 +580,125 @@ describe("s3Handler start", () => {
       })
   );
 
+  it.effect(
+    "stops reading a body streamed past 16 MiB and answers 413 bad_input before authorize runs",
+    () =>
+      Effect.gen(function* largeBody() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        const { body, read } = streamed(320);
+
+        const answered = yield* Effect.promise(() =>
+          avatars({ authorize })(
+            new Request("https://app.example.com/api/uploads", {
+              body,
+              duplex: "half",
+              method: "POST",
+            })
+          )
+        ).pipe(Effect.flatMap(answer));
+
+        expect([answered, read.canceled]).toStrictEqual([
+          {
+            json: {
+              code: "bad_input",
+              detail:
+                "puppy/server stopped reading the request body past 16777216 bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.",
+              message: "The upload was refused. Check the file and try again.",
+            },
+            status: 413,
+          },
+          true,
+        ]);
+        expect(read.bytes).toBeLessThan(17 * 1024 ** 2);
+        expect(authorize).not.toHaveBeenCalled();
+      })
+  );
+
+  it.effect("reads a body of exactly 16 MiB", () =>
+    Effect.gen(function* fullBody() {
+      const sent = JSON.stringify({ files: [photo], type: "start" });
+
+      const { json, status } = yield* post(avatars(), {
+        raw: `${sent}${" ".repeat(16 * 1024 ** 2 - sent.length)}`,
+      });
+
+      expect([status, json]).toMatchObject([
+        200,
+        { files: [{ key: "avatars/user-1/me.png" }] },
+      ]);
+    })
+  );
+
+  it.effect(
+    "answers 400 bad_input for a start request followed by a cut-off UTF-8 character, before authorize runs",
+    () =>
+      Effect.gen(function* cutOffCharacter() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        const sent = new TextEncoder().encode(
+          JSON.stringify({ files: [photo], type: "start" })
+        );
+
+        const answered = yield* Effect.promise(() =>
+          avatars({ authorize })(
+            new Request("https://app.example.com/api/uploads", {
+              body: new Uint8Array([...sent, 0xe2]),
+              method: "POST",
+            })
+          )
+        ).pipe(Effect.flatMap(answer));
+
+        expect([
+          answered.status,
+          answered.json,
+          authorize.mock.calls.length,
+        ]).toMatchObject([400, { code: "bad_input" }, 0]);
+      })
+  );
+
+  it.effect(
+    "answers 400 bad_input when the request body breaks off while it reads, before authorize runs",
+    () =>
+      Effect.gen(function* brokenBody() {
+        const authorize = vi.fn(() => ({
+          key: () => "never",
+          owner: "user-1",
+        }));
+
+        const answered = yield* Effect.promise(() =>
+          avatars({ authorize })(
+            new Request("https://app.example.com/api/uploads", {
+              body: new ReadableStream<Uint8Array>({
+                pull: (controller) => {
+                  controller.error(new Error("aborted"));
+                },
+              }),
+              duplex: "half",
+              method: "POST",
+            })
+          )
+        ).pipe(Effect.flatMap(answer));
+
+        expect(answered).toStrictEqual({
+          json: {
+            code: "bad_input",
+            detail:
+              "puppy/server could not read this request: the body broke off while it was read. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.",
+            message: "The upload was refused. Check the file and try again.",
+          },
+          status: 400,
+        });
+        expect(authorize).not.toHaveBeenCalled();
+      })
+  );
+
   it.effect.each([
     { key: "", name: "an empty key" },
     { key: "avatars/../secrets", name: "a key with a .. segment" },
@@ -813,8 +955,9 @@ describe("s3Handler open", () => {
       const failure = yield* thrown(handler, { grant, type: "open" });
 
       expect(failure).toMatchObject({
-        message:
+        detail:
           "puppy s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
+        message: "The file storage is not available. Try again later.",
       });
     })
   );
@@ -1037,8 +1180,13 @@ const pngObject = stored({
   "content-type": "image/png",
 });
 
-const verified = (
-  handler: ReturnType<typeof avatars>,
+const verified = <Upload>(
+  handler: {
+    readonly verify: (
+      token: string,
+      check: { readonly owner: string }
+    ) => Promise<Upload>;
+  },
   token: string,
   owner = "user-1"
 ) => settled(() => handler.verify(token, { owner }));
@@ -1060,6 +1208,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toStrictEqual({
           key: "avatars/user-1/me.png",
+          meta: undefined,
           size: 10,
           type: "image/png",
         });
@@ -1164,7 +1313,7 @@ describe("s3Handler verify", () => {
   );
 
   it.effect(
-    "rejects with an Error that names the permissions when S3 answers 403",
+    "rejects with an Error whose detail names the permissions when S3 answers 403",
     () =>
       Effect.gen(function* denied() {
         const handler = avatars();
@@ -1173,8 +1322,9 @@ describe("s3Handler verify", () => {
         s3Replies(stored({}, 403));
 
         expect(yield* verified(handler, token)).toMatchObject({
-          message:
+          detail:
             "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+          message: "The file storage is not available. Try again later.",
         });
       })
   );
@@ -1649,7 +1799,7 @@ describe("s3Handler file paths and meta", () => {
       issues: [
         {
           message:
-            "The meta is 5013 bytes of JSON, over the limit of 4096 bytes.",
+            "The details for this file are 5013 bytes, over the limit of 4096 bytes.",
           path: [],
         },
       ],
@@ -1912,6 +2062,59 @@ describe("s3Handler file paths and meta", () => {
           status: 403,
         });
         expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
+      })
+  );
+
+  it.effect(
+    "answers the meta the token sealed from verify, parsed by the meta schema as onUploaded gets it",
+    () =>
+      Effect.gen(function* verifyMeta() {
+        const handler = ratedRoute();
+
+        const grant = yield* grantOf(handler, {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(handler, grant)).toStrictEqual({
+          key: "rated/4/me.png",
+          meta: { rating: 4 },
+          size: 10,
+          type: "image/png",
+        });
+      })
+  );
+
+  it.effect(
+    "refuses verify as forbidden, without asking S3, when the token's meta no longer matches the route's meta schema",
+    () =>
+      Effect.gen(function* changedSchemaVerify() {
+        const grant = yield* grantOf(ratedRoute(), {
+          ...photo,
+          meta: { rating: "4" },
+        });
+
+        const redeployed = s3Handler({
+          authorize: () => ({ key: () => "never", owner: "user-1" }),
+          bucket,
+          meta: Schema.toStandardSchemaV1(
+            Schema.Struct({ stars: Schema.NumberFromString })
+          ),
+          name: "rated",
+          secret,
+        });
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(redeployed, grant)).toStrictEqual(
+          new UploadRefusedError(
+            "forbidden",
+            "The meta in the upload token no longer matches the meta schema of this route. Upload the file again."
+          )
+        );
+        expect(s3Calls).toStrictEqual([]);
       })
   );
 });

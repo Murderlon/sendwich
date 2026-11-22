@@ -20,6 +20,7 @@ interface Zone {
   readonly name: ZoneName;
   readonly directory: string;
   readonly specifier: string;
+  readonly subpaths?: readonly string[];
   readonly imports: readonly ZoneName[];
   readonly typeImports: readonly ZoneName[];
   readonly browserGlobals: GlobalsPolicy;
@@ -36,6 +37,7 @@ const zones: readonly Zone[] = [
     imports: [],
     name: "protocol",
     specifier: "#protocol",
+    subpaths: ["#protocol/types"],
     typeImports: [],
   },
   {
@@ -243,7 +245,9 @@ const zoneImports = defineRule({
       }
 
       const target = zones.find(
-        (candidate) => candidate.specifier === specifier
+        (candidate) =>
+          candidate.specifier === specifier ||
+          candidate.subpaths?.includes(specifier) === true
       );
 
       if (target === undefined) {

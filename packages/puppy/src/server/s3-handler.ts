@@ -6,17 +6,15 @@ import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import type {
   CompleteRequest,
-  FileClaim,
   OpenRequest,
   RefusalBody,
   RefusalIssue,
   Restrictions,
-  RouteTypes,
   SignRequest,
-  Size,
   StartRequest,
 } from "#protocol";
 import {
@@ -40,6 +38,7 @@ import {
   sizeTexts,
   startRequest,
 } from "#protocol";
+import type { FileClaim, RouteTypes, Size } from "#protocol/types";
 
 import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
@@ -49,8 +48,7 @@ import type {
   StandardSchemaV1Issue,
 } from "./standard-schema.js";
 import { UploadRefusedError } from "./upload-refused.js";
-import type { VerifiedUpload } from "./verify.js";
-import { storedUpload, verifyUpload } from "./verify.js";
+import { storedUpload, unverified, verifyUpload } from "./verify.js";
 
 export interface S3Keys {
   readonly accessKeyId: string;
@@ -88,8 +86,18 @@ type ReadUrl = (
   options?: { readonly expiresIn?: number | undefined }
 ) => Promise<string>;
 
+export interface StoredObject {
+  readonly key: string;
+  readonly size: number;
+  readonly type: string;
+}
+
+export interface VerifiedUpload<Meta = undefined> extends StoredObject {
+  readonly meta: Meta;
+}
+
 export interface Uploaded<Meta = undefined> {
-  readonly object: VerifiedUpload;
+  readonly object: StoredObject;
   readonly owner: string;
   readonly request: Request;
   readonly url: ReadUrl;
@@ -130,13 +138,14 @@ export interface S3Handler<
   Context,
   Input = undefined,
   Data = never,
-  Meta = never,
-> extends RouteTypes<Input, Data, Meta> {
+  SentMeta = never,
+  Meta = undefined,
+> extends RouteTypes<Input, Data, SentMeta> {
   (request: Request, ...context: ContextArgument<Context>): Promise<Response>;
   readonly verify: (
     token: string,
     check: { readonly owner: string }
-  ) => Promise<VerifiedUpload>;
+  ) => Promise<VerifiedUpload<Meta>>;
   readonly url: ReadUrl;
 }
 
@@ -159,6 +168,8 @@ const s3Keys = Schema.Struct({
 const decodeKeys = Schema.decodeUnknownEffect(s3Keys);
 
 const maxObjectSize = 5 * 1024 ** 4;
+
+const maxBodyBytes = 16 * 1024 ** 2;
 
 const maxPutSize = 5 * 1024 ** 3;
 
@@ -211,6 +222,8 @@ const decodeOptions = Schema.decodeUnknownResult(
     ),
   })
 );
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
 const decodeType = Schema.decodeUnknownEffect(requestType);
 
@@ -316,11 +329,11 @@ const issuesText = (issues: readonly RefusalIssue[]) =>
     })
     .join("; ");
 
-const parsedWith = <Output>(
+const parsedWith = <Output, Refused>(
   schema: StandardSchemaV1<unknown, Output> | undefined,
   sent: Schema.Json | undefined,
-  refusal: (issues: readonly StandardSchemaV1Issue[]) => Refusal
-): Effect.Effect<Output, Refusal> => {
+  refusal: (issues: readonly StandardSchemaV1Issue[]) => Refused
+): Effect.Effect<Output, Refused> => {
   if (schema === undefined) {
     // SAFETY: Output defaults to undefined on a route without the schema, so the route passes undefined on and drops what the browser sent.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the absent schema fixes Output to its undefined default
@@ -438,7 +451,7 @@ const grantRefusal = ({ reason }: GrantRefused) =>
       : "The upload grant is not valid for this route. Retry the file to start the upload again."
   );
 
-export const s3Handler = <
+export function s3Handler<
   Input = undefined,
   Context = undefined,
   Data = never,
@@ -446,8 +459,23 @@ export const s3Handler = <
   Meta = undefined,
   SentMeta = never,
 >(
+  options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta> & {
+    readonly onUploaded?: undefined;
+  }
+): S3Handler<Context, Sent, never, SentMeta, Meta>;
+export function s3Handler<
+  Input = undefined,
+  Context = undefined,
+  Data = unknown,
+  Sent = Input,
+  Meta = undefined,
+  SentMeta = never,
+>(
   options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
-): S3Handler<Context, Sent, Data, SentMeta> => {
+): S3Handler<Context, Sent, NoInfer<Data>, SentMeta, Meta>;
+export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
+  options: S3HandlerOptions<Input, Context, Data, Sent, Meta, SentMeta>
+): S3Handler<Context, Sent, Data, SentMeta, Meta> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -534,7 +562,7 @@ export const s3Handler = <
         [
           {
             file: file.name,
-            message: `The meta is ${bytes} bytes of JSON, over the limit of ${maxMetaBytes} bytes.`,
+            message: `The details for this file are ${bytes} bytes, over the limit of ${maxMetaBytes} bytes.`,
             path: [],
           },
         ]
@@ -819,10 +847,36 @@ export const s3Handler = <
     request: Request,
     context: Context
   ) {
-    const body: unknown = yield* Effect.tryPromise({
-      catch: () => badBody("the body is not JSON"),
-      try: () => request.json(),
-    });
+    const sent = request.body;
+
+    const text = yield* (
+      sent === null
+        ? Stream.empty
+        : Stream.fromReadableStream<Uint8Array, Refusal>({
+            evaluate: () => sent,
+            onError: () => badBody("the body broke off while it was read"),
+          })
+    ).pipe(
+      Stream.mapAccumEffect(
+        () => 0,
+        (bytes, chunk) =>
+          bytes + chunk.byteLength > maxBodyBytes
+            ? Effect.fail(
+                refuse(
+                  413,
+                  "bad_input",
+                  `puppy/server stopped reading the request body past ${maxBodyBytes} bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.`
+                )
+              )
+            : Effect.succeed([bytes + chunk.byteLength, [chunk]] as const)
+      ),
+      Stream.mkUint8Array,
+      Effect.map((bytes) => new TextDecoder().decode(bytes))
+    );
+
+    const body = yield* decodeJson(text).pipe(
+      Effect.mapError(() => badBody("the body is not JSON"))
+    );
 
     const unreadable = Effect.mapError(({ message }: Schema.SchemaError) =>
       badBody(message)
@@ -871,14 +925,26 @@ export const s3Handler = <
     verify: (token: string, check: { readonly owner: string }) =>
       Effect.runPromise(
         verifyUpload(
-          { endpoint: bucket.endpoint, scope, secret, signingKey },
+          {
+            endpoint: bucket.endpoint,
+            meta: (sealed) =>
+              parsedWith(options.meta, sealed, () =>
+                unverified(
+                  "forbidden",
+                  "The meta in the upload token no longer matches the meta schema of this route. Upload the file again."
+                )
+              ),
+            scope,
+            secret,
+            signingKey,
+          },
           token,
           check
         ).pipe(
-          Effect.catchTag("Unverified", ({ code, message }) =>
-            Effect.fail(new UploadRefusedError(code, message))
+          Effect.catchTag("Unverified", ({ code, detail }) =>
+            Effect.fail(new UploadRefusedError(code, detail))
           )
         )
       ),
   });
-};
+}
