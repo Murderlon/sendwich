@@ -321,7 +321,7 @@ describe("@puppy/svelte", () => {
   );
 
   it.live(
-    "destroys the uploader on unmount mid-upload, settles its file as canceled, and leaves the click's upload() pending without an unhandled rejection",
+    "destroys the uploader on unmount mid-upload, settles its file as canceled, and resolves the click's upload() without an unhandled rejection",
     () =>
       Effect.gen(function* destroyOnUnmount() {
         const { component, uploader } = mounted();

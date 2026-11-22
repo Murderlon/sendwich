@@ -849,6 +849,21 @@ const runSequence = (sequence: Sequence) =>
     }
 
     uploader.destroy();
+    yield* settle;
+
+    expect(
+      [
+        unsettled,
+        backend.open().length,
+        uploader
+          .getSnapshot()
+          .files.filter(({ status }) =>
+            ["preparing", "queued", "uploading"].includes(status)
+          ),
+        seen,
+      ],
+      "destroy settles every upload(), stops every request, cancels every open file, and tells listeners the end state"
+    ).toStrictEqual([0, 0, [], uploader.getSnapshot()]);
   });
 
 const pick = fc.nat({ max: 7 });

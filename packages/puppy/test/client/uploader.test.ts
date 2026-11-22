@@ -417,49 +417,54 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "destroy aborts in-flight requests, settles them as canceled, leaves upload() pending and stops emitting",
+    "destroy aborts in-flight requests, settles them as canceled, tells listeners once, and resolves every upload() with them",
     () =>
       Effect.gen(function* destroyMidUpload() {
         const backend = receiver(() => "hold");
         const uploader = gallery().uploader();
-        let emissions = 0;
+        const heard: string[][] = [];
 
         uploader.add([pngFile("a.png"), pngFile("b.png")]);
         yield* until(uploader, ({ files }) => files.length === 2);
 
-        const done = yield* Effect.forkChild(Effect.exit(run(uploader.upload)));
+        const done = yield* Effect.forkChild(run(uploader.upload));
 
         yield* poll(() => backend.sent.length === 2);
-        uploader.subscribe(() => {
-          emissions += 1;
+        uploader.subscribe(({ files }) => {
+          heard.push(files.map(({ status }) => status));
         });
 
         uploader.destroy();
         uploader.add([pngFile("late.png")]);
         uploader.cancel();
 
-        yield* quiet;
-        const later = yield* Effect.forkChild(run(uploader.upload));
+        const first = yield* Fiber.join(done);
+        const later = yield* run(uploader.upload);
 
         yield* quiet;
 
-        expect([done.pollUnsafe(), later.pollUnsafe()]).toStrictEqual([
-          undefined,
-          undefined,
-        ]);
-        expect(backend.log()).toStrictEqual([
-          "POST a.png aborted",
-          "POST b.png aborted",
-        ]);
-        expect(emissions).toBe(0);
+        const canceled = [
+          { name: "a.png", status: "canceled" },
+          { name: "b.png", status: "canceled" },
+        ];
+
         expect([
+          named(first.canceled),
+          first.completed,
+          first.failed,
+          later,
+          backend.log(),
+          heard,
           named(uploader.getSnapshot().files),
           uploader.getSnapshot().status,
         ]).toStrictEqual([
-          [
-            { name: "a.png", status: "canceled" },
-            { name: "b.png", status: "canceled" },
-          ],
+          canceled,
+          [],
+          [],
+          first,
+          ["POST a.png aborted", "POST b.png aborted"],
+          [["canceled", "canceled"]],
+          canceled,
           "idle",
         ]);
       })
