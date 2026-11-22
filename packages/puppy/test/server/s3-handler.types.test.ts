@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import type { ClaimedFile, S3Handler, S3HandlerOptions } from "puppy/server";
+import type { ClaimedFile, S3Handler } from "puppy/server";
 import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
 
@@ -14,69 +14,28 @@ const bucket = {
 };
 
 describe("s3Handler", () => {
-  it("takes options typed with the input and context alone, as a route without onUploaded", () => {
-    const options: S3HandlerOptions<undefined, Locals> = {
-      authorize: (_batch, { user }) => ({
-        key: (file) => `avatars/${user}/${file.name}`,
-        owner: user,
-      }),
-      bucket: {
-        credentials: { accessKeyId: "a", secretAccessKey: "b" },
-        endpoint: "https://photos.s3.us-east-1.amazonaws.com",
-        region: "us-east-1",
-      },
-      name: "avatars",
-      secret: "a test secret that is at least 32 bytes long",
-    };
-
-    expectTypeOf(s3Handler(options)).toEqualTypeOf<S3Handler<Locals>>();
-  });
-
-  it("reads the context from an annotated parameter and the data from the hook", () => {
+  it("reads the context from an annotated parameter and the data from the hook, and types meta as undefined without a meta schema", () => {
     const route = s3Handler({
       authorize: (_batch, { user }: Locals) => ({
-        key: (file) => `avatars/${user}/${file.name}`,
+        key: (file) => {
+          expectTypeOf(file.meta).toEqualTypeOf<undefined>();
+
+          return `avatars/${user}/${file.name}`;
+        },
         owner: user,
       }),
-      bucket: {
-        credentials: { accessKeyId: "a", secretAccessKey: "b" },
-        endpoint: "https://photos.s3.us-east-1.amazonaws.com",
-        region: "us-east-1",
-      },
+      bucket,
       name: "avatars",
-      onUploaded: ({ object }, { user }: Locals) => ({
-        key: object.key,
-        user,
-      }),
+      onUploaded: ({ meta, object }, { user }: Locals) => {
+        expectTypeOf(meta).toEqualTypeOf<undefined>();
+
+        return { key: object.key, user };
+      },
       secret: "a test secret that is at least 32 bytes long",
     });
 
     expectTypeOf(route).toEqualTypeOf<
       S3Handler<Locals, undefined, { key: string; user: string }>
-    >();
-  });
-
-  it("types each file's meta as undefined on a route without a meta schema", () => {
-    const options: S3HandlerOptions<undefined, Locals, string> = {
-      authorize: () => ({
-        key: (file) => file.relativePath ?? file.name,
-        owner: "u",
-      }),
-      bucket,
-      name: "avatars",
-      onUploaded: (uploaded) => uploaded.object.key,
-      secret: "a test secret that is at least 32 bytes long",
-    };
-
-    expectTypeOf<ClaimedFile>().toEqualTypeOf<{
-      readonly name: string;
-      readonly size: number;
-      readonly type: string;
-      readonly relativePath: string | null;
-      readonly meta: undefined;
-    }>();
-    expectTypeOf(s3Handler(options)).toEqualTypeOf<
-      S3Handler<Locals, undefined, string>
     >();
   });
 

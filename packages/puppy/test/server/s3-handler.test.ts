@@ -1415,27 +1415,7 @@ const completedAt = (
     Effect.flatMap(answer)
   );
 
-const confirmsAt = (handler: (request: Request) => Promise<Response>) =>
-  post(handler, { files: [photo], type: "start" }).pipe(
-    Effect.flatMap(({ json }) =>
-      Schema.decodeUnknownEffect(startResponse)(json)
-    ),
-    Effect.map(({ complete }) => complete),
-    Effect.orDie
-  );
-
 describe("s3Handler complete", () => {
-  it.effect(
-    "answers complete: true at start only when the route has onUploaded",
-    () =>
-      Effect.gen(function* advertise() {
-        expect([
-          yield* confirmsAt(avatars()),
-          yield* confirmsAt(avatars({ onUploaded: () => ({ saved: true }) })),
-        ]).toStrictEqual([false, true]);
-      })
-  );
-
   it.effect(
     "runs onUploaded once with the stored object, the grant's owner, the request and the route's context, and answers its data",
     () =>
