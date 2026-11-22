@@ -9,17 +9,17 @@ const uploader = useUploader(attachments, {
   input: () => ({ ticketId: props.ticketId }),
 });
 
-const { rootProps, inputProps, open, isDragging } = useDropzone(uploader, {
+const dz = useDropzone(uploader, {
   noClick: true,
   paste: true,
 });
 </script>
 
 <template>
-  <div id="attachments-drop" v-bind="rootProps" class="drop">
-    <input v-bind="inputProps" />
-    {{ isDragging ? "Release to add" : "Drop files, paste an image, or" }}
-    <button type="button" @click="open">browse</button>
+  <div id="attachments-drop" v-bind="dz.rootProps" class="drop">
+    <input v-bind="dz.inputProps" />
+    {{ dz.isDragging ? "Release to add" : "Drop files, paste an image, or" }}
+    <button type="button" @click="dz.open">browse</button>
   </div>
 
   <ul id="attachments-files">

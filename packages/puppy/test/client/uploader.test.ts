@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
-import type { FailedFile } from "puppy/client";
+import type { FailedFile, UploaderOptions } from "puppy/client";
 import { vi } from "vitest";
 
 import {
@@ -28,6 +28,10 @@ import {
 
 interface Caption {
   readonly caption?: string;
+}
+
+interface Album {
+  readonly album: string;
 }
 
 const limits = {
@@ -572,42 +576,56 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "destroy aborts in-flight requests, leaves upload() pending and stops emitting",
+    "destroy aborts in-flight requests, settles them as canceled, tells listeners once, and resolves every upload() with them",
     () =>
       Effect.gen(function* destroyMidUpload() {
         const backend = receiver(() => "hold");
         const uploader = gallery().uploader();
-        let emissions = 0;
+        const heard: string[][] = [];
 
         uploader.add([pngFile("a.png"), pngFile("b.png")]);
         yield* until(uploader, ({ files }) => files.length === 2);
 
-        const done = yield* Effect.forkChild(Effect.exit(run(uploader.upload)));
+        const done = yield* Effect.forkChild(run(uploader.upload));
 
         yield* poll(() => backend.sent.length === 2);
-        uploader.subscribe(() => {
-          emissions += 1;
+        uploader.subscribe(({ files }) => {
+          heard.push(files.map(({ status }) => status));
         });
 
         uploader.destroy();
         uploader.add([pngFile("late.png")]);
         uploader.cancel();
 
-        yield* quiet;
-        const later = yield* Effect.forkChild(run(uploader.upload));
+        const first = yield* Fiber.join(done);
+        const later = yield* run(uploader.upload);
 
         yield* quiet;
 
-        expect([done.pollUnsafe(), later.pollUnsafe()]).toStrictEqual([
-          undefined,
-          undefined,
+        const canceled = [
+          { name: "a.png", status: "canceled" },
+          { name: "b.png", status: "canceled" },
+        ];
+
+        expect([
+          named(first.canceled),
+          first.completed,
+          first.failed,
+          later,
+          backend.log(),
+          heard,
+          named(uploader.getSnapshot().files),
+          uploader.getSnapshot().status,
+        ]).toStrictEqual([
+          canceled,
+          [],
+          [],
+          first,
+          ["POST a.png aborted", "POST b.png aborted"],
+          [["canceled", "canceled"]],
+          canceled,
+          "idle",
         ]);
-        expect(backend.log()).toStrictEqual([
-          "POST a.png aborted",
-          "POST b.png aborted",
-        ]);
-        expect(emissions).toBe(0);
-        expect(uploader.getSnapshot().files).toHaveLength(2);
       })
   );
 
@@ -1129,6 +1147,54 @@ describe("httpUpload(...).uploader", () => {
           ],
           [{ name: "a.png", status: "failed" }],
           [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "reads input and the hooks from an options getter at each use, and the other options once",
+    () =>
+      Effect.gen(function* optionsGetter() {
+        const backend = receiver();
+        const completed: string[] = [];
+
+        const albums = httpUpload<unknown, unknown, Album>({
+          fields: ({ input }) => ({ album: input.album }),
+          url: endpoint,
+        });
+
+        let options: UploaderOptions<unknown, unknown, Album> = {
+          autoUpload: false,
+          input: { album: "A-1" },
+          onBeforeUpload: () => false,
+        };
+
+        const uploader = albums.uploader(() => options);
+
+        uploader.add([pngFile("a.png")]);
+        options = {
+          autoUpload: true,
+          input: { album: "A-2" },
+          onBeforeAdd: (file) => (file.name === "c.png" ? false : file),
+          onFileComplete: ({ name }) => {
+            completed.push(name);
+          },
+        };
+        yield* run(uploader.upload);
+        uploader.add([pngFile("b.png"), pngFile("c.png")]);
+        yield* quiet;
+
+        expect([
+          backend.sent.map(({ fields, name }) => [name, fields]),
+          named(uploader.getSnapshot().files),
+          completed,
+        ]).toStrictEqual([
+          [["a.png", { album: "A-2" }]],
+          [
+            { name: "a.png", status: "complete" },
+            { name: "b.png", status: "idle" },
+          ],
+          ["a.png"],
         ]);
       })
   );

@@ -5,11 +5,13 @@
 
   let { ticketId }: { ticketId: string } = $props()
 
-  const uploader = useUploader(attachments, {
-    input: () => ({ ticketId }),
+  const transform = resizeImage({ maxWidth: 2048 })
+
+  const uploader = useUploader(attachments, () => ({
+    input: { ticketId },
     preview: true,
-    transform: resizeImage({ maxWidth: 2048 }),
-  })
+    transform,
+  }))
 
   const dz = useDropzone(uploader, () => ({ paste: true }))
 </script>

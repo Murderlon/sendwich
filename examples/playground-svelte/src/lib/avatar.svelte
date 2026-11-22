@@ -6,12 +6,14 @@
 
   let { saved = null }: { saved?: SavedAvatar | null } = $props()
 
-  const uploader = useUploader(avatar, {
+  const transform = resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 })
+
+  const uploader = useUploader(avatar, () => ({
     autoUpload: true,
     files: saved === null ? [] : [saved],
     preview: true,
-    transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
-  })
+    transform,
+  }))
 
   const file = $derived(uploader.files[0])
 

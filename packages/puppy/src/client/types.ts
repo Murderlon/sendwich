@@ -231,7 +231,11 @@ export interface UploadHandle<Result, Meta, Input> {
     ...options: OptionsTuple<Input, BatchUploadOptions<Meta, Input>>
   ) => Promise<BatchUploadResult<Result, Meta>>;
   readonly uploader: (
-    ...options: OptionsTuple<Input, UploaderOptions<Result, Meta, Input>>
+    ...options: OptionsTuple<
+      Input,
+      | UploaderOptions<Result, Meta, Input>
+      | (() => UploaderOptions<Result, Meta, Input>)
+    >
   ) => Uploader<Result, Meta>;
 }
 

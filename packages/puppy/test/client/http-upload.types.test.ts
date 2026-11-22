@@ -35,7 +35,10 @@ const url = "https://api.example.com/photos";
 
 describe("httpUpload's handle", () => {
   it("types a completed file by its result alone, and refusal data as unknown, through the uploader and the one-shot result", () => {
-    type Options = NonNullable<Parameters<typeof photos.uploader>[0]>;
+    type Options = Exclude<
+      NonNullable<Parameters<typeof photos.uploader>[0]>,
+      () => void
+    >;
 
     type Completed = Parameters<NonNullable<Options["onFileComplete"]>>[0];
 
@@ -123,7 +126,10 @@ describe("httpUpload", () => {
   it("seeds an uploader with an array of saved files only", () => {
     expectTypeOf<
       NonNullable<
-        NonNullable<Parameters<(typeof photos)["uploader"]>[0]>["files"]
+        Exclude<
+          NonNullable<Parameters<(typeof photos)["uploader"]>[0]>,
+          () => void
+        >["files"]
       >
     >().toEqualTypeOf<readonly SavedFile<Photo, Caption>[]>();
   });

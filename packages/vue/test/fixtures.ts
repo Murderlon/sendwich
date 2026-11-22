@@ -27,17 +27,17 @@ export const Attachments = defineComponent({
       input: () => ({ ticketId: props.ticketId }),
     });
 
-    const { rootProps, inputProps, open } = useDropzone(uploader, {
+    const dz = useDropzone(uploader, {
       noClick: true,
       paste: true,
     });
 
-    return { inputProps, open, rootProps, uploader };
+    return { dz, uploader };
   },
   template: `
-    <div v-bind="rootProps">
-      <input v-bind="inputProps" />
-      Drop files or <button type="button" @click="open">browse</button>
+    <div v-bind="dz.rootProps">
+      <input v-bind="dz.inputProps" />
+      Drop files or <button type="button" @click="dz.open">browse</button>
     </div>
 
     <ul>
