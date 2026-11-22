@@ -126,9 +126,13 @@ describe("s3Upload with endpoint", () => {
           textFile("a.txt", "text/plain"),
         ]);
 
+        const detail =
+          "authorize on the s3Handler route avatars returned { deny }, so the route refused the batch. Return { owner, key } to let it upload.";
+
         expect(outcome.error).toStrictEqual({
           code: "forbidden",
-          data: { code: "forbidden", message: "Please sign in" },
+          data: { code: "forbidden", detail, message: "Please sign in" },
+          detail,
           message: "Please sign in",
           retryable: false,
         });
@@ -201,8 +205,9 @@ describe("s3Upload with endpoint", () => {
                 return Response.json(
                   {
                     code: "forbidden",
-                    message:
+                    detail:
                       "The upload grant expired. Retry the file to start the upload again.",
+                    message: "The upload was not allowed. Try again.",
                   },
                   { status: 403 }
                 );
@@ -223,8 +228,13 @@ describe("s3Upload with endpoint", () => {
 
         const first = yield* run(uploader.upload);
 
-        expect(first.failed.map(({ error }) => error.message)).toStrictEqual([
-          "The upload grant expired. Retry the file to start the upload again.",
+        expect(
+          first.failed.map(({ error }) => [error.message, error.detail])
+        ).toStrictEqual([
+          [
+            "The upload was not allowed. Try again.",
+            "The upload grant expired. Retry the file to start the upload again.",
+          ],
         ]);
 
         uploader.retry(first.failed[0]?.id);
@@ -358,7 +368,8 @@ describe("s3Upload with endpoint", () => {
         expect(first.failed.map(({ error }) => error)).toStrictEqual([
           {
             code: "server",
-            message: `The s3Handler route ${app} answered 503. Try again later.`,
+            detail: `The s3Handler route ${app} answered 503. Try again later.`,
+            message: "The upload did not go through. Try again later.",
             retryable: true,
           },
         ]);
@@ -393,8 +404,9 @@ describe("s3Upload with endpoint", () => {
             Response.json(
               {
                 code: "forbidden",
-                message:
+                detail:
                   "The upload grant expired. Retry the file to start the upload again.",
+                message: "The upload was not allowed. Try again.",
               },
               { status: 403 }
             )

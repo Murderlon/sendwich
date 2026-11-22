@@ -281,8 +281,9 @@ describe("httpUpload(...).upload", () => {
               attempts: 1,
               error: {
                 code: "server",
-                message:
+                detail:
                   "puppy/client could not build request headers from the headers option of httpUpload: the token store is down. Return an object of header names to string values.",
+                message: "The upload did not go through. Try again later.",
                 retryable: false,
               },
             },
@@ -299,7 +300,9 @@ const refusals = [
     error: {
       code: "bad_input",
       data: { message: "albumId is required" },
-      message: "albumId is required",
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload as bad input (status 400). Check the fields and the file the endpoint expects. It said: albumId is required",
+      message: "The upload was refused. Check the file and try again.",
       retryable: false,
     },
     status: 400,
@@ -309,7 +312,9 @@ const refusals = [
     error: {
       code: "bad_input",
       data: { error: "caption too long", field: "caption" },
-      message: "caption too long",
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload as bad input (status 422). Check the fields and the file the endpoint expects. It said: caption too long",
+      message: "The upload was refused. Check the file and try again.",
       retryable: false,
     },
     status: 422,
@@ -319,8 +324,9 @@ const refusals = [
     error: {
       code: "forbidden",
       data: null,
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos refused the upload (status 401). Check that the headers option sends the credentials the endpoint expects.",
+      message: "You are not allowed to upload this file.",
       retryable: false,
     },
     status: 401,
@@ -330,8 +336,9 @@ const refusals = [
     error: {
       code: "forbidden",
       data: { reason: "not your album" },
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects.",
+      message: "You are not allowed to upload this file.",
       retryable: false,
     },
     status: 403,
@@ -340,8 +347,9 @@ const refusals = [
     body: null,
     error: {
       code: "timeout",
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos timed out waiting for the upload (status 408). Try again.",
+      message: "The upload took too long. Try again.",
       retryable: true,
     },
     status: 408,
@@ -350,8 +358,9 @@ const refusals = [
     body: null,
     error: {
       code: "too_large",
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos refused the file as too large (status 413). Send a smaller file, or raise the endpoint's body size limit.",
+      message: "This file is too large to upload.",
       retryable: false,
     },
     status: 413,
@@ -360,8 +369,9 @@ const refusals = [
     body: null,
     error: {
       code: "invalid_type",
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos refused the file type (status 415). Send a type the endpoint accepts.",
+      message: "This type of file is not accepted.",
       retryable: false,
     },
     status: 415,
@@ -370,23 +380,31 @@ const refusals = [
     body: null,
     error: {
       code: "server",
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos answered 429. Try again later.",
+      message: "The upload did not go through. Try again later.",
       retryable: true,
     },
     status: 429,
   },
   {
     body: { message: "disk full" },
-    error: { code: "server", message: "disk full", retryable: true },
+    error: {
+      code: "server",
+      detail:
+        "The upload endpoint https://api.example.com/photos answered 503. Try again later. It said: disk full",
+      message: "The upload did not go through. Try again later.",
+      retryable: true,
+    },
     status: 503,
   },
   {
     body: null,
     error: {
       code: "server",
-      message:
+      detail:
         "The upload endpoint https://api.example.com/photos answered 404. Check that the url, method and body options match what the endpoint expects.",
+      message: "The upload did not go through. Try again later.",
       retryable: false,
     },
     status: 404,
@@ -444,6 +462,8 @@ describe("a refused standalone upload", () => {
 
       expect(outcome.failed[0]?.error).toStrictEqual({
         code: "server",
+        detail:
+          "The upload endpoint https://api.example.com/photos answered 507. Try again later.",
         message: "quota: <h1>Quota exceeded</h1>",
         retryable: true,
       });
@@ -464,8 +484,10 @@ describe("a refused standalone upload", () => {
 
         expect(outcome.failed[0]?.error).toStrictEqual({
           code: "network",
-          message:
+          detail:
             "The upload endpoint https://api.example.com/photos could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.",
+          message:
+            "The upload could not connect. Check your connection and try again.",
           retryable: true,
         });
       })
@@ -657,8 +679,9 @@ describe("the standalone stall timeout", () => {
         expect(outcome.failed.map(({ error }) => error)).toStrictEqual([
           {
             code: "timeout",
-            message:
-              "The upload stalled: nothing moved for 5000 ms. Check the connection and try again.",
+            detail:
+              "The upload stalled: nothing moved for 5000 ms, the timeout option. Check the connection, or raise timeout.",
+            message: "The upload took too long. Try again.",
             retryable: true,
           },
         ]);

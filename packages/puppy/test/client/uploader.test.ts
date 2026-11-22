@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
 import type { CanceledFile } from "puppy/client";
-import { expectTypeOf } from "vitest";
+import { expectTypeOf, vi } from "vitest";
 
 import type { Answer, Sent } from "./fixtures.js";
 import {
@@ -660,7 +661,12 @@ describe("httpUpload(...).uploader", () => {
         expect([
           files.map((file) =>
             file.status === "failed"
-              ? [file.name, file.error.code, file.error.message]
+              ? [
+                  file.name,
+                  file.error.code,
+                  file.error.message,
+                  file.error.detail,
+                ]
               : file.status
           ),
           uploader
@@ -676,7 +682,8 @@ describe("httpUpload(...).uploader", () => {
             [
               "photo.png",
               "transform",
-              "photo.png could not be prepared for upload: the decoder crashed",
+              "This file could not be prepared for upload.",
+              "The transform option of the uploader threw for photo.png: the decoder crashed. Fix the transform, or catch the error and return the file unchanged.",
             ],
           ],
           [["resized.png", { name: "resized.png" }]],
@@ -966,8 +973,9 @@ describe("httpUpload(...).uploader", () => {
             attempts: 0,
             error: {
               code: "transform",
-              message:
-                "photo.jpg could not be prepared for upload: canvas is not available",
+              detail:
+                "The transform option of the uploader threw for photo.jpg: canvas is not available. Fix the transform, or catch the error and return the file unchanged.",
+              message: "This file could not be prepared for upload.",
               retryable: false,
             },
             name: "photo.jpg",
@@ -1048,8 +1056,9 @@ describe("httpUpload(...).uploader", () => {
 
         const error = {
           code: "server",
-          message:
+          detail:
             "puppy/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
+          message: "The upload did not go through. Try again later.",
           retryable: false,
         };
 
@@ -1492,5 +1501,289 @@ describe("httpUpload(...).uploader", () => {
           [broke],
         ]);
       })
+  );
+});
+
+const savedFile = (id: string, name = `${id}.jpg`) => ({
+  id,
+  meta: { caption: `Saved ${id}` },
+  name,
+  preview: `https://cdn.example.com/${name}`,
+  relativePath: null,
+  result: { name },
+  size: 5000,
+  status: "complete" as const,
+  type: "image/jpeg",
+});
+
+describe("a saved file added to an uploader", () => {
+  it.effect(
+    "enters as complete without a request, a restriction check, a hook, a transform or a preview, and takes no share of progress",
+    () =>
+      Effect.gen(function* addSaved() {
+        const backend = receiver();
+        const hooks: string[] = [];
+
+        const uploader = gallery().uploader({
+          onBeforeAdd: (file) => {
+            hooks.push(`onBeforeAdd ${file.name}`);
+
+            return file;
+          },
+          onFileComplete: (file) => {
+            hooks.push(`onFileComplete ${file.name}`);
+          },
+          preview: true,
+          transform: (file) => {
+            hooks.push(`transform ${file.name}`);
+
+            return file;
+          },
+        });
+
+        const saved = savedFile("photo-1");
+
+        uploader.add([saved]);
+
+        const added = uploader.getSnapshot();
+        const result = yield* run(uploader.upload);
+
+        uploader.add([pngFile("new.png")]);
+        yield* until(uploader, ({ files }) => files[1]?.status === "idle");
+
+        const both = yield* run(uploader.upload);
+
+        expect([
+          added.files,
+          added.status,
+          added.progress.total,
+          added.rejections,
+          result.completed,
+          both.completed.map(({ name }) => name),
+          uploader.getSnapshot().progress.total,
+          hooks,
+          backend.log(),
+        ]).toStrictEqual([
+          [saved],
+          "done",
+          0,
+          [],
+          [saved],
+          ["photo-1.jpg", "new.png"],
+          12,
+          [
+            "onBeforeAdd new.png",
+            "transform new.png",
+            "onFileComplete new.png",
+          ],
+          ["POST new.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "changes nothing and notifies no listener when the store already holds its id",
+    () =>
+      Effect.gen(function* addSavedTwice() {
+        const uploader = gallery().uploader();
+        const saved = savedFile("photo-1");
+        let notified = 0;
+
+        uploader.add([saved]);
+
+        const before = uploader.getSnapshot();
+
+        uploader.subscribe(() => {
+          notified += 1;
+        });
+        uploader.add([{ ...saved, name: "renamed.jpg" }]);
+        uploader.add([saved, saved]);
+        yield* quiet;
+
+        expect([uploader.getSnapshot() === before, notified]).toStrictEqual([
+          true,
+          0,
+        ]);
+      })
+  );
+
+  it.effect(
+    "takes a maxFiles slot, so a later add is refused once the saved and new files fill them",
+    () =>
+      Effect.gen(function* countSaved() {
+        const uploader = gallery().uploader();
+
+        uploader.add([savedFile("photo-1"), savedFile("photo-2")]);
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* quiet;
+
+        const { files, rejections } = uploader.getSnapshot();
+
+        expect([
+          named(files),
+          rejections.map(({ file, reason }) => [file.name, reason]),
+        ]).toStrictEqual([
+          [
+            { name: "photo-1.jpg", status: "complete" },
+            { name: "photo-2.jpg", status: "complete" },
+            { name: "a.png", status: "idle" },
+          ],
+          [["b.png", "count"]],
+        ]);
+      })
+  );
+
+  it.effect(
+    "replaces the file under maxFiles 1, keeps the last of several saved files, and gives way to a new pick",
+    () =>
+      Effect.gen(function* replaceSaved() {
+        const uploader = avatar().uploader();
+        const names = () => named(uploader.getSnapshot().files);
+
+        uploader.add([pngFile("a.png")]);
+        uploader.add(
+          ["photo-1", "photo-2"].map((id) => ({ ...savedFile(id), meta: {} }))
+        );
+
+        const restored = names();
+
+        uploader.add([pngFile("b.png")]);
+        yield* quiet;
+
+        expect([restored, names()]).toStrictEqual([
+          [{ name: "photo-2.jpg", status: "complete" }],
+          [{ name: "b.png", status: "idle" }],
+        ]);
+      })
+  );
+
+  it.effect(
+    "leaves the store on remove(id) and reset(), and keeps the preview URL the app passed",
+    () =>
+      Effect.gen(function* dropSaved() {
+        const revoke = vi
+          .spyOn(URL, "revokeObjectURL")
+          .mockImplementation(constVoid);
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            revoke.mockRestore();
+          })
+        );
+
+        const uploader = gallery().uploader();
+
+        uploader.add([savedFile("photo-1"), savedFile("photo-2")]);
+        uploader.remove("photo-1");
+        yield* quiet;
+
+        const removed = named(uploader.getSnapshot().files);
+
+        uploader.reset();
+        yield* quiet;
+
+        expect([
+          removed,
+          uploader.getSnapshot().files,
+          revoke.mock.calls,
+        ]).toStrictEqual([
+          [{ name: "photo-2.jpg", status: "complete" }],
+          [],
+          [],
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "is in the first snapshot when passed as the files option, before anyone subscribes",
+    () =>
+      Effect.sync(() => {
+        const saved = savedFile("photo-1");
+        const uploader = gallery().uploader({ files: [saved] });
+
+        expect([
+          uploader.getSnapshot().files,
+          uploader.getSnapshot().status,
+        ]).toStrictEqual([[saved], "done"]);
+      })
+  );
+
+  it.effect(
+    "gives onFileComplete the upload that finished when a listener swaps in a saved file with its id",
+    () =>
+      Effect.gen(function* swapOnComplete() {
+        receiver();
+
+        const completed: string[] = [];
+        let swapped = false;
+
+        const uploader = gallery().uploader({
+          onFileComplete: (file) => {
+            completed.push(file.name);
+          },
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (!swapped && file?.status === "complete") {
+            swapped = true;
+            uploader.remove(file.id);
+            uploader.add([{ ...savedFile(file.id), meta: {} }]);
+          }
+        });
+        uploader.add([pngFile("new.png")]);
+        yield* run(uploader.upload);
+        yield* quiet;
+
+        expect([completed, named(uploader.getSnapshot().files)]).toStrictEqual([
+          ["new.png"],
+          [
+            {
+              name: `${uploader.getSnapshot().files[0]?.id}.jpg`,
+              status: "complete",
+            },
+          ],
+        ]);
+      })
+  );
+
+  it.effect(
+    "keeps a saved file's relativePath inside a folder, and drops one that is not a path inside a folder, as it does for a dropped file",
+    () =>
+      Effect.sync(() => {
+        const uploader = gallery().uploader({
+          files: [
+            { ...savedFile("photo-1"), relativePath: "trip/photo-1.jpg" },
+            { ...savedFile("photo-2"), relativePath: "/home/photo-2.jpg" },
+            { ...savedFile("photo-3"), relativePath: "trip/../photo-3.jpg" },
+          ],
+        });
+
+        expect(
+          uploader
+            .getSnapshot()
+            .files.map(({ id, relativePath }) => [id, relativePath])
+        ).toStrictEqual([
+          ["photo-1", "trip/photo-1.jpg"],
+          ["photo-2", null],
+          ["photo-3", null],
+        ]);
+      })
+  );
+
+  it.effect("uploads a File that carries a status property of its own", () =>
+    Effect.gen(function* taggedFile() {
+      const backend = receiver();
+
+      const tagged = Object.assign(pngFile("tagged.png"), {
+        status: "pending",
+      });
+
+      const result = yield* run(() => gallery().upload([tagged]));
+
+      expect([
+        result.completed.map(({ name }) => name),
+        backend.log(),
+      ]).toStrictEqual([["tagged.png"], ["POST tagged.png 200"]]);
+    })
   );
 });

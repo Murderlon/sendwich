@@ -12,22 +12,26 @@ export type UploadError =
   | {
       readonly code: "network" | "timeout";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: true;
     }
   | {
       readonly code: "too_large" | "invalid_type" | "transform";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: false;
     }
   | {
       readonly code: "forbidden" | "bad_input";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: false;
       readonly data: unknown;
     }
   | {
       readonly code: "server";
       readonly message: string;
+      readonly detail: string;
       readonly retryable: boolean;
     };
 
@@ -121,6 +125,8 @@ export interface UploadResult<Result, Meta> {
 }
 
 interface BatchOptions<Meta> {
+  readonly concurrency?: number;
+  readonly retry?: { readonly attempts?: number };
   readonly meta?: (file: File) => Meta;
   readonly onProgress?: (progress: Progress) => void;
   readonly signal?: AbortSignal;
@@ -130,7 +136,7 @@ type InputField<Input, Value> = undefined extends Input
   ? { readonly input?: Value }
   : { readonly input: Value };
 
-type BatchUploadOptions<Meta, Input> = BatchOptions<Meta> &
+export type BatchUploadOptions<Meta, Input> = BatchOptions<Meta> &
   InputField<Input, Input>;
 
 export interface DroppedFile {
@@ -145,7 +151,7 @@ export type Transform = (
 
 export type PreviewOption = boolean | { readonly size: number };
 
-type UploaderOptions<Result, Meta, Input> = InputField<
+export type UploaderOptions<Result, Meta, Input> = InputField<
   Input,
   Input | (() => Input)
 > & {
@@ -162,6 +168,7 @@ type UploaderOptions<Result, Meta, Input> = InputField<
     readonly signal: AbortSignal;
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Result, Meta>) => void;
+  readonly files?: readonly CompletedFile<Result, Meta>[];
 };
 
 export interface Uploader<Result, Meta> {
@@ -169,7 +176,9 @@ export interface Uploader<Result, Meta> {
     listener: (snapshot: UploaderSnapshot<Result, Meta>) => void
   ) => () => void;
   readonly getSnapshot: () => UploaderSnapshot<Result, Meta>;
-  readonly add: (files: Iterable<File | DroppedFile>) => void;
+  readonly add: (
+    files: Iterable<File | DroppedFile | CompletedFile<Result, Meta>>
+  ) => void;
   readonly setMeta: (id: string, meta: Partial<Meta>) => void;
   readonly remove: (id: string) => void;
   readonly retry: (id?: string) => void;

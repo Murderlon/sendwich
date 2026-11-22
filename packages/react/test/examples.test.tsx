@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import type { DropzoneUploader } from "puppy/dom";
 import { Activity, StrictMode, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -369,7 +370,7 @@ describe("attachments", () => {
         yield* Effect.sleep("100 millis");
         expect(saves).toStrictEqual([]);
         expect(container.querySelector('li [role="alert"]')?.textContent).toBe(
-          `The upload endpoint ${location.origin}/api/upload/attachments answered 418. Check that the url, method and body options match what the endpoint expects.`
+          "The upload did not go through. Try again later."
         );
 
         yield* browser.click(
@@ -496,10 +497,11 @@ describe("the bound uploader", () => {
     "exposes the picker's accept and clears every rejection on dismissRejection()",
     () =>
       Effect.gen(function* dismissAll() {
-        const seen: Pick<
-          ReturnType<typeof useUploader>,
-          "accept" | "add" | "dismissRejection" | "rejections"
-        >[] = [];
+        const seen: (Pick<DropzoneUploader, "add"> &
+          Pick<
+            ReturnType<typeof useUploader>,
+            "accept" | "dismissRejection" | "rejections"
+          >)[] = [];
 
         const Probe = () => {
           const uploader = useUploader(avatar);
@@ -535,10 +537,8 @@ describe("the bound uploader", () => {
   );
 });
 
-type Handle = Pick<
-  ReturnType<typeof useUploader>,
-  "add" | "getSnapshot" | "upload"
->;
+type Handle = Pick<DropzoneUploader, "add" | "getSnapshot"> &
+  Pick<ReturnType<typeof useUploader>, "upload">;
 
 const countedAvatar = () => {
   const tally = { built: 0, destroyed: 0 };

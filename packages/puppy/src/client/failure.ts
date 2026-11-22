@@ -8,13 +8,34 @@ export class UploadFailure extends Data.TaggedError("UploadFailure")<{
   readonly error: UploadError;
 }> {}
 
-export const networkFailure = new UploadFailure({
-  error: {
-    code: "network",
-    message:
-      "The upload endpoint could not be reached. Check the connection and try again.",
-    retryable: true,
-  },
+type Unworded<Error> = Error extends unknown ? Omit<Error, "message"> : never;
+
+export type ErrorFacts = Unworded<UploadError>;
+
+export const userMessages: Readonly<Record<UploadError["code"], string>> = {
+  bad_input: "The upload was refused. Check the file and try again.",
+  forbidden: "You are not allowed to upload this file.",
+  invalid_type: "This type of file is not accepted.",
+  network: "The upload could not connect. Check your connection and try again.",
+  server: "The upload did not go through. Try again later.",
+  timeout: "The upload took too long. Try again.",
+  too_large: "This file is too large to upload.",
+  transform: "This file could not be prepared for upload.",
+};
+
+export const worded = (
+  facts: ErrorFacts,
+  message: string = userMessages[facts.code]
+): UploadError => ({ ...facts, message });
+
+export const failure = (facts: ErrorFacts, message?: string): UploadFailure =>
+  new UploadFailure({ error: worded(facts, message) });
+
+export const networkFailure = failure({
+  code: "network",
+  detail:
+    "The upload endpoint could not be reached. Check the connection and try again.",
+  retryable: true,
 });
 
 export const messageOf = (cause: unknown) =>
@@ -22,13 +43,8 @@ export const messageOf = (cause: unknown) =>
     ? cause.message
     : String(cause);
 
-export const failure = (error: UploadError): UploadFailure =>
-  new UploadFailure({ error });
-
-export const serverFailure = (message: string) =>
-  new UploadFailure({
-    error: { code: "server", message, retryable: false },
-  });
+export const serverFailure = (detail: string) =>
+  failure({ code: "server", detail, retryable: false });
 
 export const retrying = (attempts: number) => ({
   schedule: Schedule.exponential("1 second"),

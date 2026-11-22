@@ -2,11 +2,23 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import { httpUpload } from "puppy/client";
 import type { Progress } from "puppy/client";
 import { vi } from "vitest";
 
-import { endpoint, fileId, pngFile, receiver, run } from "./fixtures.js";
+import {
+  advance,
+  echo,
+  endpoint,
+  fakeTime,
+  fileId,
+  pngFile,
+  poll,
+  quiet,
+  receiver,
+  run,
+} from "./fixtures.js";
 
 const photos = () =>
   httpUpload({ accept: ["image/png"], maxSize: "1KB", url: endpoint });
@@ -146,6 +158,107 @@ describe("httpUpload(...).upload", () => {
           Exit.isFailure(exit) && Cause.squash(exit.cause),
           cancelled.length,
         ]).toMatchObject([{ name: "AbortError" }, 1]);
+      })
+  );
+
+  it.live(
+    "retries a file the endpoint failed once when retry.attempts is 2, after the backoff",
+    () =>
+      Effect.gen(function* retryOnce() {
+        yield* fakeTime;
+
+        const backend = receiver((sent) =>
+          backend.sent.indexOf(sent) === 0
+            ? { body: { error: "busy" }, status: 503 }
+            : echo(sent)
+        );
+
+        const done = yield* Effect.forkChild(
+          run(photos().upload, [pngFile("a.png")], { retry: { attempts: 2 } })
+        );
+
+        yield* poll(() => backend.sent.length === 1);
+        yield* advance(999);
+        const backingOff = backend.log();
+
+        yield* advance(1);
+
+        const result = yield* Fiber.join(done);
+
+        expect([
+          backingOff,
+          result.completed.map((file) => file.name),
+          result.failed,
+          backend.log(),
+        ]).toStrictEqual([
+          ["POST a.png 503"],
+          ["a.png"],
+          [],
+          ["POST a.png 503", "POST a.png 200"],
+        ]);
+      })
+  );
+
+  it.effect("sends one file at a time when concurrency is 1", () =>
+    Effect.gen(function* uploadInTurn() {
+      const backend = receiver(() => "hold");
+      const open: number[] = [];
+
+      const done = yield* Effect.forkChild(
+        run(photos().upload, [pngFile("a.png"), pngFile("b.png")], {
+          concurrency: 1,
+        })
+      );
+
+      for (const index of [0, 1]) {
+        yield* poll(() => backend.sent.length === index + 1);
+        yield* quiet;
+        open.push(backend.open().length);
+        backend.sent[index]?.respond(200, { name: backend.sent[index].name });
+      }
+
+      const result = yield* Fiber.join(done);
+
+      expect([
+        open,
+        result.completed.map((file) => file.name),
+        backend.log(),
+      ]).toStrictEqual([
+        [1, 1],
+        ["a.png", "b.png"],
+        ["POST a.png 200", "POST b.png 200"],
+      ]);
+    })
+  );
+
+  it.effect(
+    "rejects with a TypeError naming the option when concurrency or retry.attempts is not a whole number from 1, before any request",
+    () =>
+      Effect.gen(function* uploadInvalid() {
+        const backend = receiver();
+
+        const exits = yield* Effect.all(
+          [{ concurrency: 0 }, { retry: { attempts: 1.5 } }].map((options) =>
+            Effect.exit(run(photos().upload, [pngFile()], options))
+          )
+        );
+
+        expect([
+          exits.map((exit) =>
+            Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit
+          ),
+          backend.sent,
+        ]).toStrictEqual([
+          [
+            new TypeError(
+              'puppy upload options are not valid: Expected a value greater than or equal to 1\n  at ["concurrency"]'
+            ),
+            new TypeError(
+              'puppy upload options are not valid: Expected an integer\n  at ["retry"]["attempts"]'
+            ),
+          ],
+          [],
+        ]);
       })
   );
 });

@@ -120,12 +120,14 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
             attempts,
             error.code,
             error.message,
+            error.detail,
             error.retryable,
           ])
         ).toStrictEqual([
           [
             1,
             "forbidden",
+            "You are not allowed to upload this file.",
             `S3 refused the upload to ${minio}/u2/forged.txt with 403 SignatureDoesNotMatch. The request signature we calculated does not match the signature you provided. Check your key and signing method. Check that the sign option signs putObject (a PUT of the key) with the headers it returns, using current credentials that may write to the bucket.`,
             false,
           ],

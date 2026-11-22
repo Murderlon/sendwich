@@ -103,4 +103,12 @@ describe("httpUpload", () => {
       url,
     });
   });
+
+  it("seeds an uploader with an array of saved files only", () => {
+    expectTypeOf<
+      NonNullable<
+        NonNullable<Parameters<(typeof photos)["uploader"]>[0]>["files"]
+      >
+    >().toEqualTypeOf<readonly CompletedFile<Photo, Caption>[]>();
+  });
 });

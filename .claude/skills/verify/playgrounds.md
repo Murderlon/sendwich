@@ -16,7 +16,7 @@ After S3 stores an avatar, the client posts the complete message to the same rou
 `drive.mts` prints `route <type> [<operation>]` for each call to an `/api/uploads/` route. `--fail-complete <status>` answers the first `--fail-times` complete messages (default 1) with that status, and prints `answered complete <status>` for each. The avatar makes 3 attempts, so:
 
 - `--fail-complete 503` fails once. The automatic retry prints one more `route complete` and no `route sign`, then `#saved-avatar` appears.
-- `--fail-complete 503 --fail-times 3` fails the file. The alert reads `The s3Handler route ... answered 503. Try again later.`, and the server log has no `saved avatar` line. Add `--click-after 'button:text-is("Retry")'`: the retry prints one `route complete` and no `route sign`, and the server log gains the `saved avatar` line.
+- `--fail-complete 503 --fail-times 3` fails the file. The alert reads `The upload did not go through. Try again later.`, never the route's URL or status, and the server log has no `saved avatar` line. Add `--click-after 'button:text-is("Retry")'`: the retry prints one `route complete` and no `route sign`, and the server log gains the `saved avatar` line.
 
 ```sh
 $D --out "$OUT/<fw>-complete-failed" --target <avatar-drop> --fail-complete 503 --fail-times 3 --click-after 'button:text-is("Retry")' --wait-for "#saved-avatar" drop "$F/big.png"

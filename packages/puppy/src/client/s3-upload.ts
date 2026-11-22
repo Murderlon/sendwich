@@ -32,7 +32,7 @@ import {
 } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
-import { failure, messageOf, serverFailure } from "./failure.js";
+import { failure, messageOf, serverFailure, userMessages } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import {
@@ -230,17 +230,17 @@ const refusalOf = ({ status, text }: Reply, url: URL, signs: string) => {
 
   const { hint, ...error } = refusals[refusal];
 
-  const message = [
+  const detail = [
     `S3 refused the upload to ${placeOf(url)} with ${[status, ...Option.toArray(code)].join(" ")}.`,
     ...Option.toArray(tagOf("Message", text)),
     hint(signs),
   ].join(" ");
 
   return {
-    error:
+    facts:
       error.code === "forbidden"
-        ? { ...error, data: text, message }
-        : { ...error, message },
+        ? { ...error, data: text, detail }
+        : { ...error, detail },
     gone: refusal === "gone",
   };
 };
@@ -300,32 +300,35 @@ const endpointRefusal = (
   refusal: Option.Option<RefusalBody>,
   reply: Reply,
   place: string
-): UploadError =>
+): UploadFailure =>
   Option.match(refusal, {
-    onNone: (): UploadError => {
+    onNone: () => {
       const retryable = reply.status === 429 || reply.status >= 500;
 
-      return {
+      return failure({
         code: "server",
-        message: retryable
+        detail: retryable
           ? `The s3Handler route ${place} answered ${reply.status}. Try again later.`
           : `The s3Handler route ${place} answered ${reply.status} without a puppy refusal. Check that the endpoint option of s3Upload points at an s3Handler route.`,
         retryable,
-      };
+      });
     },
-    onSome: (body): UploadError => {
+    onSome: (body) => {
+      const { detail, message } = body;
+
       if (body.code === "forbidden" || body.code === "bad_input") {
-        return {
-          code: body.code,
-          data: body,
-          message: body.message,
-          retryable: false,
-        };
+        return failure(
+          { code: body.code, data: body, detail, retryable: false },
+          message
+        );
       }
 
-      return body.code === "not_stored"
-        ? { code: "server", message: body.message, retryable: true }
-        : { code: body.code, message: body.message, retryable: false };
+      return failure(
+        body.code === "not_stored"
+          ? { code: "server", detail, retryable: true }
+          : { code: body.code, detail, retryable: false },
+        message
+      );
     },
   });
 
@@ -401,7 +404,7 @@ export function s3Upload<Meta = NoMeta, Input = undefined>(
 ): UploadHandle<S3Object, Meta, Input>;
 export function s3Upload<Meta, Input>(
   options: S3SignOptions<Meta, Input> | S3EndpointOptions
-): UploadHandle<unknown, Meta, Input> {
+): UploadHandle<S3Object, Meta, Input> | UploadHandle<unknown, Meta, Input> {
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
@@ -501,7 +504,7 @@ export function s3Upload<Meta, Input>(
         yield* spent;
       }
 
-      return yield* failure(endpointRefusal(refusal, reply, placeOf(url)));
+      return yield* endpointRefusal(refusal, reply, placeOf(url));
     }
 
     return yield* Effect.fromResult(decode(reply.text)).pipe(
@@ -589,7 +592,7 @@ export function s3Upload<Meta, Input>(
         cause.error.code === "network"
           ? failure({
               code: "network",
-              message: `S3 at ${placeOf(url)} could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers ${signer} returns in AllowedHeaders.`,
+              detail: `S3 at ${placeOf(url)} could not be reached. Check the connection, and that the bucket's CORS rules list this origin in AllowedOrigins and allow Content-Type and the headers ${signer} returns in AllowedHeaders.`,
               retryable: true,
             })
           : cause
@@ -597,13 +600,13 @@ export function s3Upload<Meta, Input>(
     );
 
     if (isRefused(reply, request.operation)) {
-      const { error, gone } = refusalOf(reply, url, signs(request));
+      const { facts, gone } = refusalOf(reply, url, signs(request));
 
       if (gone) {
         yield* Ref.set(held.stage, fresh);
       }
 
-      return yield* failure(error);
+      return yield* failure(facts);
     }
 
     return { reply, url };
@@ -949,8 +952,12 @@ export function s3Upload<Meta, Input>(
     if (Option.isSome(clash)) {
       return yield* failure({
         code: "bad_input",
-        data: { code: "bad_input", message: clash.value },
-        message: clash.value,
+        data: {
+          code: "bad_input",
+          detail: clash.value,
+          message: userMessages.bad_input,
+        },
+        detail: clash.value,
         retryable: false,
       });
     }

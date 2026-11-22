@@ -2,9 +2,13 @@
   import { createUploader, dropzone, fileInput } from "@puppy/svelte"
   import { resizeImage } from "puppy/image"
   import { avatar } from "#lib/upload.js"
+  import type { SavedAvatar } from "#lib/upload.js"
+
+  let { saved = null }: { saved?: SavedAvatar | null } = $props()
 
   const uploader = createUploader(avatar, {
     autoUpload: true,
+    files: saved === null ? [] : [saved],
     preview: true,
     transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
   })

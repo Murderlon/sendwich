@@ -3,9 +3,13 @@ import { useDropzone, useUploader } from "@puppy/vue";
 import { resizeImage } from "puppy/image";
 
 import { avatar as handle } from "~/lib/upload";
+import type { SavedAvatar } from "~/lib/upload";
+
+const { data: saved } = await useFetch<SavedAvatar | null>("/api/avatar");
 
 const avatar = useUploader(handle, {
   autoUpload: true,
+  files: saved.value ? [saved.value] : [],
   preview: true,
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });

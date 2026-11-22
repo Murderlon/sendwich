@@ -34,4 +34,30 @@ describe("server rendering", () => {
         );
       })
   );
+
+  it.effect("renders a saved file the files option seeds", () =>
+    Effect.gen(function* renderSaved() {
+      const saved = {
+        id: "invoice-1",
+        meta: { caption: "March" },
+        name: "invoice.pdf",
+        preview: null,
+        relativePath: null,
+        result: { id: "invoice-1" },
+        size: 4096,
+        status: "complete" as const,
+        type: "application/pdf",
+      };
+
+      const html = yield* Effect.promise(() =>
+        renderToString(
+          createSSRApp(Attachments, { saved: [saved], ticketId: "T-1" })
+        )
+      );
+
+      expect(html).toContain(
+        '<ul><!--[--><li data-state="complete"><!----> invoice.pdf <input value="March"><!----><!----><button>Remove</button></li><!--]--></ul>'
+      );
+    })
+  );
 });

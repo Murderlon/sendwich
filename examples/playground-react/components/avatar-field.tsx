@@ -1,13 +1,25 @@
 "use client";
 
 import { useDropzone, useUploader } from "@puppy/react";
+import type { CompletedFile, S3RouteResult } from "puppy/client";
 import { resizeImage } from "puppy/image";
 
+import type { avatars } from "../lib/avatar-uploads";
 import { avatar } from "../lib/upload";
 
-export const AvatarField = () => {
+export type SavedAvatar = CompletedFile<
+  S3RouteResult<typeof avatars>,
+  Readonly<Record<string, never>>
+>;
+
+export const AvatarField = ({
+  saved,
+}: {
+  readonly saved: SavedAvatar | null;
+}) => {
   const uploader = useUploader(avatar, {
     autoUpload: true,
+    files: saved === null ? [] : [saved],
     preview: true,
     transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
   });

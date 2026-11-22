@@ -167,7 +167,7 @@ When the route refuses to confirm a file, the browser acts on the refusal:
 
 ### What the route enforces
 
-The route refuses a batch that breaks `accept`, `maxSize` or `maxFiles`. It also refuses, with `bad_input`, a batch in which `key` names two files the same key, because the second upload would overwrite the first. The message names both files and the key. Two files called `photo.jpg` from different folders collide when `key` uses only the name, so include `relativePath` or a random id in the key. The route grants no file of a refused batch. For each file it accepts, it answers a grant, which holds the key, the owner, the size, the content type, the part size and, on a route with a `meta` schema, the file's meta. The grant is signed with `secret` and valid for 24 hours. The grant is signed, not encrypted, so the browser can read the owner and the meta. Use an id for `owner`, never a secret. Every later request from the browser carries the grant, and the route presigns it on the granted key with `Content-Length` and `Content-Type` signed, for 15 minutes or until the grant expires, whichever comes first. S3 refuses a body of any other length or type, and the route refuses a part number past the granted size. The route creates each multipart upload itself and answers a grant that names it, so parts, completion and abort are signed only for that upload. An earlier upload on the same key cannot be finished under a later grant.
+The route refuses a batch that breaks `accept`, `maxSize` or `maxFiles`. It also refuses, with `bad_input`, a batch in which `key` names two files the same key, because the second upload would overwrite the first. The refusal's `detail` names both files and the key. Two files called `photo.jpg` from different folders collide when `key` uses only the name, so include `relativePath` or a random id in the key. The route grants no file of a refused batch. For each file it accepts, it answers a grant, which holds the key, the owner, the size, the content type, the part size and, on a route with a `meta` schema, the file's meta. The grant is signed with `secret` and valid for 24 hours. The grant is signed, not encrypted, so the browser can read the owner and the meta. Use an id for `owner`, never a secret. Every later request from the browser carries the grant, and the route presigns it on the granted key with `Content-Length` and `Content-Type` signed, for 15 minutes or until the grant expires, whichever comes first. S3 refuses a body of any other length or type, and the route refuses a part number past the granted size. The route creates each multipart upload itself and answers a grant that names it, so parts, completion and abort are signed only for that upload. An earlier upload on the same key cannot be finished under a later grant.
 
 The signed type is the file's media type without parameters, when `accept` names it by type. Otherwise it is `application/octet-stream`, so a file accepted by its extension alone cannot choose how browsers render it. A route without `accept` signs the type the browser declares.
 
@@ -196,6 +196,30 @@ Any other answer from S3 rejects with an `Error` that names the status. An empty
 Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
 A token stays valid until it expires, so `verify` does not stop one file from being attached to two records. `verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
+
+### Edit a record that has files
+
+An edit form starts with the files the record already has. Pass each one in the uploader's `files` option as a complete file, so it is in the first render, a server render included:
+
+```tsx
+const uploader = useUploader(attachments, {
+  files: post.files.map((file) => ({
+    id: file.key,
+    meta: {},
+    name: file.name,
+    preview: null,
+    relativePath: null,
+    result: { key: file.key, token: "" },
+    size: file.size,
+    status: "complete",
+    type: file.type,
+  })),
+});
+```
+
+`uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
+
+On submit, send each complete file's `id` and `result.token`. The backend keeps the files whose `id` the record already has, and calls `verify` only on the new ones. A saved file's old token fails `verify`, because a grant is valid for 24 hours. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
 
 ### Read a private object
 
@@ -233,7 +257,7 @@ const videos = s3Upload({
 const { completed } = await videos.upload(input.files);
 ```
 
-`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request. `key` names the object from `{ file, relativePath, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. `s3Upload` names every file of a batch before any file uploads. When `key` names two files of one batch the same key, or throws, or returns a key a URL cannot carry, the batch fails before any request. A duplicate fails with `bad_input`, as it does when an `s3Handler` route refuses one: the message names both files and the key, and `data` is `{ code, message }`.
+`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request. `key` names the object from `{ file, relativePath, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. `s3Upload` names every file of a batch before any file uploads. When `key` names two files of one batch the same key, or throws, or returns a key a URL cannot carry, the batch fails before any request. A duplicate fails with `bad_input`, as it does when an `s3Handler` route refuses one: `detail` names both files and the key, and `data` is `{ code, detail, message }`.
 
 ### Uploads, parts and retries
 
@@ -342,7 +366,7 @@ const ready = uploader.status === "done" && uploader.failed.length === 0;
 
 ## Errors
 
-A failed file carries `error: { code, message, retryable }`. The backend's status code picks the code:
+A failed file carries `error: { code, message, detail, retryable }`, and so does `uploader.error` when a whole batch fails. `message` is safe to show the person who uploads: it names no option, URL or status. puppy writes it, unless the app did. `errorMessage` on `httpUpload` returns the text to show for a refused response, and a `deny` from `authorize` is the message of an `s3Handler` refusal. `detail` is for you: it names the endpoint, what it answered and how to fix it. Log it, and do not show it. The `message` or `error` field of a JSON body your backend answers goes in `detail` too. To show it, return it from `errorMessage`. The backend's status code picks the code:
 
 | Status   | `code`                                           | Retried |
 | -------- | ------------------------------------------------ | ------- |
@@ -354,7 +378,7 @@ A failed file carries `error: { code, message, retryable }`. The backend's statu
 | 429, 5xx | `server`                                         | yes     |
 | other    | `server`                                         | no      |
 
-A lost connection is `network`, and a transform that throws is `transform`. Uploads make one attempt by default. Set `retry: { attempts: 3 }` on the uploader to retry the codes marked yes, with exponential backoff from one second.
+A lost connection is `network`, and a transform that throws is `transform`. Uploads make one attempt by default. Set `retry: { attempts: 3 }` on the uploader, or pass it to `upload(files, { retry })`, to retry the codes marked yes, with exponential backoff from one second. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
 
 ## Working on puppy
 

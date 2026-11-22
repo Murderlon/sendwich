@@ -148,6 +148,31 @@ const mounted = (disabled = false) => {
 };
 
 describe("@puppy/svelte", () => {
+  it.live("renders a saved file the files option seeds on the server", () =>
+    Effect.gen(function* renderSaved() {
+      const { body } = yield* browser.renderOnServer({
+        saved: [
+          {
+            id: "invoice-1",
+            meta: { caption: "March" },
+            name: "invoice.pdf",
+            preview: null,
+            relativePath: null,
+            result: { id: "invoice-1" },
+            size: 4096,
+            status: "complete",
+            type: "application/pdf",
+          },
+        ],
+        ticketId: "T-1",
+      });
+
+      expect(/<li data-state="complete">.*?<\/li>/su.exec(body)?.[0]).toBe(
+        '<li data-state="complete"><!--[-1--><!--]--> invoice.pdf <input value="March"/> <!--[-1--><!--]--> <!--[-1--><!--]--> <button>Remove</button></li>'
+      );
+    })
+  );
+
   it.live(
     "renders on the server with no request and hydrates without a warning",
     () =>

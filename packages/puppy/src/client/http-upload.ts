@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { restrictionsOf } from "#protocol";
 
-import type { UploadFailure } from "./failure.js";
+import type { ErrorFacts, UploadFailure } from "./failure.js";
 import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
@@ -27,7 +27,6 @@ import type {
   HttpUploadContext,
   HttpUploadOptions,
   NoMeta,
-  UploadError,
   UploadHandle,
 } from "./types.js";
 
@@ -115,8 +114,14 @@ const refusalOf = (
   status: number,
   data: Schema.Json,
   place: string
-): UploadError => {
-  const said = (sentence: string) => `The upload endpoint ${place} ${sentence}`;
+): ErrorFacts => {
+  const said = (sentence: string) =>
+    [
+      `The upload endpoint ${place} ${sentence}`,
+      ...Option.toArray(
+        named(data).pipe(Option.map((text) => `It said: ${text}`))
+      ),
+    ].join(" ");
 
   switch (status) {
     case 400:
@@ -124,7 +129,7 @@ const refusalOf = (
       return {
         code: "bad_input",
         data,
-        message: said(
+        detail: said(
           `refused the upload as bad input (status ${status}). Check the fields and the file the endpoint expects.`
         ),
         retryable: false,
@@ -136,7 +141,7 @@ const refusalOf = (
       return {
         code: "forbidden",
         data,
-        message: said(
+        detail: said(
           `refused the upload (status ${status}). Check that the headers option sends the credentials the endpoint expects.`
         ),
         retryable: false,
@@ -146,7 +151,7 @@ const refusalOf = (
     case 408: {
       return {
         code: "timeout",
-        message: said(
+        detail: said(
           "timed out waiting for the upload (status 408). Try again."
         ),
         retryable: true,
@@ -156,7 +161,7 @@ const refusalOf = (
     case 413: {
       return {
         code: "too_large",
-        message: said(
+        detail: said(
           "refused the file as too large (status 413). Send a smaller file, or raise the endpoint's body size limit."
         ),
         retryable: false,
@@ -166,7 +171,7 @@ const refusalOf = (
     case 415: {
       return {
         code: "invalid_type",
-        message: said(
+        detail: said(
           "refused the file type (status 415). Send a type the endpoint accepts."
         ),
         retryable: false,
@@ -178,7 +183,7 @@ const refusalOf = (
 
       return {
         code: "server",
-        message: said(
+        detail: said(
           retryable
             ? `answered ${status}. Try again later.`
             : `answered ${status}. Check that the url, method and body options match what the endpoint expects.`
@@ -218,7 +223,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
     Effect.gen(function* refuse() {
       const data = jsonOf(reply.text);
 
-      const error = refusalOf(
+      const facts = refusalOf(
         reply.status,
         Option.getOrNull(data),
         placeOf(url)
@@ -235,11 +240,10 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
         Option.filter(
           (text): text is string => Predicate.isString(text) && text !== ""
         ),
-        Option.orElse(() => data.pipe(Option.flatMap(named))),
-        Option.getOrElse(() => error.message)
+        Option.getOrUndefined
       );
 
-      return yield* failure({ ...error, message });
+      return yield* failure(facts, message);
     });
 
   const headersFor = (context: Context<Meta, Input>) =>
@@ -294,14 +298,14 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
               stall: Option.fromUndefinedOr(parsed.timeout),
               url,
             }).pipe(
-              Effect.mapError(({ error }) =>
-                error.code === "network"
+              Effect.mapError((cause) =>
+                cause.error.code === "network"
                   ? failure({
                       code: "network",
-                      message: `The upload endpoint ${placeOf(url)} could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.`,
+                      detail: `The upload endpoint ${placeOf(url)} could not be reached. Check the connection, and that the endpoint allows this origin and the headers the headers option sends in its CORS headers.`,
                       retryable: true,
                     })
-                  : failure(error)
+                  : cause
               )
             );
 

@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { Uploader } from "puppy/client";
+import type { DroppedFile, Uploader } from "puppy/client";
 
 import { droppedFiles } from "./drop.js";
 
@@ -12,10 +12,12 @@ export interface DropzoneOptions {
   readonly paste?: boolean;
 }
 
-export type DropzoneUploader = Pick<
+export interface DropzoneUploader extends Pick<
   Uploader<unknown, unknown>,
-  "add" | "getSnapshot" | "subscribe"
->;
+  "getSnapshot" | "subscribe"
+> {
+  readonly add: (files: Iterable<File | DroppedFile>) => void;
+}
 
 const visuallyHidden = {
   border: "0",

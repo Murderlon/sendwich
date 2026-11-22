@@ -179,6 +179,7 @@ const refusalCodes = [
 
 export const refusalBody = Schema.Struct({
   code: Schema.Literals(refusalCodes),
+  detail: Schema.String,
   message: Schema.String,
 });
 

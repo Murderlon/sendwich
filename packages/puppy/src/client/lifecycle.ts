@@ -10,6 +10,7 @@ import { pathInFolder } from "#protocol";
 
 import type { Plan } from "./strategy.js";
 import type {
+  CompletedFile,
   FileBase,
   Messages,
   Progress,
@@ -26,9 +27,13 @@ export type Snapshot<Done, Meta> = UploaderSnapshot<Done, Meta>;
 
 export type Status = UploadFile<unknown, unknown>["status"];
 
+export type Source =
+  | { readonly kind: "local"; readonly file: File }
+  | { readonly kind: "saved" };
+
 export interface Tracked<Done, Meta> {
   readonly view: View<Done, Meta>;
-  readonly file: File;
+  readonly source: Source;
   readonly transformed: boolean;
   readonly plan: Plan<Done> | null;
   readonly started: number;
@@ -40,12 +45,17 @@ export interface State<Done, Meta> {
   readonly error: UploadError | null;
 }
 
-export interface Added {
+export interface Picked {
+  readonly kind: "local";
   readonly file: File;
   readonly relativePath: string | null;
 }
 
-export interface Incoming<Meta> extends Added {
+export type Added<Done, Meta> =
+  | Picked
+  | { readonly kind: "saved"; readonly view: CompletedFile<Done, Meta> };
+
+export interface Incoming<Meta> extends Omit<Picked, "kind"> {
   readonly id: string;
   readonly meta: Partial<Meta>;
 }
@@ -83,17 +93,66 @@ const decodePath = Schema.decodeOption(pathInFolder);
 
 const pathOf = (path: string) => Option.getOrNull(decodePath(path));
 
-export const addedOf = (entry: File | DroppedFile): Added =>
-  "relativePath" in entry
-    ? { file: entry.file, relativePath: pathOf(entry.relativePath) }
-    : {
-        file: entry,
-        relativePath:
-          Predicate.hasProperty(entry, "webkitRelativePath") &&
-          Predicate.isString(entry.webkitRelativePath)
-            ? pathOf(entry.webkitRelativePath)
-            : null,
-      };
+export const addedOf = <Done, Meta>(
+  entry: File | DroppedFile | CompletedFile<Done, Meta>
+): Added<Done, Meta> => {
+  if ("arrayBuffer" in entry) {
+    return {
+      file: entry,
+      kind: "local",
+      relativePath:
+        Predicate.hasProperty(entry, "webkitRelativePath") &&
+        Predicate.isString(entry.webkitRelativePath)
+          ? pathOf(entry.webkitRelativePath)
+          : null,
+    };
+  }
+
+  if ("file" in entry) {
+    return {
+      file: entry.file,
+      kind: "local",
+      relativePath: pathOf(entry.relativePath),
+    };
+  }
+
+  const { id, meta, name, preview, relativePath, result, size, type } = entry;
+
+  return {
+    kind: "saved",
+    view: {
+      id,
+      meta,
+      name,
+      preview,
+      relativePath: relativePath === null ? null : pathOf(relativePath),
+      result,
+      size,
+      status: "complete",
+      type,
+    },
+  };
+};
+
+export const localViews = <Done, Meta>(state: State<Done, Meta>) =>
+  state.files.flatMap(({ source, view }) =>
+    source.kind === "local" ? [{ file: source.file, view }] : []
+  );
+
+const unseen = <Done, Meta>(
+  state: State<Done, Meta>,
+  saved: readonly CompletedFile<Done, Meta>[]
+) => {
+  const known = new Set(state.files.map(({ view }) => view.id));
+
+  return saved.filter((view) => {
+    const fresh = !known.has(view.id);
+
+    known.add(view.id);
+
+    return fresh;
+  });
+};
 
 const baseOf = <Done, Meta>({
   id,
@@ -173,8 +232,15 @@ export const admit = <Done, Meta>(
   restrictions: Restrictions,
   messages: Messages,
   incoming: readonly Incoming<Meta>[],
+  saved: readonly CompletedFile<Done, Meta>[],
   status: "idle" | "preparing"
 ): State<Done, Meta> => {
+  const fresh = unseen(state, saved);
+
+  if (incoming.length === 0 && saved.length > 0 && fresh.length === 0) {
+    return state;
+  }
+
   const maxFiles = restrictions.maxFiles ?? Number.POSITIVE_INFINITY;
 
   const [passed, refused] = Array.partition(incoming, (entry) =>
@@ -183,7 +249,10 @@ export const admit = <Done, Meta>(
     ).pipe(Result.map(() => entry))
   );
 
-  const slots = maxFiles === 1 ? 1 : Math.max(0, maxFiles - state.files.length);
+  const slots =
+    maxFiles === 1
+      ? 1
+      : Math.max(0, maxFiles - state.files.length - fresh.length);
 
   const accepted = passed.slice(0, slots);
 
@@ -198,16 +267,25 @@ export const admit = <Done, Meta>(
     return { ...count, message: messages.count(count) };
   });
 
-  const replace = maxFiles === 1 && accepted.length > 0;
+  const kept = maxFiles === 1 && accepted.length > 0 ? [] : fresh;
+  const restored = maxFiles === 1 ? kept.slice(-1) : kept;
+  const replace = maxFiles === 1 && accepted.length + restored.length > 0;
 
   return {
     ...state,
     files: [
       ...(replace ? [] : state.files),
+      ...restored.map((view): Tracked<Done, Meta> => ({
+        plan: null,
+        source: { kind: "saved" },
+        started: 0,
+        transformed: true,
+        view,
+      })),
       ...accepted.map(
         ({ file, id, meta, relativePath }): Tracked<Done, Meta> => ({
-          file,
           plan: null,
+          source: { file, kind: "local" },
           started: 0,
           transformed: status === "idle",
           view: {
@@ -254,7 +332,7 @@ export const prepared = <Done, Meta>(
               (tracked) => tracked === target,
               (tracked) => ({
                 ...tracked,
-                file,
+                source: { file, kind: "local" },
                 transformed: true,
                 view: {
                   ...baseOf(tracked.view),
@@ -450,14 +528,15 @@ export const previewed = <Done, Meta>(
 ): State<Done, Meta> =>
   edit(
     state,
-    ({ view }) => view.id === id && view.preview === null,
+    ({ source, view }) =>
+      source.kind === "local" && view.id === id && view.preview === null,
     (tracked) => ({ ...tracked, view: { ...tracked.view, preview: url } })
   );
 
 export const previewsOf = <Done, Meta>(
   state: State<Done, Meta>
 ): ReadonlySet<string> =>
-  new Set(state.files.flatMap(({ view }) => view.preview ?? []));
+  new Set(localViews(state).flatMap(({ view }) => view.preview ?? []));
 
 export const setMeta = <Done, Meta>(
   state: State<Done, Meta>,
@@ -603,7 +682,7 @@ export const snapshotOf = <Done, Meta>(
   { accept, maxFiles }: Declared
 ): Snapshot<Done, Meta> => {
   const files = state.files.map(({ view }) => view);
-  const progress = aggregate(files);
+  const progress = aggregate(localViews(state).map(({ view }) => view));
 
   return {
     accept,

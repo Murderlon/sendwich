@@ -212,8 +212,9 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
           })
         ).toStrictEqual({
           code: "forbidden",
-          message:
+          detail:
             "Part 3 is past the 2 parts the upload grant covers. Upload the file in parts of 5242880 bytes.",
+          message: "The upload was not allowed. Try again.",
         });
 
         const complete = yield* signFor({
@@ -276,8 +277,9 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Handler on MinIO", () => {
           })
         ).toStrictEqual({
           code: "forbidden",
-          message:
+          detail:
             "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
+          message: "The upload was not allowed. Try again.",
         });
       })
   );

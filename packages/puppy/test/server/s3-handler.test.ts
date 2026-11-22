@@ -168,6 +168,15 @@ const notInFolder = (relativePath: string) =>
 const tooLong =
   'relativePath is longer than 1024 characters, counting each Unicode code point once. Add the file with a relativePath of at most 1024 characters, such as "trip/day-1/photo.jpg".';
 
+const refusedMessage = "The upload was refused. Check the file and try again.";
+
+const deniedBody = (message: string) => ({
+  code: "forbidden",
+  detail:
+    "authorize on the s3Handler route avatars returned { deny }, so the route refused the batch. Return { owner, key } to let it upload.",
+  message,
+});
+
 describe("s3Handler start", () => {
   it.effect(
     "splits a file into 200 parts, at least 5 MiB and at most 5 GiB each",
@@ -277,7 +286,7 @@ describe("s3Handler start", () => {
         expect(
           yield* post(handler, { files: [photo], type: "start" })
         ).toStrictEqual({
-          json: { code: "forbidden", message: "Please sign in" },
+          json: deniedBody("Please sign in"),
           status: 403,
         });
       })
@@ -321,10 +330,9 @@ describe("s3Handler start", () => {
           handler(requestOf({ files: [photo], type: "start" }), { user })
         ).pipe(Effect.flatMap(answer));
 
-      expect((yield* answered(null)).json).toStrictEqual({
-        code: "forbidden",
-        message: "Please sign in",
-      });
+      expect((yield* answered(null)).json).toStrictEqual(
+        deniedBody("Please sign in")
+      );
       expect((yield* answered("user-2")).json).toMatchObject({
         files: [{ key: "avatars/user-2/me.png" }],
       });
@@ -372,8 +380,9 @@ describe("s3Handler start", () => {
         ).toStrictEqual({
           json: {
             code: "bad_input",
-            message:
+            detail:
               "The upload input is not valid: projectId: Expected string. Pass input that matches the input schema of this route.",
+            message: "The upload was refused. Check the file and try again.",
           },
           status: 400,
         });
@@ -393,8 +402,9 @@ describe("s3Handler start", () => {
       ] as const,
       json: {
         code: "too_large",
-        message:
+        detail:
           "huge.png is 1000001 bytes, over the limit of 1000000 bytes. Upload a smaller file.",
+        message: "This file is too large to upload.",
       },
       name: "a file over maxSize",
     },
@@ -404,8 +414,9 @@ describe("s3Handler start", () => {
       ] as const,
       json: {
         code: "invalid_type",
-        message:
+        detail:
           'notes.txt has the type "text/plain", and this route accepts image/*. Upload a file of an accepted type.',
+        message: "This type of file is not accepted.",
       },
       name: "a file of a type accept leaves out",
     },
@@ -413,8 +424,9 @@ describe("s3Handler start", () => {
       files: [photo, photo, photo] as const,
       json: {
         code: "bad_input",
-        message:
+        detail:
           "The upload has 3 files, and this route takes at most 2 at once. Upload fewer files.",
+        message: "The upload was refused. Check the file and try again.",
       },
       name: "more files than maxFiles",
     },
@@ -467,7 +479,8 @@ describe("s3Handler start", () => {
       expect(yield* post(avatars(), body)).toStrictEqual({
         json: {
           code: "bad_input",
-          message: `puppy/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+          detail: `puppy/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+          message: "The upload was refused. Check the file and try again.",
         },
         status: 400,
       });
@@ -605,8 +618,9 @@ describe("s3Handler sign", () => {
         expect(yield* sign(3)).toStrictEqual({
           json: {
             code: "forbidden",
-            message:
+            detail:
               "Part 3 is past the 2 parts the upload grant covers. Upload the file in parts of 5242880 bytes.",
+            message: "The upload was not allowed. Try again.",
           },
           status: 403,
         });
@@ -638,8 +652,9 @@ describe("s3Handler sign", () => {
       ).toStrictEqual({
         json: {
           code: "forbidden",
-          message:
+          detail:
             "The upload grant is not valid for this route. Retry the file to start the upload again.",
+          message: "The upload was not allowed. Try again.",
         },
         status: 403,
       });
@@ -712,8 +727,9 @@ describe("s3Handler sign", () => {
       expect(yield* sign).toStrictEqual({
         json: {
           code: "forbidden",
-          message:
+          detail:
             "The upload grant expired. Retry the file to start the upload again.",
+          message: "The upload was not allowed. Try again.",
         },
         status: 403,
       });
@@ -766,8 +782,9 @@ describe("s3Handler open", () => {
       ).toStrictEqual({
         json: {
           code: "forbidden",
-          message:
+          detail:
             "The upload grant does not cover this multipart upload. Retry the file to start the upload again.",
+          message: "The upload was not allowed. Try again.",
         },
         status: 403,
       });
@@ -851,8 +868,9 @@ describe("s3Handler content types", () => {
         ).toStrictEqual({
           json: {
             code: "invalid_type",
-            message:
+            detail:
               "x.html has no valid media type, and this route accepts image/*. Upload a file of an accepted type.",
+            message: "This type of file is not accepted.",
           },
           status: 400,
         });
@@ -900,7 +918,7 @@ describe("s3Handler options", () => {
       expect(
         yield* post(handler, { files: [photo], type: "start" })
       ).toStrictEqual({
-        json: { code: "forbidden", message: "Banned" },
+        json: deniedBody("Banned"),
         status: 403,
       });
     })
@@ -957,23 +975,30 @@ describe("s3Handler options", () => {
 
   it.effect.each([
     {
+      detail: `huge.bin is ${5 * 1024 ** 4 + 1} bytes, and S3 stores objects of at most ${5 * 1024 ** 4} bytes (5 TiB). Upload a smaller file.`,
       file: {
         name: "huge.bin",
         relativePath: null,
         size: 5 * 1024 ** 4 + 1,
         type: "image/png",
       },
-      message: `huge.bin is ${5 * 1024 ** 4 + 1} bytes, and S3 stores objects of at most ${5 * 1024 ** 4} bytes (5 TiB). Upload a smaller file.`,
       name: "a start over 5 TiB",
     },
-  ])("refuses $name with too_large", ({ file, message }) =>
+  ])("refuses $name with too_large", ({ detail, file }) =>
     Effect.gen(function* overS3Limit() {
       expect(
         yield* post(unlimited, {
           files: [file],
           type: "start",
         })
-      ).toStrictEqual({ json: { code: "too_large", message }, status: 400 });
+      ).toStrictEqual({
+        json: {
+          code: "too_large",
+          detail,
+          message: "This file is too large to upload.",
+        },
+        status: 400,
+      });
     })
   );
 
@@ -993,7 +1018,8 @@ describe("s3Handler options", () => {
       ).toStrictEqual({
         json: {
           code: "too_large",
-          message: `S3 takes at most ${5 * 1024 ** 3} bytes (5 GiB) in one PUT, and this file is ${5 * 1024 ** 3 + 1} bytes. Upload it in parts with the multipart option of s3Upload.`,
+          detail: `S3 takes at most ${5 * 1024 ** 3} bytes (5 GiB) in one PUT, and this file is ${5 * 1024 ** 3 + 1} bytes. Upload it in parts with the multipart option of s3Upload.`,
+          message: "This file is too large to upload.",
         },
         status: 400,
       });
@@ -1216,8 +1242,9 @@ describe("s3Handler verify", () => {
         ).toStrictEqual({
           json: {
             code: "forbidden",
-            message:
+            detail:
               "The upload grant is not valid for this route. Retry the file to start the upload again.",
+            message: "The upload was not allowed. Try again.",
           },
           status: 403,
         });
@@ -1460,7 +1487,7 @@ describe("s3Handler complete", () => {
 
   it.effect.each([
     {
-      message:
+      detail:
         "The upload grant is not valid for this route. Retry the file to start the upload again.",
       name: "a grant whose payload was edited",
       tamper: (grant: string) =>
@@ -1468,7 +1495,7 @@ describe("s3Handler complete", () => {
       wait: 0,
     },
     {
-      message:
+      detail:
         "The upload grant expired. Retry the file to start the upload again.",
       name: "a grant 24 hours old",
       tamper: (grant: string) => grant,
@@ -1476,7 +1503,7 @@ describe("s3Handler complete", () => {
     },
   ])(
     "refuses $name as forbidden, without asking S3 or running onUploaded",
-    ({ message, tamper, wait }) =>
+    ({ detail, tamper, wait }) =>
       Effect.gen(function* refused() {
         yield* fakeTime;
 
@@ -1488,7 +1515,11 @@ describe("s3Handler complete", () => {
         yield* advance(wait);
 
         expect(yield* completedAt(handler, tamper(grant))).toStrictEqual({
-          json: { code: "forbidden", message },
+          json: {
+            code: "forbidden",
+            detail,
+            message: "The upload was not allowed. Try again.",
+          },
           status: 403,
         });
         expect([s3Calls, onUploaded.mock.calls]).toStrictEqual([[], []]);
@@ -1497,26 +1528,26 @@ describe("s3Handler complete", () => {
 
   it.effect.each([
     {
-      message:
+      detail:
         "S3 holds no object at avatars/user-1/me.png to match the upload, so the file uploads again.",
       name: "no object",
       reply: stored({}, 404),
     },
     {
-      message:
+      detail:
         "The object S3 holds at avatars/user-1/me.png does not match the upload, so the file uploads again.",
       name: "an object of another size",
       reply: stored({ "content-length": "11", "content-type": "image/png" }),
     },
     {
-      message:
+      detail:
         "The object S3 holds at avatars/user-1/me.png does not match the upload, so the file uploads again.",
       name: "an object of another type",
       reply: stored({ "content-length": "10", "content-type": "image/jpeg" }),
     },
   ])(
     "answers 409 not_stored when S3 holds $name at the key, without running onUploaded",
-    ({ message, reply }) =>
+    ({ detail, reply }) =>
       Effect.gen(function* notStored() {
         const onUploaded = vi.fn(() => ({ saved: true }));
         const handler = confirming(onUploaded);
@@ -1525,7 +1556,11 @@ describe("s3Handler complete", () => {
         s3Replies(reply);
 
         expect(yield* completedAt(handler, grant)).toStrictEqual({
-          json: { code: "not_stored", message },
+          json: {
+            code: "not_stored",
+            detail,
+            message: "The upload did not finish. Try again.",
+          },
           status: 409,
         });
         expect(onUploaded.mock.calls).toStrictEqual([]);
@@ -1573,8 +1608,9 @@ describe("s3Handler complete", () => {
         expect(yield* post(logos, { grant, type: "complete" })).toStrictEqual({
           json: {
             code: "forbidden",
-            message:
+            detail:
               "The upload grant is not valid for this route. Retry the file to start the upload again.",
+            message: "The upload was not allowed. Try again.",
           },
           status: 403,
         });
@@ -1595,8 +1631,9 @@ describe("s3Handler complete", () => {
           {
             json: {
               code: "bad_input",
-              message:
+              detail:
                 "This route has no onUploaded, so it confirms no upload. Pass onUploaded to s3Handler to record each finished upload, or point the endpoint option of s3Upload at the route that has it.",
+              message: "The upload was refused. Check the file and try again.",
             },
             status: 400,
           }
@@ -1744,7 +1781,8 @@ describe("s3Handler file paths and meta", () => {
         ).toStrictEqual({
           json: {
             code: "bad_input",
-            message: `puppy/server could not read this request: ${problem ?? notInFolder(relativePath)}\n  at ["files"][0]["relativePath"]. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+            detail: `puppy/server could not read this request: ${problem ?? notInFolder(relativePath)}\n  at ["files"][0]["relativePath"]. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+            message: refusedMessage,
           },
           status: 400,
         });
@@ -1771,8 +1809,9 @@ describe("s3Handler file paths and meta", () => {
         ).toStrictEqual({
           json: {
             code: "bad_input",
-            message:
+            detail:
               'trip/me.png and home/me.png would both upload to the key "avatars/user-1/me.png", so one would overwrite the other. Return a key from authorize that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.',
+            message: refusedMessage,
           },
           status: 400,
         });
@@ -1808,24 +1847,24 @@ describe("s3Handler file paths and meta", () => {
 
   it.effect.each([
     {
-      message:
+      detail:
         "The meta of trip/me.png is not valid: rating: Expected string. Set meta that matches the meta schema of this route.",
       meta: { rating: 4 },
       name: "meta the schema refuses",
     },
     {
-      message:
+      detail:
         "The meta of trip/me.png is not valid: Expected object. Set meta that matches the meta schema of this route.",
       meta: undefined,
       name: "no meta at a route whose schema needs it",
     },
     {
-      message:
+      detail:
         "The meta of trip/me.png is 5013 bytes of JSON, and this route takes at most 4096. Keep large values out of meta, and send an id the backend can look up instead.",
       meta: { rating: "4".repeat(5000) },
       name: "meta over 4096 bytes of JSON",
     },
-  ])("refuses $name with 400 before authorize runs", ({ message, meta }) =>
+  ])("refuses $name with 400 before authorize runs", ({ detail, meta }) =>
     Effect.gen(function* badMeta() {
       const authorize = vi.fn(() => ({ key: () => "never", owner: "user-1" }));
 
@@ -1839,7 +1878,10 @@ describe("s3Handler file paths and meta", () => {
           ],
           type: "start",
         })
-      ).toStrictEqual({ json: { code: "bad_input", message }, status: 400 });
+      ).toStrictEqual({
+        json: { code: "bad_input", detail, message: refusedMessage },
+        status: 400,
+      });
       expect(authorize).not.toHaveBeenCalled();
     })
   );
@@ -1997,8 +2039,9 @@ describe("s3Handler file paths and meta", () => {
         ).toStrictEqual({
           json: {
             code: "forbidden",
-            message:
+            detail:
               "The meta in the upload grant no longer matches the meta schema of this route. Retry the file to start the upload again.",
+            message: "The upload was not allowed. Try again.",
           },
           status: 403,
         });

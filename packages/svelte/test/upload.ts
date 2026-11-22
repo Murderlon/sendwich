@@ -1,9 +1,13 @@
-import type { BoundUploader, Uploader } from "puppy/client";
+import type { BoundUploader, CompletedFile, Uploader } from "puppy/client";
 import { httpUpload } from "puppy/client";
 
 export interface FixtureProps {
   readonly ticketId: string;
   readonly disabled?: boolean;
+  readonly saved?: readonly CompletedFile<
+    unknown,
+    { readonly caption?: string }
+  >[];
 }
 
 export const attachments = httpUpload<

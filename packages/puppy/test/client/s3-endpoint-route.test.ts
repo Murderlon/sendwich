@@ -37,6 +37,10 @@ const captionedRoute = (saved: [string, unknown][]) =>
     },
   });
 
+const serverMessage = "The upload did not go through. Try again later.";
+
+const refusedMessage = "The upload was refused. Check the file and try again.";
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -139,26 +143,26 @@ describe("s3Upload with endpoint, authenticated", () => {
 
   it.effect.each([
     {
-      headers: () => Promise.resolve({ authorization: 42 }),
-      message:
+      detail:
         "puppy/client could not build the route's request headers from the headers option of s3Upload: it did not return an object of string values. Return an object of header names to string values.",
+      headers: () => Promise.resolve({ authorization: 42 }),
       name: "a value that is not a record of strings",
     },
     {
-      headers: () => Promise.reject(new Error("the session expired")),
-      message:
+      detail:
         "puppy/client could not build the route's request headers from the headers option of s3Upload: the session expired. Return an object of header names to string values.",
+      headers: () => Promise.reject(new Error("the session expired")),
       name: "a rejection",
     },
     {
-      headers: { "bad header": "x" },
-      message:
+      detail:
         "puppy/client could not build the route's request headers from the headers option of s3Upload: a header name or value is not valid in an HTTP request. Return an object of header names to string values.",
+      headers: { "bad header": "x" },
       name: "a header name HTTP refuses",
     },
   ])(
     "fails the batch without a request when headers gives $name",
-    ({ headers, message }) =>
+    ({ detail, headers }) =>
       Effect.gen(function* badHeaders() {
         const seen = serve(confirmingRoute([]));
 
@@ -169,7 +173,7 @@ describe("s3Upload with endpoint, authenticated", () => {
         );
 
         expect([outcome.error, seen]).toStrictEqual([
-          { code: "server", message, retryable: false },
+          { code: "server", detail, message: serverMessage, retryable: false },
           [],
         ]);
       })
@@ -204,8 +208,9 @@ describe("s3Upload with endpoint, paths and meta", () => {
         expect([outcome.error, seen]).toStrictEqual([
           {
             code: "server",
-            message:
+            detail:
               "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
+            message: serverMessage,
             retryable: false,
           },
           [],
@@ -269,14 +274,15 @@ describe("s3Upload with endpoint, paths and meta", () => {
           { meta: () => ({ caption: "hi" }) }
         );
 
-        const message =
+        const detail =
           "The meta of a.txt is not valid: rating: Missing key. Set meta that matches the meta schema of this route.";
 
         expect([outcome.error, s3Log(seen)]).toStrictEqual([
           {
             code: "bad_input",
-            data: { code: "bad_input", message },
-            message,
+            data: { code: "bad_input", detail, message: refusedMessage },
+            detail,
+            message: refusedMessage,
             retryable: false,
           },
           [],
@@ -347,14 +353,15 @@ describe("s3Upload with endpoint, paths and meta", () => {
           ]
         );
 
-        const message =
+        const detail =
           'x/a.txt and y/a.txt would both upload to the key "avatars/user-1/a.txt", so one would overwrite the other. Return a key from authorize that includes the file\'s relativePath or a random id, so each file in a batch gets its own key.';
 
         expect([outcome.error, outcome.completed, s3Log(seen)]).toStrictEqual([
           {
             code: "bad_input",
-            data: { code: "bad_input", message },
-            message,
+            data: { code: "bad_input", detail, message: refusedMessage },
+            detail,
+            message: refusedMessage,
             retryable: false,
           },
           [],
