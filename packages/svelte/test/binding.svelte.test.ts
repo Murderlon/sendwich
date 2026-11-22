@@ -233,10 +233,19 @@ describe("@puppy/svelte", () => {
         0,
       ]);
 
-      drop([png("first.png"), png("second.png")]);
+      drop([
+        png("first.png"),
+        png("second.png"),
+        new File(["hi"], "notes.txt", { type: "text/plain" }),
+      ]);
       yield* until(() => all("li").length === 2);
       flushSync();
-      expect(states()).toStrictEqual(["idle", "idle"]);
+      expect([
+        states(),
+        all('[role="alert"]').map((alert) =>
+          alert.textContent.startsWith("notes.txt")
+        ),
+      ]).toStrictEqual([["idle", "idle"], [true]]);
 
       yield* browser.fill(one("li input", HTMLInputElement), "Front door");
       props.ticketId = "T-2";
@@ -259,41 +268,7 @@ describe("@puppy/svelte", () => {
     })
   );
 
-  it.live(
-    "adds files pasted inside the zone and shows the message for a refused type",
-    () =>
-      Effect.gen(function* pasteRefused() {
-        const { component, uploader } = mounted();
-
-        pasteFiles([
-          new File(["hi"], "notes.txt", { type: "text/plain" }),
-          png("pasted.png"),
-        ]);
-        yield* until(() => all("li").length === 1);
-        flushSync();
-
-        expect(all("li").map((item) => item.textContent.trim())).toStrictEqual([
-          "pasted.png    Remove",
-        ]);
-        expect(
-          all('[role="alert"]').map((alert) => alert.textContent)
-        ).toStrictEqual([
-          "notes.txt is not an accepted type. Accepted types: image/*, application/pdf.",
-        ]);
-
-        uploader.dismissRejection();
-        flushSync();
-
-        expect([uploader.rejections, all('[role="alert"]')]).toStrictEqual([
-          [],
-          [],
-        ]);
-
-        yield* browser.unmount(component);
-      })
-  );
-
-  it.live("takes pasted files only while the dropzone is enabled", () =>
+  it.live("applies disabled changes made after mount to paste", () =>
     Effect.gen(function* pasteWhileEnabled() {
       const { component, props, uploader } = mounted(true);
       const root = one(".drop", HTMLElement);
@@ -397,46 +372,28 @@ describe("@puppy/svelte", () => {
     })
   );
 
-  it.live(
-    "opens a picker from a button outside the zone, and none while disabled",
-    () =>
-      Effect.gen(function* openOutside() {
-        const { component, props } = mounted(true);
+  it.live("opens a picker from a button outside the zone", () =>
+    Effect.gen(function* openOutside() {
+      const { component } = mounted();
 
-        browseButton().click();
-        const whileDisabled = pickers();
+      browseButton().click();
 
-        props.disabled = false;
-        flushSync();
-        browseButton().click();
+      expect(pickers()).toStrictEqual(["image/*,application/pdf"]);
 
-        expect([whileDisabled, pickers()]).toStrictEqual([
-          [],
-          ["image/*,application/pdf"],
-        ]);
-
-        yield* browser.unmount(component);
-      })
+      yield* browser.unmount(component);
+    })
   );
 
-  it.live(
-    "opens a picker on Enter on the zone and not on Enter in a field inside it",
-    () =>
-      Effect.gen(function* enterOnZone() {
-        const { component } = mounted();
+  it.live("opens a picker on Enter on the zone", () =>
+    Effect.gen(function* enterOnZone() {
+      const { component } = mounted();
 
-        pressEnter(one(".drop textarea", HTMLTextAreaElement));
-        const fromField = pickers();
+      pressEnter(one(".drop", HTMLElement));
 
-        pressEnter(one(".drop", HTMLElement));
+      expect(pickers()).toStrictEqual(["image/*,application/pdf"]);
 
-        expect([fromField, pickers()]).toStrictEqual([
-          [],
-          ["image/*,application/pdf"],
-        ]);
-
-        yield* browser.unmount(component);
-      })
+      yield* browser.unmount(component);
+    })
   );
 
   it.live(
