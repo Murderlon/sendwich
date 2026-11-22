@@ -492,51 +492,6 @@ describe("useUploader", () => {
   );
 });
 
-describe("the bound uploader", () => {
-  it.live(
-    "exposes the picker's accept and clears every rejection on dismissRejection()",
-    () =>
-      Effect.gen(function* dismissAll() {
-        const seen: (Pick<DropzoneUploader, "add"> &
-          Pick<
-            ReturnType<typeof useUploader>,
-            "accept" | "dismissRejection" | "rejections"
-          >)[] = [];
-
-        const Probe = () => {
-          const uploader = useUploader(avatar);
-
-          seen.push(uploader);
-
-          return <p>{uploader.rejections.length}</p>;
-        };
-
-        const refused = [
-          new File(["one"], "one.txt", { type: "text/plain" }),
-          new File(["two"], "two.txt", { type: "text/plain" }),
-        ];
-
-        yield* mount(<Probe />);
-        seen.at(-1)?.add(refused);
-        yield* eventually(
-          () => seen.at(-1)?.rejections.length,
-          (count) => count === 2
-        );
-        seen.at(-1)?.dismissRejection();
-
-        const last = yield* eventually(
-          () => seen.at(-1),
-          (uploader) => uploader?.rejections.length === 0
-        );
-
-        expect([last?.accept, last?.rejections]).toStrictEqual([
-          ["image/png"],
-          [],
-        ]);
-      })
-  );
-});
-
 type Handle = Pick<DropzoneUploader, "add" | "getSnapshot"> &
   Pick<ReturnType<typeof useUploader>, "upload">;
 

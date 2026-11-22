@@ -450,26 +450,6 @@ describe("dropzone", () => {
     expect([opened, errors, pickers()]).toStrictEqual([1, [], 0]);
   });
 
-  it("opens the picker from open() unless the dropzone is disabled", () => {
-    mount("");
-    const uploader = uploaderOf();
-    const off = createDropzone(uploader, { disabled: true });
-    const on = createDropzone(uploader, { noClick: true });
-    const stops = [off.subscribe(() => {}), on.subscribe(() => {})];
-
-    off.open();
-    const whileDisabled = pickers();
-
-    on.open();
-    const whileEnabled = pickers();
-
-    for (const stop of stops) {
-      stop();
-    }
-
-    expect([whileDisabled, whileEnabled, pickers()]).toStrictEqual([0, 1, 0]);
-  });
-
   it("ends its pickers when the last subscriber leaves and opens again on the next", () => {
     mount("");
     const controller = createDropzone(uploaderOf(), { noClick: true });

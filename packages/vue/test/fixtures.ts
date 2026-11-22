@@ -1,9 +1,7 @@
 import { useDropzone, useUploader } from "@puppy/vue";
 import * as Effect from "effect/Effect";
 import { httpUpload } from "puppy/client";
-import type { CompletedFile } from "puppy/client";
 import { defineComponent } from "vue";
-import type { PropType } from "vue";
 
 export const attachments = httpUpload<
   unknown,
@@ -22,21 +20,11 @@ export const attachments = httpUpload<
 
 export const Attachments = defineComponent({
   props: {
-    attempts: { default: 3, type: Number },
-    saved: {
-      default: () => [],
-      // SAFETY: Vue checks the prop against Array at runtime, and PropType only names the element type for TypeScript.
-      type: Array as PropType<
-        readonly CompletedFile<unknown, { readonly caption?: string }>[]
-      >,
-    },
     ticketId: { required: true, type: String },
   },
   setup: (props) => {
     const uploader = useUploader(attachments, {
-      files: props.saved,
       input: () => ({ ticketId: props.ticketId }),
-      retry: { attempts: props.attempts },
     });
 
     const { rootProps, inputProps, open } = useDropzone(uploader, {

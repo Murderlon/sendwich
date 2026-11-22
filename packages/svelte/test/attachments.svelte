@@ -3,12 +3,11 @@
   import { attachments } from "./upload.js"
   import type { AttachmentsUploader, FixtureProps } from "./upload.js"
 
-  let { ticketId, disabled = false, saved = [], expose }: FixtureProps & {
+  let { ticketId, disabled = false, expose }: FixtureProps & {
     expose?: (uploader: AttachmentsUploader) => void
   } = $props()
 
   const uploader = useUploader(attachments, {
-    files: saved,
     input: () => ({ ticketId }),
   })
 

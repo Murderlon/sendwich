@@ -120,24 +120,6 @@ const renderOnServer: BrowserCommand<[fixture: string, props: FixtureProps]> = (
     })
   );
 
-const failNextPost: BrowserCommand<[status: number]> = ({ page }, status) => {
-  let failed = false;
-
-  return Effect.runPromise(
-    Effect.promise(() =>
-      page.route(toUpload, (route) => {
-        if (failed || route.request().method() !== "POST") {
-          return route.fallback();
-        }
-
-        failed = true;
-
-        return route.fulfill({ body: "", status });
-      })
-    )
-  );
-};
-
 const holdPosts: BrowserCommand = ({ page }) =>
   Effect.runPromise(
     Effect.promise(() =>
@@ -171,7 +153,7 @@ export default defineConfig({
   },
   test: {
     browser: {
-      commands: { failNextPost, holdPosts, renderOnServer, unroute },
+      commands: { holdPosts, renderOnServer, unroute },
       enabled: true,
       headless: true,
       instances: [{ browser: "chromium" }],

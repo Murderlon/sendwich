@@ -47,7 +47,6 @@ const answer = (
 
 export const testServer = () => {
   const events: string[] = [];
-  const failed = new Set<string>();
 
   return {
     events,
@@ -69,14 +68,6 @@ export const testServer = () => {
               events.push(`holding ${name}`);
 
               return Effect.never;
-            }
-
-            if (name.includes("flaky") && !failed.has(name)) {
-              failed.add(name);
-
-              return Effect.sync(() => {
-                answer(response, 500, { message: "planted fault" });
-              });
             }
 
             return Effect.sync(() => {

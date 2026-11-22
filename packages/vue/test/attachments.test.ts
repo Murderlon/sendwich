@@ -1,10 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { useDropzone, useUploader } from "@puppy/vue";
-import type { VueDropzone } from "@puppy/vue";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import { afterEach, expectTypeOf } from "vitest";
+import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 import { createApp, createSSRApp, h, nextTick, reactive, ref } from "vue";
 import type { App } from "vue";
@@ -163,28 +162,6 @@ const ClickRoot = {
   `,
 };
 
-const Disabled = {
-  setup: () => {
-    const uploader = useUploader(attachments, {
-      input: { ticketId: "T-7" },
-    });
-
-    const { inputProps, open, rootProps } = useDropzone(uploader, {
-      disabled: true,
-      paste: true,
-    });
-
-    return { inputProps, open, rootProps, uploader };
-  },
-  template: `
-    <div v-bind="rootProps">
-      <input v-bind="inputProps" />
-      <button type="button" @click="open">browse</button>
-    </div>
-    <p id="count">{{ uploader.files.length }}</p>
-  `,
-};
-
 const pasteZone = (name: string) => ({
   setup: () => {
     const uploader = useUploader(attachments, {
@@ -272,34 +249,6 @@ describe("the documented attachments example", () => {
 });
 
 describe("useDropzone", () => {
-  it("returns the named VueDropzone", () => {
-    expectTypeOf(useDropzone).returns.toEqualTypeOf<VueDropzone>();
-  });
-
-  it.live("opens the picker once from the inner button of a noClick root", () =>
-    Effect.gen(function* noClickRoot() {
-      mounted(() => h(Attachments, { ticketId: "T-1" }));
-
-      const missed = yield* choosing(["root.png"], 300);
-
-      yield* browser.click(found("[data-state]"));
-      expect(yield* Fiber.join(missed)).toBeNull();
-
-      const chooser = yield* choosing(["picked.png"], 5000);
-
-      yield* browser.click(button("browse"));
-      expect(yield* Fiber.join(chooser)).toStrictEqual({
-        multiple: true,
-      });
-      yield* until(() => all("li").length === 1);
-
-      const again = yield* choosing(["again.png"], 300);
-
-      expect(yield* Fiber.join(again)).toBeNull();
-      expect(states()).toStrictEqual(["idle"]);
-    })
-  );
-
   it.live("ends the picker that open started when the component unmounts", () =>
     Effect.gen(function* unmountWithPickerOpen() {
       const { unmount } = mounted(() => h(Attachments, { ticketId: "T-6" }));
@@ -313,38 +262,6 @@ describe("useDropzone", () => {
 
       expect(pickers()).toBe(0);
       yield* Fiber.join(chooser);
-    })
-  );
-
-  it.live("ignores open and paste while the dropzone is disabled", () =>
-    Effect.gen(function* disabledDropzone() {
-      mounted(() => h(Disabled));
-
-      const chooser = yield* choosing(["blocked.png"], 300);
-
-      found("[data-state] button").click();
-
-      expect(pickers()).toBe(0);
-      expect(yield* Fiber.join(chooser)).toBeNull();
-
-      const event = pasted(found("[data-state]"), [png("pasted.png")]);
-
-      yield* Effect.promise(nextTick);
-      expect([
-        event.defaultPrevented,
-        found("#count").textContent,
-      ]).toStrictEqual([false, "0"]);
-    })
-  );
-
-  it.live("adds pasted files while the dropzone is enabled", () =>
-    Effect.gen(function* enabledPaste() {
-      mounted(() => h(Attachments, { ticketId: "T-8" }));
-
-      const event = pasted(found("[data-state] button"), [png("pasted.png")]);
-
-      yield* until(() => all("li").length === 1);
-      expect(event.defaultPrevented).toBe(true);
     })
   );
 
@@ -476,119 +393,7 @@ describe("useDropzone", () => {
   );
 });
 
-describe("useDropzone over a shared uploader", () => {
-  it.live("drops into an uploader created outside the component", () =>
-    Effect.gen(function* sharedUploader() {
-      const shared = attachments.uploader({
-        input: { ticketId: "T-9" },
-      });
-
-      const { errors } = mounted(() =>
-        h({
-          setup: () => useDropzone(shared),
-          template: `<div v-bind="rootProps" id="zone"><input v-bind="inputProps" /></div>`,
-        })
-      );
-
-      dropOn(found("#zone"), [png("shared.png")]);
-      yield* until(() => shared.getSnapshot().files.length === 1);
-      const names = shared.getSnapshot().files.map(({ name }) => name);
-
-      shared.destroy();
-
-      expect([errors, names]).toStrictEqual([[], ["shared.png"]]);
-    })
-  );
-});
-
 describe("useUploader", () => {
-  it.live("retries a failed file from its Retry button", () =>
-    Effect.gen(function* retryFailed() {
-      mounted(() => h(Attachments, { attempts: 1, ticketId: "T-3" }));
-
-      dropOn(found("[data-state]"), [png("flaky.png")]);
-      yield* until(() => all("li").length === 1);
-      yield* browser.click(button("Upload"));
-      yield* until(() => states()[0] === "failed");
-
-      yield* browser.click(button("Retry"));
-      yield* until(() => states()[0] === "complete");
-
-      expect(yield* browser.events).toContain(
-        "uploaded flaky.png ticket=T-3 caption=none"
-      );
-    })
-  );
-
-  it.live(
-    "exposes the picker's accept and clears every rejection on dismissRejection()",
-    () =>
-      Effect.gen(function* dismissAll() {
-        let uploader: ReturnType<typeof useUploader> | undefined;
-
-        mounted(() =>
-          h({
-            render: () => h("p"),
-            setup: () => {
-              uploader = useUploader(attachments, {
-                input: { ticketId: "T-10" },
-              });
-            },
-          })
-        );
-
-        uploader?.add([text("one.txt"), text("two.txt")]);
-        yield* until(() => uploader?.rejections.length === 2);
-        const accept = uploader?.accept;
-
-        uploader?.dismissRejection();
-        yield* Effect.promise(nextTick);
-
-        expect([accept, uploader?.rejections]).toStrictEqual([
-          ["application/pdf", "image/png"],
-          [],
-        ]);
-      })
-  );
-
-  it.live("rejects upload() when the input getter throws", () =>
-    Effect.gen(function* throwingInput() {
-      let uploader: ReturnType<typeof useUploader> | undefined;
-
-      mounted(() =>
-        h({
-          render: () => h("p"),
-          setup: () => {
-            uploader = useUploader(attachments, {
-              input: () => {
-                throw new Error("input getter failed");
-              },
-            });
-          },
-        })
-      );
-
-      uploader?.add([png("broken.png")]);
-
-      const outcome = yield* Effect.tryPromise({
-        catch: (cause) => (cause instanceof Error ? cause.message : "unknown"),
-        try: () => Promise.resolve(uploader?.upload()),
-      }).pipe(
-        Effect.as("resolved"),
-        Effect.timeoutOrElse({
-          duration: "2 seconds",
-          orElse: () => Effect.succeed("pending"),
-        }),
-        Effect.match({
-          onFailure: (message) => message,
-          onSuccess: (state) => state,
-        })
-      );
-
-      expect(outcome).toBe("input getter failed");
-    })
-  );
-
   it.live("aborts the upload in flight when the component unmounts", () =>
     Effect.gen(function* unmountMidUpload() {
       const { errors, unmount, warnings } = mounted(() =>

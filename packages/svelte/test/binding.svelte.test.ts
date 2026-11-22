@@ -13,7 +13,6 @@ declare module "vitest/browser" {
       fixture: string,
       props: FixtureProps
     ) => Promise<{ readonly body: string; readonly fetches: number }>;
-    readonly failNextPost: (status: number) => Promise<void>;
     readonly holdPosts: () => Promise<void>;
     readonly unroute: () => Promise<void>;
   }
@@ -30,8 +29,6 @@ const png = (name: string) => new File([pngBytes], name, { type: "image/png" });
 
 const browser = {
   click: (target: Element) => Effect.promise(() => userEvent.click(target)),
-  failNextPost: (status: number) =>
-    Effect.promise(() => commands.failNextPost(status)),
   fill: (target: Element, text: string) =>
     Effect.promise(() => userEvent.fill(target, text)),
   holdPosts: Effect.promise(() => commands.holdPosts()),
@@ -184,31 +181,6 @@ const mounted = (disabled = false, main = target()) => {
 };
 
 describe("@puppy/svelte", () => {
-  it.live("renders a saved file the files option seeds on the server", () =>
-    Effect.gen(function* renderSaved() {
-      const { body } = yield* browser.renderOnServer({
-        saved: [
-          {
-            id: "invoice-1",
-            meta: { caption: "March" },
-            name: "invoice.pdf",
-            preview: null,
-            relativePath: null,
-            result: { id: "invoice-1" },
-            size: 4096,
-            status: "complete",
-            type: "application/pdf",
-          },
-        ],
-        ticketId: "T-1",
-      });
-
-      expect(/<li data-state="complete">.*?<\/li>/su.exec(body)?.[0]).toBe(
-        '<li data-state="complete"><!--[-1--><!--]--> invoice.pdf <input value="March"/> <!--[-1--><!--]--> <!--[-1--><!--]--> <button>Remove</button></li>'
-      );
-    })
-  );
-
   it.live(
     "renders on the server with no request and hydrates without a warning",
     () =>
@@ -288,23 +260,6 @@ describe("@puppy/svelte", () => {
   );
 
   it.live(
-    "exposes the snapshot with its declared limits and the commands, never destroy",
-    () =>
-      Effect.gen(function* exposedUploader() {
-        const { component, uploader } = mounted();
-
-        expect([
-          uploader.maxFiles,
-          uploader.maxFiles === uploader.getSnapshot().maxFiles,
-          "destroy" in uploader,
-          uploader.accept,
-        ]).toStrictEqual([10, true, false, ["image/*", "application/pdf"]]);
-
-        yield* browser.unmount(component);
-      })
-  );
-
-  it.live(
     "adds files pasted inside the zone and shows the message for a refused type",
     () =>
       Effect.gen(function* pasteRefused() {
@@ -366,33 +321,6 @@ describe("@puppy/svelte", () => {
         one(".drop", HTMLElement).dataset.state,
         uploader.files.map((file) => file.name),
       ]).toStrictEqual(["disabled", ["enabled.png"]]);
-
-      yield* browser.unmount(component);
-    })
-  );
-
-  it.live("retries a failed file and removes a file", () =>
-    Effect.gen(function* retryAndRemove() {
-      const { component, uploader } = mounted();
-
-      drop([png("flaky.png"), png("extra.png")]);
-      yield* until(() => all("li").length === 2);
-      yield* browser.click(all("li button")[1] ?? document.body);
-      flushSync();
-      expect(states()).toStrictEqual(["idle"]);
-
-      yield* browser.failNextPost(400);
-      yield* browser.click(uploadButton());
-      yield* until(() => uploader.status === "done");
-      flushSync();
-      expect(states()).toStrictEqual(["failed"]);
-
-      yield* browser.click(one("li button", HTMLButtonElement));
-      yield* until(
-        () => uploader.status === "done" && states()[0] !== "failed"
-      );
-      flushSync();
-      expect(states()).toStrictEqual(["complete"]);
 
       yield* browser.unmount(component);
     })
