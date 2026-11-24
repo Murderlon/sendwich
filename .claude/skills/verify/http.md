@@ -32,8 +32,10 @@ node upload.mts --url "$URL/api/plain" --abort-ms 50 "$F/big.pdf"               
 node uploader.mts --url "$URL/api/plain" --concurrency 1 --max-size 1000 --size-message "Too big" "$F/a.png" "$F/b.png" "$F/big.png"
 node uploader.mts --url "$URL/api/plain?status=503" --retry 3 "$F/a.png"       # failed after 3 attempts, server error retryable
 node uploader.mts --url "$URL/api/plain" --cancel-ms 50 "$F/big.pdf"            # big.pdf canceled
-node uploader.mts --url "$URL/api/plain" --destroy-ms 50 "$F/big.pdf"           # no emissions after destroy; upload() stays pending
+node uploader.mts --url "$URL/api/plain" --destroy-ms 50 "$F/big.pdf"           # upload() resolves with big.pdf canceled; 1 emission after destroy
 ```
+
+The `--cancel-ms` and `--destroy-ms` runs prove something only when the 64 MiB `big.pdf` is still uploading as the timer fires, so the transcript shows `big.pdf uploading` before the `cancel` or `destroy` line. When `big.pdf complete` comes first, the upload beat the timer. Run it again with a smaller value.
 
 To prove a network failure is retried, start a second harness and pass `--retry 3`:
 

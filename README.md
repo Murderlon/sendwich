@@ -200,7 +200,7 @@ await db.posts.insert({ authorId: user.id, fileKey: upload.key });
 | `not_found` | S3 has no object at the key, so the upload has not finished. |
 | `conflict` | The object at the key has another size or type, because a later upload replaced it. |
 
-When S3 gives any other answer or cannot be reached, `verify` rejects with an `Error` whose `message` is safe to show and whose `detail` names the status, the key and what to check. An empty `owner` throws a `TypeError`.
+When S3 gives any other answer or cannot be reached, `verify` rejects with an `Error` whose `message` is safe to show and whose `detail` names the status, the key and what to check. An empty `owner` throws a `TypeError`. `error instanceof UploadRefusedError` tells a refusal from an S3 failure. A refusal's `message` tells the user what to do next, and an S3 failure's `message` asks them to try again later.
 
 Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
