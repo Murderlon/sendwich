@@ -92,11 +92,12 @@ if (values["cancel-ms"] !== undefined) {
 
 if (values["destroy-ms"] !== undefined) {
   setTimeout(() => {
-    console.log(`${stamp()} destroy (${emissions} emissions so far)`);
+    const before = emissions;
+
+    console.log(`${stamp()} destroy (${before} emissions so far)`);
     uploader.destroy();
     setTimeout(() => {
-      console.log(`${stamp()} emissions after destroy: ${emissions}, upload() still pending`);
-      process.exit(0);
+      console.log(`${stamp()} emissions after destroy: ${emissions - before}`);
     }, 500);
   }, Number(values["destroy-ms"]));
 }
