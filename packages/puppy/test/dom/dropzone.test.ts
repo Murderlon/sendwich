@@ -570,16 +570,22 @@ describe("dropzone", () => {
     pick("on.png");
     const { root } = controller.getSnapshot();
 
+    options.noClick = false;
+    controller.pick.click();
+    const opensWithoutEvent = pickers();
+
     stop();
 
     expect([
       [whileDisabled.state, whileDisabled.input.disabled, opensWhileDisabled],
       [opensWithNoClick, root],
       listed(uploader),
+      opensWithoutEvent,
     ]).toStrictEqual([
       ["disabled", true, 0],
       [1, { "data-state": "idle" }],
       [["on.png", null]],
+      1,
     ]);
   });
 });

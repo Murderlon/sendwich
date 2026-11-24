@@ -90,7 +90,7 @@ export interface DropHandlers {
 }
 
 export interface PickHandlers {
-  readonly click: (event: ClickEventLike) => void;
+  readonly click: (event?: ClickEventLike) => void;
   readonly keydown: (event: KeyEventLike) => void;
   readonly keyup: (event: KeyEventLike) => void;
 }
@@ -172,7 +172,9 @@ export const pasteInto =
 const controls =
   "a[href], button, input, label, select, summary, textarea, [role=button]";
 
-const fromControl = ({ currentTarget, target }: ClickEventLike) => {
+const fromControl = (event: ClickEventLike | undefined) => {
+  const target = event?.target;
+  const currentTarget = event?.currentTarget;
   const control = target instanceof Element ? target.closest(controls) : null;
 
   return (
