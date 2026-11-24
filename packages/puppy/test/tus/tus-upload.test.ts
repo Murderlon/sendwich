@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { tusUpload } from "puppy/client";
 import { inject } from "vitest";
 
-import { run } from "../client/fixtures.js";
+import { run, until } from "../client/fixtures.js";
 
 const Stored = Schema.Struct({
   aborted: Schema.Boolean,
@@ -26,6 +26,8 @@ const Seen = Schema.Struct({
 const refusedDetail: unknown = expect.stringContaining(
   "refused the upload (status 403)"
 );
+
+const tinyFile = () => new File(["x"], "x.txt");
 
 const endpointFor = (mode: "flaky" | "forbidden" | "ok" | "stall") =>
   Random.nextInt.pipe(
@@ -133,6 +135,117 @@ describe("tusUpload in Chromium against a tus server", () => {
         });
       }),
     10_000
+  );
+
+  it.live(
+    "creates a new upload on retry when the file's meta changed, so the server stores the new metadata",
+    () =>
+      Effect.gen(function* retryWithNewMeta() {
+        const endpoint = yield* endpointFor("flaky");
+
+        const uploader = tusUpload<{ readonly album: string }>({
+          endpoint,
+          metadata: ({ meta }) => ({ album: meta.album ?? "none" }),
+        }).uploader({
+          meta: () => ({ album: "summer" }),
+          retry: { attempts: 1 },
+        });
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            uploader.destroy();
+          })
+        );
+
+        uploader.add([new File(["0123456789"], "digits.txt")]);
+
+        const { failed } = yield* Effect.promise(() => uploader.upload());
+        const id = failed[0]?.id ?? "";
+
+        uploader.setMeta(id, { album: "winter" });
+        uploader.retry(id);
+
+        const { files } = yield* until(uploader, (snapshot) =>
+          snapshot.files.every(({ status }) => status === "complete")
+        );
+
+        const { posts, uploads } = yield* seenAt(endpoint);
+
+        expect({
+          completedAt: files.map((file) =>
+            file.status === "complete" ? file.result.url : file.status
+          ),
+          posts,
+          uploads: uploads.map(({ metadata, offsets, received }) => ({
+            album: metadata.album,
+            offsets,
+            received,
+          })),
+        }).toStrictEqual({
+          completedAt: [uploads[1]?.url],
+          posts: 2,
+          uploads: [
+            { album: "summer", offsets: [0], received: "01234" },
+            { album: "winter", offsets: [0], received: "0123456789" },
+          ],
+        });
+      }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "refuses headers tus-js-client sets and metadata keys tus cannot carry before any request",
+    () =>
+      Effect.gen(function* refuseAtBoundary() {
+        const endpoint = yield* endpointFor("ok");
+
+        const results = yield* Effect.all([
+          run(
+            tusUpload({
+              endpoint,
+              headers: {
+                "Content-Type": "application/json",
+                "Upload-Offset": "0",
+              },
+            }).upload,
+            [tinyFile()]
+          ),
+          run(
+            tusUpload({
+              endpoint,
+              metadata: () => ({ "department,region": "east" }),
+            }).upload,
+            [tinyFile()]
+          ),
+          run(
+            tusUpload({ endpoint, metadata: () => ({ "two words": "x" }) })
+              .upload,
+            [tinyFile()]
+          ),
+        ]);
+
+        expect(
+          results.map(({ failed }) =>
+            failed.map(({ error }) => [error.code, error.detail])
+          )
+        ).toStrictEqual([
+          [
+            [
+              "server",
+              "puppy/client cannot send the headers content-type, upload-offset from the headers option of tusUpload, because tus-js-client sets them on each request. Remove them from headers.",
+            ],
+          ],
+          ...Array.from({ length: 2 }, () => [
+            [
+              "server",
+              "puppy/client could not build the upload metadata from the metadata option of tusUpload: it did not return an object of string values whose keys are not empty and hold no space or comma. Return an object of metadata keys to string values.",
+            ],
+          ]),
+        ]);
+        expect(yield* seenAt(endpoint)).toStrictEqual({
+          posts: 0,
+          uploads: [],
+        });
+      })
   );
 
   it.live(

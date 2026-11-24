@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -36,6 +37,35 @@ import type {
 
 type Context<Meta, Input> = Omit<TusUploadContext<Meta, Input>, "signal">;
 
+type Metadata = Readonly<Record<string, string>>;
+
+interface Created {
+  readonly url: string;
+  readonly metadata: Metadata;
+}
+
+const tusHeaders = new Set([
+  "content-type",
+  "tus-resumable",
+  "upload-concat",
+  "upload-defer-length",
+  "upload-length",
+  "upload-metadata",
+  "upload-offset",
+  "x-http-method-override",
+]);
+
+const metadataKey = /^[^\s,]+$/u;
+
+const metadataRecord = [
+  Schema.Record(Schema.String, Schema.String).check(
+    Schema.makeFilter((record) =>
+      Object.keys(record).every((key) => metadataKey.test(key))
+    )
+  ),
+  "it did not return an object of string values whose keys are not empty and hold no space or comma",
+] as const;
+
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
     ...Struct.omit(restrictionFields, ["timeout"]),
@@ -54,6 +84,11 @@ const headersProblem = (detail: string) =>
 const metadataProblem = (detail: string) =>
   serverFailure(
     `puppy/client could not build the upload metadata from the metadata option of tusUpload: ${detail}. Return an object of metadata keys to string values.`
+  );
+
+const reservedHeaders = (names: readonly string[]) =>
+  serverFailure(
+    `puppy/client cannot send the headers ${names.join(", ")} from the headers option of tusUpload, because tus-js-client sets them on each request. Remove them from headers.`
   );
 
 const unresolved = (endpoint: string) => () =>
@@ -179,7 +214,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
   );
 
   const { headers, metadata } = options;
-  const uploadUrls = perFile<Ref.Ref<Option.Option<string>>>();
+  const created = perFile<Ref.Ref<Option.Option<Created>>>();
 
   const headersFor = (context: Context<Meta, Input>) =>
     (Predicate.isFunction(headers)
@@ -189,7 +224,18 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
           stringRecord
         )
       : Effect.succeed(headers ?? {})
-    ).pipe(Effect.flatMap((custom) => headerRecord(headersProblem, custom)));
+    ).pipe(
+      Effect.flatMap((custom) => headerRecord(headersProblem, custom)),
+      Effect.flatMap((record) => {
+        const taken = Object.keys(record).filter((name) =>
+          tusHeaders.has(name)
+        );
+
+        return taken.length === 0
+          ? Effect.succeed(record)
+          : Effect.fail(reservedHeaders(taken));
+      })
+    );
 
   const metadataFor = (context: Context<Meta, Input>) =>
     (metadata === undefined
@@ -197,7 +243,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
       : called(
           (signal) => metadata({ ...context, signal }),
           metadataProblem,
-          stringRecord
+          metadataRecord
         )
     ).pipe(
       Effect.map((custom) => ({
@@ -230,14 +276,19 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
 
           const place = placeOf(endpoint);
 
-          const uploadUrl = yield* uploadUrls.get(
+          const held = yield* created.get(
             prepared,
-            Ref.make(Option.none<string>())
+            Ref.make(Option.none<Created>())
           );
 
-          const resumeFrom = Option.getOrNull(yield* Ref.get(uploadUrl));
           const sent = yield* headersFor(context);
           const described = yield* metadataFor(context);
+
+          const resumeFrom = (yield* Ref.get(held)).pipe(
+            Option.filter((before) => Equal.equals(before.metadata, described)),
+            Option.map(({ url }) => url),
+            Option.getOrNull
+          );
 
           return yield* Effect.callback<TusResult, UploadFailure>((resume) => {
             const upload = new Upload(file, {
@@ -247,9 +298,12 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
               metadata: described,
               onError: (error) => {
                 resume(
-                  Ref.set(uploadUrl, Option.fromNullishOr(upload.url)).pipe(
-                    Effect.andThen(Effect.fail(failureOf(error, place)))
-                  )
+                  Ref.set(
+                    held,
+                    Option.fromNullishOr(upload.url).pipe(
+                      Option.map((url) => ({ metadata: described, url }))
+                    )
+                  ).pipe(Effect.andThen(Effect.fail(failureOf(error, place))))
                 );
               },
               onProgress: (loaded) => {
@@ -286,7 +340,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
       Effect.succeed(
         new Map(files.map((prepared) => [prepared.id, planOf(prepared, input)]))
       ),
-    release: uploadUrls.forget,
+    release: created.forget,
     restrictions: restrictionsOf(parsed),
   };
 
