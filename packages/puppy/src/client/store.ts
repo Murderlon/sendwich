@@ -30,6 +30,7 @@ import type {
   View,
 } from "./lifecycle.js";
 import {
+  abandon,
   addedOf,
   admit,
   asFile,
@@ -690,7 +691,11 @@ export const openStore = Effect.fnUntraced(function* openStore<
         )
       );
 
-      const [fresh, duplicates] = screen(current().state, keyed);
+      const [fresh, duplicates] = screen(
+        current().state,
+        keyed,
+        admission.maxFiles === 1
+      );
 
       const incoming = yield* Effect.sync(() =>
         fresh.flatMap(
@@ -898,7 +903,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
       store.listeners.clear();
       Effect.runForkWith(services)(
         FiberSet.clear(commands).pipe(
-          Effect.andThen(store.command((state) => cancel(state, null))),
+          Effect.andThen(store.command(abandon)),
           Effect.andThen(
             Effect.sync(() => {
               const after = store.snapshot();

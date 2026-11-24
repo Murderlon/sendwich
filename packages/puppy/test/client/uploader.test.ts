@@ -609,6 +609,79 @@ describe("httpUpload(...).uploader", () => {
       })
   );
 
+  it.effect(
+    "destroy cancels a file that waits for upload(), so a later upload() lists it as canceled",
+    () =>
+      Effect.gen(function* destroyIdle() {
+        const backend = receiver();
+        const uploader = gallery().uploader();
+
+        uploader.add([pngFile("a.png")]);
+        yield* until(uploader, ({ files }) => files.length === 1);
+        uploader.destroy();
+
+        const result = yield* run(uploader.upload);
+        const canceled = [{ name: "a.png", status: "canceled" }];
+
+        expect([
+          named(result.canceled),
+          result.completed,
+          result.failed,
+          backend.sent.length,
+          named(uploader.getSnapshot().files),
+        ]).toStrictEqual([canceled, [], [], 0, canceled]);
+      })
+  );
+
+  it.effect(
+    "replaces the file of a maxFiles 1 uploader when the same file is picked again after it failed, and uploads it",
+    () =>
+      Effect.gen(function* repickSingle() {
+        receiver((sent) =>
+          sent.fields.attempt === "first"
+            ? { body: {}, status: 415 }
+            : echo(sent)
+        );
+
+        let attempt = "first";
+
+        const uploader = httpUpload({
+          fields: () => ({ attempt }),
+          maxFiles: 1,
+          url: endpoint,
+        }).uploader({ autoUpload: true });
+
+        const portrait = photo("me.png");
+
+        uploader.add([portrait]);
+
+        const first = yield* until(
+          uploader,
+          ({ files }) => files[0]?.status === "failed"
+        );
+
+        attempt = "second";
+        uploader.add([portrait]);
+
+        const second = yield* until(
+          uploader,
+          ({ files }) => files[0]?.status === "complete"
+        );
+
+        expect([
+          named(first.files),
+          named(second.files),
+          second.rejections,
+          second.files[0]?.id === first.files[0]?.id,
+        ]).toStrictEqual([
+          [{ name: "me.png", status: "failed" }],
+          [{ name: "me.png", status: "complete" }],
+          [],
+          false,
+        ]);
+      })
+  );
+
   it.live(
     "emits progress at most once per 100 ms tick, and starts it over when an automatic retry resends the file after its backoff",
     () =>
@@ -1323,12 +1396,12 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect.each(["destroy", "unsubscribe"] as const)(
-    "stops a notification pass for the later listeners when a listener calls %s",
+    "stops a notification pass for the later listeners when a listener calls %s, so they hear only what destroy settles",
     (action) =>
       Effect.gen(function* stopPass() {
         receiver();
         const uploader = gallery().uploader();
-        const later: number[] = [];
+        const later: string[][] = [];
         const stops: (() => void)[] = [];
 
         uploader.subscribe(({ files }) => {
@@ -1345,14 +1418,14 @@ describe("httpUpload(...).uploader", () => {
 
         stops.push(
           uploader.subscribe(({ files }) => {
-            later.push(files.length);
+            later.push(files.map(({ status }) => status));
           })
         );
 
         uploader.add([pngFile("a.png")]);
         yield* quiet;
 
-        expect(later).toStrictEqual([]);
+        expect(later).toStrictEqual(action === "destroy" ? [["canceled"]] : []);
       })
   );
 
