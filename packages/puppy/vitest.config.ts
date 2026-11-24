@@ -74,12 +74,17 @@ export default defineConfig({
     },
   },
   test: {
-    globalSetup: ["test/s3/setup.ts"],
+    globalSetup: ["test/s3/setup.ts", "test/tus/server.ts"],
     projects: [
       {
         extends: true,
         test: {
-          exclude: ["test/dom/**", "test/image/**", "test/s3/browser.test.ts"],
+          exclude: [
+            "test/dom/**",
+            "test/image/**",
+            "test/s3/browser.test.ts",
+            "test/tus/**",
+          ],
           include: ["test/**/*.test.ts"],
           name: "node",
           unstubGlobals: true,
@@ -89,7 +94,12 @@ export default defineConfig({
         extends: true,
         optimizeDeps: {
           exclude: ["@effect/vitest"],
-          include: ["effect/Cause", "effect/Deferred", "fast-check"],
+          include: [
+            "effect/Cause",
+            "effect/Deferred",
+            "fast-check",
+            "tus-js-client",
+          ],
         },
         test: {
           browser: {
@@ -108,6 +118,7 @@ export default defineConfig({
             "test/dom/**/*.test.ts",
             "test/image/**/*.test.ts",
             "test/s3/browser.test.ts",
+            "test/tus/**/*.test.ts",
           ],
           name: "browser",
         },

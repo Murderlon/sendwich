@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { httpUpload, s3Upload } from "puppy/client";
+import { httpUpload, s3Upload, tusUpload } from "puppy/client";
 import type { UploadError, UploadHandle, UploadResult } from "puppy/client";
 import { s3Handler, UploadRefusedError } from "puppy/server";
 import { vi } from "vitest";
@@ -655,7 +655,37 @@ const routeRefusals = refusals.map(
     ] as const
 );
 
+const tusEndpoint = "https://tus.example.com/files/";
+
+const tusCases = [
+  [
+    "tusUpload ran outside the browser",
+    failing(tusUpload({ endpoint: tusEndpoint })),
+  ],
+  [
+    "tusUpload headers named a header tus sets",
+    failing(
+      tusUpload({
+        endpoint: tusEndpoint,
+        headers: { "Content-Type": "application/json" },
+      })
+    ),
+  ],
+  [
+    "tusUpload metadata held a key with a comma",
+    failing(
+      tusUpload({
+        endpoint: tusEndpoint,
+        metadata: () => ({ "department,region": "east" }),
+      })
+    ),
+  ],
+] as const;
+
 const expectedCodes = [
+  ["tusUpload ran outside the browser", "server"],
+  ["tusUpload headers named a header tus sets", "server"],
+  ["tusUpload metadata held a key with a comma", "server"],
   ["the endpoint never answered", "network"],
   ["nothing moved for the timeout", "timeout"],
   ["headers threw", "server"],
@@ -721,17 +751,21 @@ const expectedCodes = [
 const codeOf = new Map<string, string>(expectedCodes);
 
 describe("UploadError.message", () => {
-  it.live.each([...httpOwnCases, ...s3Cases, ...routeCases, ...routeRefusals])(
-    "names no URL, status, option or code when %s",
-    ([name, build]) =>
-      Effect.gen(function* oneError() {
-        const error = yield* build;
+  it.live.each([
+    ...httpOwnCases,
+    ...s3Cases,
+    ...routeCases,
+    ...routeRefusals,
+    ...tusCases,
+  ])("names no URL, status, option or code when %s", ([name, build]) =>
+    Effect.gen(function* oneError() {
+      const error = yield* build;
 
-        expect([
-          error?.code ?? "no error",
-          error === null ? [] : leaksOf(error),
-        ]).toStrictEqual([codeOf.get(name), []]);
-      })
+      expect([
+        error?.code ?? "no error",
+        error === null ? [] : leaksOf(error),
+      ]).toStrictEqual([codeOf.get(name), []]);
+    })
   );
 });
 

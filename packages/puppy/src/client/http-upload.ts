@@ -15,6 +15,7 @@ import {
   called,
   headerRecord,
   hook,
+  jsonOf,
   perFile,
   randomKey,
   requestFields,
@@ -100,13 +101,6 @@ const nullBody = new Set([204, 205, 304]);
 
 const responseOf = ({ headers, status, text }: Reply) =>
   new Response(nullBody.has(status) ? null : text, { headers, status });
-
-const decodeBody = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Json)
-);
-
-const jsonOf = (text: string): Option.Option<Schema.Json> =>
-  text === "" ? Option.none() : decodeBody(text);
 
 const named = (data: Schema.Json): Option.Option<string> => {
   if (

@@ -160,6 +160,11 @@ export default defineConfig({
       provider: playwright(),
       screenshotFailures: false,
     },
+    deps: {
+      optimizer: {
+        ssr: { enabled: true, include: ["puppy > tus-js-client"] },
+      },
+    },
     include: ["test/**/*.test.ts"],
   },
 });

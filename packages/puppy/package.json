@@ -47,7 +47,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "tus-js-client": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
