@@ -32,6 +32,6 @@
   },
   "peerDependencies": {
     "puppy": "workspace:^",
-    "svelte": "^5.29.0"
+    "svelte": "^5.40.0"
   }
 }
