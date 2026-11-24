@@ -4,6 +4,8 @@ export { s3Upload } from "./s3-upload.js";
 
 export { signWithCredentials } from "./sigv4.js";
 
+export { tusUpload } from "./tus-upload.js";
+
 export type { S3Credentials, SignWithCredentialsOptions } from "./sigv4.js";
 
 export type { S3Request, Size } from "#protocol/types";
@@ -37,6 +39,9 @@ export type {
   S3UploadContext,
   S3SignedRequest,
   Transform,
+  TusResult,
+  TusUploadContext,
+  TusUploadOptions,
   UploadError,
   UploadFile,
   UploadHandle,

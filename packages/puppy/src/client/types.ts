@@ -401,3 +401,29 @@ export interface S3EndpointOptions extends S3UploadCommon {
   readonly sign?: never;
   readonly key?: never;
 }
+
+export interface TusUploadContext<Meta, Input> {
+  readonly file: File;
+  readonly relativePath: string | null;
+  readonly input: Input;
+  readonly meta: Partial<Meta>;
+  readonly signal: AbortSignal;
+}
+
+export interface TusUploadOptions<Meta, Input> extends Omit<
+  RestrictionOptions,
+  "timeout"
+> {
+  readonly endpoint: string;
+  readonly headers?:
+    | HeaderRecord
+    | ((context: TusUploadContext<Meta, Input>) => MaybePromise<HeaderRecord>);
+  readonly metadata?: (
+    context: TusUploadContext<Meta, Input>
+  ) => MaybePromise<Readonly<Record<string, string>>>;
+  readonly chunkSize?: number;
+}
+
+export interface TusResult {
+  readonly url: string;
+}

@@ -32,6 +32,13 @@ export const requestFields = {
   ),
 };
 
+const decodeBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Json)
+);
+
+export const jsonOf = (text: string): Option.Option<Schema.Json> =>
+  text === "" ? Option.none() : decodeBody(text);
+
 export const stringRecord = [
   Schema.Record(Schema.String, Schema.String),
   "it did not return an object of string values",
