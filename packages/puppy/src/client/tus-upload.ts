@@ -259,86 +259,93 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
       }))
     );
 
-  const planOf = (
-    prepared: PreparedFile<Meta>,
-    input: Input
-  ): Plan<TusResult> => {
-    const { file, meta, relativePath } = prepared;
-    const context: Context<Meta, Input> = { file, input, meta, relativePath };
+  const planOf = (prepared: PreparedFile<Meta>, input: Input) =>
+    Effect.gen(function* planFile() {
+      const { file, meta, relativePath } = prepared;
+      const context: Context<Meta, Input> = { file, input, meta, relativePath };
+      const metadataOnce = yield* Effect.cached(metadataFor(context));
 
-    return {
-      run: (onLoaded) =>
-        Effect.gen(function* send() {
-          const endpoint = yield* resolveUrl(
-            parsed.endpoint,
-            unresolved(parsed.endpoint)
-          );
+      const plan: Plan<TusResult> = {
+        run: (onLoaded) =>
+          Effect.gen(function* send() {
+            const endpoint = yield* resolveUrl(
+              parsed.endpoint,
+              unresolved(parsed.endpoint)
+            );
 
-          const place = placeOf(endpoint);
+            const place = placeOf(endpoint);
 
-          const held = yield* created.get(
-            prepared,
-            Ref.make(Option.none<Created>())
-          );
+            const held = yield* created.get(
+              prepared,
+              Ref.make(Option.none<Created>())
+            );
 
-          const sent = yield* headersFor(context);
-          const described = yield* metadataFor(context);
+            const sent = yield* headersFor(context);
+            const described = yield* metadataOnce;
 
-          const resumeFrom = (yield* Ref.get(held)).pipe(
-            Option.filter((before) => Equal.equals(before.metadata, described)),
-            Option.map(({ url }) => url),
-            Option.getOrNull
-          );
+            const resumeFrom = (yield* Ref.get(held)).pipe(
+              Option.filter((before) =>
+                Equal.equals(before.metadata, described)
+              ),
+              Option.map(({ url }) => url),
+              Option.getOrNull
+            );
 
-          return yield* Effect.callback<TusResult, UploadFailure>((resume) => {
-            const upload = new Upload(file, {
-              chunkSize: parsed.chunkSize ?? Number.POSITIVE_INFINITY,
-              endpoint: endpoint.href,
-              headers: sent,
-              metadata: described,
-              onError: (error) => {
-                resume(
-                  Ref.set(
-                    held,
-                    Option.fromNullishOr(upload.url).pipe(
-                      Option.map((url) => ({ metadata: described, url }))
-                    )
-                  ).pipe(Effect.andThen(Effect.fail(failureOf(error, place))))
-                );
-              },
-              onProgress: (loaded) => {
-                onLoaded(loaded);
-              },
-              onSuccess: () => {
-                resume(
-                  Effect.fromNullishOr(upload.url).pipe(
-                    Effect.mapBoth({
-                      onFailure: () =>
-                        serverFailure(
-                          `tus-js-client finished the upload to ${place} without an upload url. Check that the endpoint answers each creation with a Location header.`
-                        ),
-                      onSuccess: (url) => ({ url }),
-                    })
-                  )
-                );
-              },
-              retryDelays: null,
-              storeFingerprintForResuming: false,
-              uploadUrl: resumeFrom,
-            });
+            return yield* Effect.callback<TusResult, UploadFailure>(
+              (resume) => {
+                const upload = new Upload(file, {
+                  chunkSize: parsed.chunkSize ?? Number.POSITIVE_INFINITY,
+                  endpoint: endpoint.href,
+                  headers: sent,
+                  metadata: described,
+                  onError: (error) => {
+                    resume(
+                      Ref.set(
+                        held,
+                        Option.fromNullishOr(upload.url).pipe(
+                          Option.map((url) => ({ metadata: described, url }))
+                        )
+                      ).pipe(
+                        Effect.andThen(Effect.fail(failureOf(error, place)))
+                      )
+                    );
+                  },
+                  onProgress: (loaded) => {
+                    onLoaded(loaded);
+                  },
+                  onSuccess: () => {
+                    resume(
+                      Effect.fromNullishOr(upload.url).pipe(
+                        Effect.mapBoth({
+                          onFailure: () =>
+                            serverFailure(
+                              `tus-js-client finished the upload to ${place} without an upload url. Check that the endpoint answers each creation with a Location header.`
+                            ),
+                          onSuccess: (url) => ({ url }),
+                        })
+                      )
+                    );
+                  },
+                  retryDelays: null,
+                  storeFingerprintForResuming: false,
+                  uploadUrl: resumeFrom,
+                });
 
-            upload.start();
+                upload.start();
 
-            return Effect.promise(() => upload.abort());
-          });
-        }),
-    };
-  };
+                return Effect.promise(() => upload.abort());
+              }
+            );
+          }),
+      };
+
+      return [prepared.id, plan] as const;
+    });
 
   const strategy: Strategy<TusResult, Meta, Input> = {
     prepare: ({ files, input }) =>
-      Effect.succeed(
-        new Map(files.map((prepared) => [prepared.id, planOf(prepared, input)]))
+      Effect.all(files.map((prepared) => planOf(prepared, input))).pipe(
+        Effect.map((plans) => new Map(plans))
       ),
     release: created.forget,
     restrictions: restrictionsOf(parsed),

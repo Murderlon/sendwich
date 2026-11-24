@@ -105,13 +105,21 @@ describe("tusUpload in Chromium against a tus server", () => {
   );
 
   it.live(
-    "resumes from the server's offset when a PATCH fails partway",
+    "resumes from the server's offset when a PATCH fails partway, even when the metadata callback answers differently on each call",
     () =>
       Effect.gen(function* resumeAfterFailure() {
         const endpoint = yield* endpointFor("flaky");
+        const calls: string[] = [];
 
         const { completed, failed } = yield* run(
-          tusUpload({ endpoint }).upload,
+          tusUpload({
+            endpoint,
+            metadata: () => {
+              calls.push(`call ${calls.length + 1}`);
+
+              return { call: calls.at(-1) ?? "" };
+            },
+          }).upload,
           [new File(["0123456789"], "digits.txt")]
         );
 
@@ -126,7 +134,7 @@ describe("tusUpload in Chromium against a tus server", () => {
               aborted: false,
               authorization: null,
               length: 10,
-              metadata: { filename: "digits.txt" },
+              metadata: { call: "call 1", filename: "digits.txt" },
               offsets: [0, 5],
               received: "0123456789",
               url: urls[0],
