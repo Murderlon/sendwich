@@ -682,6 +682,24 @@ describe("httpUpload(...).uploader", () => {
       })
   );
 
+  it("refuses the second copy of a file picked twice at once by a maxFiles 1 uploader as a duplicate, and replaces the listed file with the first", () => {
+    const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader();
+    const portrait = photo("me.png");
+
+    uploader.add([photo("old.png")]);
+    uploader.add([portrait, portrait]);
+
+    const { files, rejections } = uploader.getSnapshot();
+
+    expect([
+      named(files),
+      rejections.map(({ file, reason }) => [file, reason]),
+    ]).toStrictEqual([
+      [{ name: "me.png", status: "idle" }],
+      [[portrait, "duplicate"]],
+    ]);
+  });
+
   it.live(
     "emits progress at most once per 100 ms tick, and starts it over when an automatic retry resends the file after its backoff",
     () =>
