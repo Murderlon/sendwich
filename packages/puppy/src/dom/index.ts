@@ -7,6 +7,7 @@ import { createDropzone, pasteInto } from "./controller.js";
 
 export type {
   ChangeEventLike,
+  ClickEventLike,
   DragEventLike,
   DropHandlers,
   DropState,

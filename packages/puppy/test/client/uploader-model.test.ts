@@ -21,6 +21,7 @@ type Via = "direct" | "listener";
 
 type Command =
   | { readonly kind: "add"; readonly files: readonly Kind[] }
+  | { readonly kind: "add"; readonly again: number }
   | { readonly kind: "addSaved"; readonly ids: readonly number[] }
   | {
       readonly kind:
@@ -94,6 +95,7 @@ type Status = Snapshot["files"][number]["status"];
 interface Added {
   readonly name: string;
   readonly kind: Kind;
+  readonly file: File;
 }
 
 interface ModelFile {
@@ -322,10 +324,23 @@ const added = (
   files: readonly Added[],
   { maxFiles, transform }: Sequence
 ): Model => {
-  const admitted = ({ kind }: Added) =>
-    kind === "ok" || (transform && kind === "size");
+  const listed = new Set(
+    maxFiles === 1
+      ? []
+      : model.files.flatMap((file) =>
+          file.status === "canceled" ? [] : [file.name]
+        )
+  );
 
-  const passed = files.filter(admitted);
+  const refusal = ({ kind, name }: Added) => {
+    if (listed.has(name)) {
+      return "duplicate";
+    }
+
+    return kind === "ok" || (transform && kind === "size") ? null : kind;
+  };
+
+  const passed = files.filter((file) => refusal(file) === null);
 
   const accepted = passed.slice(
     0,
@@ -354,14 +369,45 @@ const added = (
       ? [...model.groups, accepted.map(({ name }) => name)]
       : model.groups,
     rejections: [
-      ...files.flatMap((file) =>
-        admitted(file) ? [] : [{ name: file.name, reason: file.kind }]
-      ),
+      ...files.flatMap((file) => {
+        const reason = refusal(file);
+
+        return reason === null ? [] : [{ name: file.name, reason }];
+      }),
       ...passed
         .slice(accepted.length)
         .map(({ name }) => ({ name, reason: "count" })),
     ],
   };
+};
+
+interface Picking {
+  readonly first: number;
+  readonly maxFiles: 1 | 4;
+  readonly model: Model;
+  readonly picks: ReadonlyMap<string, Added>;
+}
+
+const addedBy = (
+  command: Extract<Command, { kind: "add" }>,
+  { first, maxFiles, model, picks }: Picking
+): readonly Added[] => {
+  if ("files" in command) {
+    return command.files.map((kind, index) => {
+      const name = `f${first + index + 1}.png`;
+
+      return { file: fileOf(kind, name), kind, name };
+    });
+  }
+
+  const open = model.files.filter(
+    (file) => maxFiles === 1 || file.status !== "canceled"
+  );
+
+  const listed = open[command.again % Math.max(1, open.length)];
+  const again = listed === undefined ? undefined : picks.get(listed.name);
+
+  return again === undefined ? [] : [again];
 };
 
 const restored = (
@@ -633,7 +679,7 @@ const drive = (
   switch (command.kind) {
     case "add": {
       return Effect.sync(() => {
-        uploader.add(files.map(({ kind, name }) => fileOf(kind, name)));
+        uploader.add(files.map(({ file }) => file));
       });
     }
 
@@ -825,6 +871,7 @@ const runSequence = (sequence: Sequence) =>
     };
 
     let named = 0;
+    const picks = new Map<string, Added>();
 
     yield* settle;
 
@@ -835,10 +882,7 @@ const runSequence = (sequence: Sequence) =>
       const step: Step = {
         added:
           command.kind === "add"
-            ? command.files.map((kind, index) => ({
-                kind,
-                name: `f${first + index + 1}.png`,
-              }))
+            ? addedBy(command, { first, maxFiles, model, picks })
             : [],
         command,
         preparing: picked(preparing, pick),
@@ -847,6 +891,10 @@ const runSequence = (sequence: Sequence) =>
       };
 
       named += step.added.length;
+
+      for (const entry of step.added) {
+        picks.set(entry.name, entry);
+      }
 
       const quiet = notified;
 
@@ -908,7 +956,7 @@ const runSequence = (sequence: Sequence) =>
         uploader
           .getSnapshot()
           .files.filter(({ status }) =>
-            ["preparing", "queued", "uploading"].includes(status)
+            ["idle", "preparing", "queued", "uploading"].includes(status)
           ),
         seen,
       ],
@@ -939,6 +987,10 @@ const command: fc.Arbitrary<Command> = fc.oneof(
       }),
       kind: fc.constant("addSaved" as const),
     }),
+    weight: 2,
+  },
+  {
+    arbitrary: fc.record({ again: pick, kind: fc.constant("add" as const) }),
     weight: 2,
   },
   {
@@ -1002,6 +1054,30 @@ const uploading: readonly Command[] = [
 ];
 
 const examples: [Sequence][] = [
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind: "server", pick: 0, status: 415 },
+        { again: 0, kind: "add" },
+        { kind: "upload", via: "direct" },
+        { kind: "succeed", pick: 0 },
+      ],
+      maxFiles: 1,
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { again: 0, kind: "add" },
+      ],
+      maxFiles: 4,
+      transform: false,
+    },
+  ],
   [
     {
       commands: [

@@ -142,12 +142,15 @@ const fingerprintOf = ({ file, relativePath }: Picked) =>
 
 export const screen = <Done, Meta, Entry extends Picked>(
   state: State<Done, Meta>,
-  picks: readonly Entry[]
+  picks: readonly Entry[],
+  replacing: boolean
 ) => {
   const present = new Set(
-    state.files.flatMap(({ picked, view }) =>
-      picked === null || view.status === "canceled" ? [] : [picked]
-    )
+    replacing
+      ? []
+      : state.files.flatMap(({ picked, view }) =>
+          picked === null || view.status === "canceled" ? [] : [picked]
+        )
   );
 
   return Array.partition(picks, (pick) => {

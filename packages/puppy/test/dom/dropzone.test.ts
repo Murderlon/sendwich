@@ -236,6 +236,36 @@ describe("dropzone", () => {
   );
 
   it.live(
+    "runs a button inside the zone without opening the zone's picker, and opens it from the zone's own text",
+    () =>
+      Effect.gen(function* clickInZone() {
+        mount(
+          `<div id="zone"><span id="text">Drop files</span><button id="retry" type="button">Retry</button></div>`
+        );
+        const zone = html("#zone");
+        const clicks: string[] = [];
+
+        html("#retry").addEventListener("click", () => {
+          clicks.push("retry");
+        });
+        dropzone(zone, uploaderOf());
+        const fromButton = yield* choosing(500);
+
+        yield* browser.click(html("#retry"));
+        const buttonChooser = yield* Fiber.join(fromButton);
+        const fromText = yield* choosing(5000);
+
+        yield* browser.click(html("#text"));
+
+        expect([
+          clicks,
+          buttonChooser,
+          (yield* Fiber.join(fromText))?.attached,
+        ]).toStrictEqual([["retry"], null, true]);
+      })
+  );
+
+  it.live(
     "leaves a noClick root to its own button, which opens the source accept picker",
     () =>
       Effect.gen(function* noClickRoot() {
@@ -528,7 +558,7 @@ describe("dropzone", () => {
     options.disabled = false;
     controller.open();
     options.noClick = true;
-    controller.pick.click();
+    controller.pick.click({ currentTarget: zone, target: zone });
     controller.pick.keydown({
       currentTarget: zone,
       key: "Enter",
@@ -540,16 +570,22 @@ describe("dropzone", () => {
     pick("on.png");
     const { root } = controller.getSnapshot();
 
+    options.noClick = false;
+    controller.pick.click();
+    const opensWithoutEvent = pickers();
+
     stop();
 
     expect([
       [whileDisabled.state, whileDisabled.input.disabled, opensWhileDisabled],
       [opensWithNoClick, root],
       listed(uploader),
+      opensWithoutEvent,
     ]).toStrictEqual([
       ["disabled", true, 0],
       [1, { "data-state": "idle" }],
       [["on.png", null]],
+      1,
     ]);
   });
 });

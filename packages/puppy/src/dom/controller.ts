@@ -67,6 +67,11 @@ export interface KeyEventLike {
   readonly preventDefault: () => void;
 }
 
+export interface ClickEventLike {
+  readonly target: EventTarget | null;
+  readonly currentTarget: EventTarget | null;
+}
+
 export interface ChangeEventLike {
   readonly target: EventTarget | null;
 }
@@ -85,7 +90,7 @@ export interface DropHandlers {
 }
 
 export interface PickHandlers {
-  readonly click: () => void;
+  readonly click: (event?: ClickEventLike) => void;
   readonly keydown: (event: KeyEventLike) => void;
   readonly keyup: (event: KeyEventLike) => void;
 }
@@ -163,6 +168,22 @@ export const pasteInto =
       uploader.add(files);
     }
   };
+
+const controls =
+  "a[href], button, input, label, select, summary, textarea, [role=button]";
+
+const fromControl = (event: ClickEventLike | undefined) => {
+  const target = event?.target;
+  const currentTarget = event?.currentTarget;
+  const control = target instanceof Element ? target.closest(controls) : null;
+
+  return (
+    control !== null &&
+    control !== currentTarget &&
+    currentTarget instanceof Node &&
+    currentTarget.contains(control)
+  );
+};
 
 const transferOf = (event: DragEventLike) =>
   event.dataTransfer?.types.includes("Files") === true
@@ -295,8 +316,8 @@ export const createDropzone = (
   };
 
   const pick: PickHandlers = {
-    click: () => {
-      if (clickable()) {
+    click: (event) => {
+      if (clickable() && !fromControl(event)) {
         open();
       }
     },

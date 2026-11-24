@@ -41,7 +41,7 @@ A complete file's `result` is what the backend answered: the parsed JSON body, t
 
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Each entry of the three lists carries `file`, the `File` you passed, or the `file` of a `{ file, relativePath }`, so a script can match each result to its input. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
-A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. The check runs before `onBeforeAdd` and any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
+A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. With `maxFiles: 1` an accepted pick replaces the listed file, so picking the same file again, for example after it failed, replaces it, and only a match within the same call counts. A pick that is refused leaves the listed file in place. The check runs before `onBeforeAdd` and any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
 
 `maxSize` is a byte count, such as `8000000`, or a size such as `"8MB"`, `"1.5GiB"` or `"512KiB"`. A size is a number in plain digits, then one of `B`, `KB`, `MB`, `GB`, `KiB`, `MiB` and `GiB` with no space between. Its decimal part may start with at most two zeros, and it must come to a whole number of bytes. `"8 MB"` fails to typecheck, and so does a size built in a template such as `` `${n}MB` ``, so pass a computed size as a byte count, such as `n * 1_000_000`. `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
@@ -360,7 +360,7 @@ export const AvatarField = () => {
 };
 ```
 
-`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. Vue and Svelte take the same markup through the returned object: `v-bind="dz.rootProps"` in Vue, and `{...dz.rootProps}` in Svelte.
+`useDropzone` returns `rootProps` and `inputProps` to spread on the zone and its input, `isDragging`, and `open()` for a button of your own. A click on a button, link, label or form field inside the zone goes to that control and does not open the picker, so a Retry button can sit inside the zone. Vue and Svelte take the same markup through the returned object: `v-bind="dz.rootProps"` in Vue, and `{...dz.rootProps}` in Svelte.
 
 Every binding reads `input` at each batch, `meta`, `onBeforeAdd`, `onBeforeUpload` and `onFileComplete` at each call, and each dropzone option when it changes. It reads the other uploader options, such as `autoUpload`, `transform` and `files`, once, when the hook first runs. In React, pass the options as an object on each render. In Vue, pass `input` and each dropzone option as a value, a ref or a getter. In Svelte, pass the options of both hooks as a getter, such as `useUploader(attachments, () => ({ input: { ticketId } }))` and `useDropzone(uploader, () => ({ disabled }))`. Without a binding, `handle.uploader(() => options)` follows the same rule.
 
@@ -368,7 +368,7 @@ In Vue and Svelte, keep the returned objects whole. `uploader.files` and `dz.roo
 
 With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
 
-`transform` runs on each added file before it uploads, as `resizeImage` does above. The handle's `accept` and `maxSize` check the file the transform returns. To check the picked file before its transform runs, pass `source: { accept, maxSize }` to the uploader, such as `source: { accept: ["image/*"], maxSize: "40MB" }`. A picked file that breaks `source` gets a `type` or `size` rejection and is never decoded. The file picker offers `source.accept` when it is set. Without a transform, a file must pass both `source` and the handle's restrictions.
+`transform` runs on each added file before it uploads, as `resizeImage` does above. The handle's `accept` and `maxSize` check the file the transform returns. To check the picked file before its transform runs, pass `source: { accept, maxSize }` to the uploader, such as `source: { accept: ["image/*"], maxSize: "40MB" }`. A picked file that breaks `source` gets a `type` or `size` rejection and is never decoded. The file picker offers `source.accept` when it is set. Without `source.accept`, the picked file must match the handle's `accept`, so set `source.accept` when the transform changes the format. A handle with `accept: ["image/webp"]` and a transform to WebP refuses every PNG until `source.accept` takes it. Without a transform, a file must pass both `source` and the handle's restrictions.
 
 Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader. An uploading file's `progress.percent` counts the bytes sent, so it can read 100 while the backend is still answering.
 
@@ -466,6 +466,8 @@ A failed file carries `error: { code, message, detail, retryable }`. When the ba
 | 415      | `invalid_type`                                   | no      |
 | 429, 5xx | `server`                                         | yes     |
 | other    | `server`                                         | no      |
+
+A `bad_input` or `forbidden` error carries `data`, and its shape depends on what refused the file. From `httpUpload`, it is the JSON body your backend answered. From an `s3Handler` route, or a `key` that names two files of a batch the same, it is `{ code, detail, message }`, plus `issues` when the route refused meta or input. From `sign`, it is the `{ deny }` it returned. From S3, it is the text of the XML error S3 answered.
 
 A lost connection is `network`, and a transform that throws is `transform`. A `server` error that is not retried reads "This file could not be uploaded.", because trying again later will not help.
 
