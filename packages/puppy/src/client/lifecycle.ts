@@ -421,6 +421,21 @@ const among =
   <Done, Meta>({ view }: Tracked<Done, Meta>) =>
     (ids === null || ids.has(view.id)) && statuses.includes(view.status);
 
+const sendsOnceReady = <Done, Meta>(
+  { awaiting }: State<Done, Meta>,
+  { phase }: Tracked<Done, Meta>
+) => phase.at === "idle" && (phase.sendsWith !== null || awaiting);
+
+const underway =
+  <Done, Meta>(
+    state: State<Done, Meta>,
+    ids: ReadonlySet<string> | null,
+    statuses: readonly Status[]
+  ) =>
+  (tracked: Tracked<Done, Meta>) =>
+    among(ids, statuses)(tracked) ||
+    (among(ids, ["idle"])(tracked) && sendsOnceReady(state, tracked));
+
 const resting = { at: "idle", sendsWith: null } as const;
 
 const canceled = { at: "canceled" } as const;
@@ -856,7 +871,7 @@ export const pause = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string> | null
 ): State<Done, Meta> => {
-  const active = among(ids, ["queued", "uploading"]);
+  const active = underway(state, ids, ["queued", "uploading"]);
 
   return shift(state, (tracked) => {
     if (!active(tracked)) {
@@ -873,25 +888,32 @@ export const pause = <Done, Meta>(
   });
 };
 
-const stop =
-  (statuses: readonly Status[]) =>
-  <Done, Meta>(
-    state: State<Done, Meta>,
-    ids: ReadonlySet<string> | null
-  ): State<Done, Meta> => {
-    const stopping = among(ids, statuses);
+export const cancel = <Done, Meta>(
+  state: State<Done, Meta>,
+  ids: ReadonlySet<string> | null
+): State<Done, Meta> => {
+  const stopping = underway(state, ids, [
+    "preparing",
+    "queued",
+    "uploading",
+    "paused",
+  ]);
 
-    return shift(state, (tracked) => (stopping(tracked) ? canceled : null));
-  };
+  return shift(state, (tracked) => (stopping(tracked) ? canceled : null));
+};
 
-export const cancel = stop(["preparing", "queued", "uploading", "paused"]);
-
-const abandonAll = stop(["idle", "preparing", "queued", "uploading", "paused"]);
+const open = among(null, [
+  "idle",
+  "preparing",
+  "queued",
+  "uploading",
+  "paused",
+]);
 
 export const abandon = <Done, Meta>(
   state: State<Done, Meta>
 ): State<Done, Meta> => {
-  const stopped = abandonAll(state, null);
+  const stopped = shift(state, (tracked) => (open(tracked) ? canceled : null));
 
   return stopped.awaiting || stopped.deciding.length > 0
     ? { ...stopped, awaiting: false, deciding: [] }
@@ -1093,18 +1115,17 @@ const sameProgress = (left: Progress, right: Progress) =>
   left.bytesPerSecond === right.bytesPerSecond &&
   left.eta === right.eta;
 
-const statusOf = <Done, Meta>({
-  awaiting,
-  deciding,
-  files,
-}: State<Done, Meta>): Snapshot<Done, Meta>["status"] => {
+const statusOf = <Done, Meta>(
+  state: State<Done, Meta>
+): Snapshot<Done, Meta>["status"] => {
+  const { awaiting, deciding, files } = state;
   const kept = files.filter(({ view }) => view.status !== "canceled");
 
-  const sending = ({ phase, view }: Tracked<Done, Meta>) =>
-    view.status === "queued" ||
-    view.status === "uploading" ||
-    (phase.at === "preparing" && (phase.sends || awaiting)) ||
-    (phase.at === "idle" && (phase.sendsWith !== null || awaiting));
+  const sending = (tracked: Tracked<Done, Meta>) =>
+    tracked.view.status === "queued" ||
+    tracked.view.status === "uploading" ||
+    (tracked.phase.at === "preparing" && (tracked.phase.sends || awaiting)) ||
+    sendsOnceReady(state, tracked);
 
   if (kept.some(sending)) {
     return "uploading";

@@ -248,13 +248,6 @@ const openDialog = (deciding: Deciding[]) => {
 
 const settle = Effect.repeat(Effect.yieldNow, { times: 60 });
 
-const active: ReadonlySet<Status> = new Set([
-  "preparing",
-  "queued",
-  "uploading",
-  "paused",
-]);
-
 const statusOf = ({ files, pending, waiting }: Model) => {
   const live = files.filter(({ status }) => status !== "canceled");
 
@@ -724,10 +717,25 @@ const uploaded = (model: Model): Model =>
     ? { ...model, waiting: true }
     : startBatch(model, uploadable(model));
 
-const stopped = (file: ModelFile): ModelFile =>
-  active.has(file.status)
-    ? { ...file, retrying: false, status: "canceled" }
-    : file;
+const underway = (
+  { waiting }: Model,
+  { status }: ModelFile,
+  statuses: ReadonlySet<Status>
+) => statuses.has(status) || (status === "idle" && waiting);
+
+const stoppable: ReadonlySet<Status> = new Set([
+  "preparing",
+  "queued",
+  "uploading",
+  "paused",
+]);
+
+const stopped =
+  (model: Model) =>
+  (file: ModelFile): ModelFile =>
+    underway(model, file, stoppable)
+      ? { ...file, retrying: false, status: "canceled" }
+      : file;
 
 const retried = (model: Model, target: ModelFile | undefined): Model => {
   if (target === undefined) {
@@ -753,10 +761,14 @@ const retried = (model: Model, target: ModelFile | undefined): Model => {
     : model;
 };
 
-const paused = (file: ModelFile): ModelFile =>
-  file.status === "queued" || file.status === "uploading"
-    ? { ...file, due: 0, retrying: false, status: "paused", tries: 0 }
-    : file;
+const pausable: ReadonlySet<Status> = new Set(["queued", "uploading"]);
+
+const paused =
+  (model: Model) =>
+  (file: ModelFile): ModelFile =>
+    underway(model, file, pausable)
+      ? { ...file, due: 0, retrying: false, status: "paused", tries: 0 }
+      : file;
 
 const resumed = (model: Model, files: readonly (ModelFile | undefined)[]) =>
   startBatch(
@@ -870,11 +882,11 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
     }
 
     case "cancel": {
-      return change(model, target?.name, stopped);
+      return change(model, target?.name, stopped(model));
     }
 
     case "cancelAll": {
-      return { ...model, files: model.files.map(stopped) };
+      return { ...model, files: model.files.map(stopped(model)) };
     }
 
     case "remove": {
@@ -893,11 +905,11 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
     }
 
     case "pause": {
-      return change(model, target?.name, paused);
+      return change(model, target?.name, paused(model));
     }
 
     case "pauseAll": {
-      return { ...model, files: model.files.map(paused) };
+      return { ...model, files: model.files.map(paused(model)) };
     }
 
     case "resume": {

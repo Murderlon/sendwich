@@ -2285,6 +2285,91 @@ describe("a saved file added to an uploader", () => {
       })
   );
 
+  it.effect(
+    "cancels a ready file that autoUpload holds until the rest of its add is transformed",
+    () =>
+      Effect.gen(function* cancelBeforeAutoUpload() {
+        const backend = receiver();
+        const slow = gate<File>();
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          autoUpload: true,
+          transform: (file) => (file.name === "slow.png" ? slow.promise : file),
+        });
+
+        uploader.add([pngFile("ready.png"), pngFile("slow.png")]);
+
+        const held = yield* until(
+          uploader,
+          ({ files }) => files[0]?.status === "idle"
+        );
+
+        uploader.cancel(held.files[0]?.id);
+        slow.open(pngFile("slow.png"));
+        yield* until(uploader, ({ status }) => status === "success");
+
+        expect([
+          held.status,
+          uploader
+            .getSnapshot()
+            .files.map(({ name, status }) => `${name} ${status}`),
+          backend.log(),
+        ]).toStrictEqual([
+          "uploading",
+          ["ready.png canceled", "slow.png complete"],
+          ["POST slow.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "pauses a ready file that a waiting upload() is about to send, and sends it on resume",
+    () =>
+      Effect.gen(function* pauseBeforeWaitingUpload() {
+        const backend = receiver();
+        const slow = gate<File>();
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          transform: (file) => (file.name === "slow.png" ? slow.promise : file),
+        });
+
+        uploader.add([pngFile("ready.png"), pngFile("slow.png")]);
+
+        const done = uploader.upload();
+
+        const held = yield* until(
+          uploader,
+          ({ files }) => files[0]?.status === "idle"
+        );
+
+        uploader.pause(held.files[0]?.id);
+        slow.open(pngFile("slow.png"));
+
+        const waiting = yield* until(
+          uploader,
+          ({ files }) => files[1]?.status === "complete"
+        );
+
+        const sent = backend.log();
+
+        uploader.resume(held.files[0]?.id);
+
+        const { completed } = yield* run(() => done);
+
+        expect([
+          waiting.files.map(({ name, status }) => `${name} ${status}`),
+          sent,
+          completed.map(({ name }) => name),
+          backend.log(),
+        ]).toStrictEqual([
+          ["ready.png paused", "slow.png complete"],
+          ["POST slow.png 200"],
+          ["ready.png", "slow.png"],
+          ["POST slow.png 200", "POST ready.png 200"],
+        ]);
+      })
+  );
+
   it.effect("uploads a File that carries a status property of its own", () =>
     Effect.gen(function* taggedFile() {
       const backend = receiver();
