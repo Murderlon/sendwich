@@ -115,6 +115,7 @@ export const storedAs = (seen: readonly Seen[], url: URL) => {
         [...parts.values()].reduce((total, length) => total + length, 0)
       ),
       "content-type": "text/plain",
+      etag: '"stored"',
     },
   });
 };

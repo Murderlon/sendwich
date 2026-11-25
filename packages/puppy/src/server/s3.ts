@@ -83,7 +83,19 @@ export const headObject = Effect.fnUntraced(function* headObject(
     );
   }
 
+  const etag = reply.headers.get("etag");
+
+  if (etag === null || etag === "") {
+    return yield* Effect.die(
+      s3Failure(
+        reply.headers,
+        `puppy s3Handler could not check the object at ${key}: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.`
+      )
+    );
+  }
+
   return Option.some({
+    etag,
     length: reply.headers.get("content-length"),
     type: reply.headers.get("content-type"),
   });

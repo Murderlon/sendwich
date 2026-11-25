@@ -154,7 +154,7 @@ export const avatar = s3Upload<typeof avatars>({
 
 `onUploaded` runs once S3 holds a file's bytes. The browser asks the route to confirm the file. The route checks the grant, sends S3 one `HEAD` request for the key, and calls `onUploaded` only when the stored object has the size and type of the grant. The hook receives:
 
-- `object`: the stored `{ key, size, type }`.
+- `object`: the stored `{ key, size, type, etag }`. `etag` is the `ETag` header S3 answered to the `HEAD`, quotes included. Save it to tell later whether the bytes changed, as [What the route enforces](#what-the-route-enforces) describes.
 - `owner`: the `owner` that `authorize` returned for the batch, read from the grant.
 - `request`: the confirming `Request`.
 - `url`: the handler's `url` function, described in [Read a private object](#read-a-private-object). Call this one inside the hook. A handler that calls its own `url` in its initializer fails to typecheck with TS7022.
@@ -182,7 +182,7 @@ The signed type is the file's media type without parameters when `accept` names 
 
 Browsers run script in HTML and XML documents, which includes SVG. So a `type/*` wildcard such as `image/*` or `text/*` never matches `text/html`, `text/xsl` or a type that ends in `/xml` or `+xml`, such as `image/svg+xml`. `image/*` refuses an SVG, in the browser and at the route. `*/*` takes one and signs it as `application/octet-stream`. When `accept` names one of these types, a user can store a page that runs script when someone opens its URL. Serve those objects from an origin that holds no cookies or data of your app.
 
-Until its grant expires, the browser that holds it can upload to the granted key again, with the same size and type. Copy an object to its final key before you process it, or wait for the grant to expire.
+Until its grant expires, the browser that holds it can upload to the granted key again, with the same size and type. Copy an object to its final key before you process it, or wait for the grant to expire. Or save the `etag` that `onUploaded` or `verify` gives you with the record, and send it as `If-Match` on each read of the key, or as `CopySourceIfMatch` on a copy. S3 then answers `412 Precondition Failed` when the browser replaced the bytes after the check. An upload of the same bytes keeps the same ETag, so a retry of the file does not cause a 412. A presigned URL that you give to a browser sends no `If-Match`, so copy the object first when the browser reads it.
 
 ### Verify a token without a hook
 
@@ -193,7 +193,7 @@ const upload = await attachments.verify(token, { owner: user.id });
 await db.posts.insert({ authorId: user.id, fileKey: upload.key });
 ```
 
-`verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type, meta }` when the stored object has the size and type of the grant. `meta` is the file's meta, parsed by the route's `meta` schema from the copy in the token as for `onUploaded`, so a form can save a caption without trusting the browser. It is `undefined` on a route without a `meta` schema. Otherwise it rejects with an `UploadRefusedError`. Its `message` is safe to show the user and names no key. Its `detail` is for you: it names the key and what S3 holds. Its `code` is one of these:
+`verify(token, { owner })` checks the token's signature and that its owner is the `owner` you pass, the same value `authorize` returned. It then sends S3 one `HEAD` request for the key, and resolves to `{ key, size, type, etag, meta }` when the stored object has the size and type of the grant. `etag` is the `ETag` header S3 answered to the `HEAD`, quotes included, the same value the AWS SDK gives as `ETag`. `meta` is the file's meta, parsed by the route's `meta` schema from the copy in the token as for `onUploaded`, so a form can save a caption without trusting the browser. It is `undefined` on a route without a `meta` schema. Otherwise it rejects with an `UploadRefusedError`. Its `message` is safe to show the user and names no key. Its `detail` is for you: it names the key and what S3 holds. Its `code` is one of these:
 
 | `code` | When |
 | --- | --- |
@@ -206,7 +206,7 @@ When S3 gives any other answer or cannot be reached, `verify` rejects with an `E
 
 Routes share grants only when they share a `name`, a bucket and a `secret`, and have the same `accept` and `maxSize`. The name keeps one route's grant from the `onUploaded` and `verify` of another route.
 
-A token stays valid until it expires, so `verify` does not stop one file from being attached to two records. `verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
+A token stays valid until it expires, so `verify` does not stop one file from being attached to two records. `verify` checks the object at the moment it runs, and so does the check before `onUploaded`. Neither ends the browser's right to upload to the key again until the grant expires, as [What the route enforces](#what-the-route-enforces) describes. Save `etag` with the record and send it as `If-Match` on later reads to catch bytes replaced after the check. An upload that nobody saves stays in the bucket. Delete those objects with a job that lists the prefix and compares it with your records. An S3 lifecycle rule that expires objects goes by age alone, so it deletes saved objects too.
 
 ### Edit a record that has files
 
@@ -316,7 +316,7 @@ The browser sends every request to the bucket itself, so the bucket needs CORS r
 
 `PUT` sends a file or a part, `POST` creates and completes a multipart upload, and `DELETE` aborts one. `s3Handler` signs only `Content-Type` beside the length, which browsers set themselves. With your own `sign`, add each header your backend signs to `AllowedHeaders`. Multipart uploads read the `ETag` of every part, so they fail without `ExposeHeaders`.
 
-Add a lifecycle rule with `AbortIncompleteMultipartUpload` to the bucket. The browser cannot abort every multipart upload it starts. A tab closed mid-upload leaves one open, and so does a cancel while the create request is in flight. So does a `403` from an `s3Handler` route during a multipart upload: the browser forgets the refused grant, and with it the right to sign the abort. S3 keeps the parts of an open upload, and bills for them, until something aborts it.
+Add a lifecycle rule with `AbortIncompleteMultipartUpload` to the bucket. The browser cannot abort every multipart upload it starts. A tab closed mid-upload leaves one open, and so does a cancel while the create request is in flight. So does a `403` from an `s3Handler` route during a multipart upload: the browser forgets the refused grant, and with it the right to sign the abort. S3 keeps the parts of an open upload, and bills for them, until something aborts it. One `s3Handler` grant can also open more than one multipart upload until it expires, and the rule aborts those too.
 
 ## A stateful uploader in React
 

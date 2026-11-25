@@ -1295,9 +1295,12 @@ const stored =
   () =>
     new Response(null, { headers, status });
 
+const pngEtag = '"5d41402abc4b2a76b9719d911017c592"';
+
 const pngObject = stored({
   "content-length": "10",
   "content-type": "image/png",
+  etag: pngEtag,
 });
 
 const verified = <Upload>(
@@ -1318,7 +1321,7 @@ const invalidToken = new UploadRefusedError(
 
 describe("s3Handler verify", () => {
   it.effect(
-    "answers the granted key, size and type once S3 holds that object",
+    "answers the granted key, size and type, and the ETag S3 answered, once S3 holds that object",
     () =>
       Effect.gen(function* verifyUpload() {
         const handler = avatars();
@@ -1327,6 +1330,7 @@ describe("s3Handler verify", () => {
         s3Replies(pngObject);
 
         expect(yield* verified(handler, token)).toStrictEqual({
+          etag: pngEtag,
           key: "avatars/user-1/me.png",
           meta: undefined,
           size: 10,
@@ -1409,11 +1413,19 @@ describe("s3Handler verify", () => {
 
   it.effect.each([
     {
-      headers: { "content-length": "11", "content-type": "image/png" },
+      headers: {
+        "content-length": "11",
+        "content-type": "image/png",
+        etag: pngEtag,
+      },
       held: "11 bytes of image/png",
     },
     {
-      headers: { "content-length": "10", "content-type": "image/jpeg" },
+      headers: {
+        "content-length": "10",
+        "content-type": "image/jpeg",
+        etag: pngEtag,
+      },
       held: "10 bytes of image/jpeg",
     },
   ])("answers conflict when S3 holds $held at the key", ({ headers, held }) =>
@@ -1444,6 +1456,25 @@ describe("s3Handler verify", () => {
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
             "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+          message: "The file storage is not available. Try again later.",
+        });
+      })
+  );
+
+  it.effect(
+    "rejects with an Error whose detail names the missing ETag when S3 answers 200 without one",
+    () =>
+      Effect.gen(function* noEtag() {
+        const handler = avatars();
+        const token = yield* grantOf(handler);
+
+        s3Replies(
+          stored({ "content-length": "10", "content-type": "image/png" })
+        );
+
+        expect(yield* verified(handler, token)).toMatchObject({
+          detail:
+            "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.",
           message: "The file storage is not available. Try again later.",
         });
       })
@@ -1637,6 +1668,7 @@ describe("s3Handler complete", () => {
     () =>
       Effect.gen(function* confirm() {
         const handler = confirming(({ object, owner, request }, locals) => ({
+          etag: object.etag,
           key: object.key,
           owner,
           requestId: request.headers.get("x-request-id"),
@@ -1656,6 +1688,7 @@ describe("s3Handler complete", () => {
         expect(yield* completedAt(handler, grant, sent)).toStrictEqual({
           json: {
             data: {
+              etag: pngEtag,
               key: "avatars/user-1/me.png",
               owner: "user-1",
               requestId: "complete-1",
@@ -1680,7 +1713,11 @@ describe("s3Handler complete", () => {
       detail:
         "The object S3 holds at avatars/user-1/me.png does not match the upload, so the file uploads again.",
       name: "an object of another size",
-      reply: stored({ "content-length": "11", "content-type": "image/png" }),
+      reply: stored({
+        "content-length": "11",
+        "content-type": "image/png",
+        etag: pngEtag,
+      }),
     },
   ])(
     "answers 409 not_stored when S3 holds $name at the key, without running onUploaded",
@@ -2199,6 +2236,7 @@ describe("s3Handler file paths and meta", () => {
         s3Replies(pngObject);
 
         expect(yield* verified(handler, grant)).toStrictEqual({
+          etag: pngEtag,
           key: "rated/4/me.png",
           meta: { rating: 4 },
           size: 10,
