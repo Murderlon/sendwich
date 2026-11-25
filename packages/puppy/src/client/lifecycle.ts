@@ -49,6 +49,7 @@ export interface State<Done, Meta> {
   readonly files: readonly Tracked<Done, Meta>[];
   readonly rejections: readonly Rejection[];
   readonly awaiting: number;
+  readonly deciding: number;
 }
 
 export interface Picked {
@@ -74,6 +75,7 @@ export interface Started<Done> {
 
 export const initial = <Done, Meta>(): State<Done, Meta> => ({
   awaiting: 0,
+  deciding: 0,
   files: [],
   rejections: [],
 });
@@ -623,6 +625,14 @@ export const stopAwaiting = <Done, Meta>(
   state: State<Done, Meta>
 ): State<Done, Meta> => ({ ...state, awaiting: state.awaiting - 1 });
 
+export const awaitDecision = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => ({ ...state, deciding: state.deciding + 1 });
+
+export const stopDeciding = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => ({ ...state, deciding: state.deciding - 1 });
+
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string> | null
@@ -701,7 +711,7 @@ export const reset = <Done, Meta>(
 ): State<Done, Meta> =>
   state.files.length === 0 && state.rejections.length === 0
     ? state
-    : { ...initial(), awaiting: state.awaiting };
+    : { ...initial(), awaiting: state.awaiting, deciding: state.deciding };
 
 interface Share {
   readonly loaded: number;

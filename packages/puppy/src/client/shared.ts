@@ -107,6 +107,23 @@ const randomness = Crypto.make({
     globalThis.crypto.getRandomValues(new Uint8Array(size)),
 });
 
+export const aborted = (signal: AbortSignal) =>
+  Effect.callback<AbortSignal>((resume) => {
+    const abort = () => {
+      resume(Effect.succeed(signal));
+    };
+
+    signal.addEventListener("abort", abort, { once: true });
+
+    if (signal.aborted) {
+      abort();
+    }
+
+    return Effect.sync(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });
+
 export const randomKey = randomness.randomUUIDv4.pipe(Effect.orDie);
 
 export const perFile = <A>() => {

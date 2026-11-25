@@ -10,6 +10,7 @@ import {
   advance,
   endpoint,
   fakeTime,
+  gate,
   modelCheck,
   png,
   receiver,
@@ -42,6 +43,7 @@ type Command =
       readonly kind: "transformed" | "network" | "succeed";
       readonly pick: number;
     }
+  | { readonly kind: "decide"; readonly pick: number; readonly keep: boolean }
   | {
       readonly kind: "server";
       readonly pick: number;
@@ -50,6 +52,7 @@ type Command =
 
 interface Sequence {
   readonly transform: boolean;
+  readonly hooks: boolean;
   readonly maxFiles: 1 | 4;
   readonly commands: readonly Command[];
 }
@@ -94,12 +97,14 @@ type Status = Snapshot["files"][number]["status"];
 
 interface Added {
   readonly name: string;
+  readonly as: string;
   readonly kind: Kind;
   readonly file: File;
 }
 
 interface ModelFile {
   readonly name: string;
+  readonly picked: string;
   readonly kind: Kind | "saved";
   readonly status: Status;
   readonly tries: number;
@@ -108,6 +113,18 @@ interface ModelFile {
   readonly failure: number;
   readonly transformed: boolean;
   readonly retrying: boolean;
+}
+
+interface OpenHook {
+  readonly add: number;
+  readonly name: string;
+}
+
+interface PendingAdd {
+  readonly add: number;
+  readonly files: readonly Added[];
+  readonly duplicates: readonly string[];
+  readonly dropped: readonly string[];
 }
 
 interface Model {
@@ -120,6 +137,10 @@ interface Model {
   readonly waiting: boolean;
   readonly now: number;
   readonly failures: number;
+  readonly adds: number;
+  readonly calls: number;
+  readonly open: readonly OpenHook[];
+  readonly pending: readonly PendingAdd[];
 }
 
 const fileOf = (kind: Kind, name: string): File => {
@@ -145,6 +166,11 @@ const fileOf = (kind: Kind, name: string): File => {
 interface Preparing {
   readonly name: string;
   readonly release: () => void;
+}
+
+interface Deciding {
+  readonly name: string;
+  readonly decide: (keep: boolean) => void;
 }
 
 const without = <A>(list: A[], entry: A) => {
@@ -179,6 +205,39 @@ const heldTransform =
       );
     });
 
+const openDialog = (deciding: Deciding[]) => {
+  let calls = 0;
+
+  return (file: File, { signal }: { readonly signal: AbortSignal }) => {
+    const dialog = gate<File | false>();
+
+    const chosen = new File([file], `d${calls}-${file.name}`, {
+      type: file.type,
+    });
+
+    calls += 1;
+
+    const entry: Deciding = {
+      decide: (keep) => {
+        without(deciding, entry);
+        dialog.open(keep ? chosen : false);
+      },
+      name: file.name,
+    };
+
+    deciding.push(entry);
+    signal.addEventListener(
+      "abort",
+      () => {
+        without(deciding, entry);
+      },
+      { once: true }
+    );
+
+    return dialog.promise;
+  };
+};
+
 const settle = Effect.repeat(Effect.yieldNow, { times: 60 });
 
 const active: ReadonlySet<Status> = new Set([
@@ -195,7 +254,8 @@ const statusOf = ({ files, waiting }: Model) => {
       ({ retrying, status }) =>
         status === "queued" ||
         status === "uploading" ||
-        (status === "preparing" && (waiting || retrying))
+        ((status === "preparing" || status === "idle") && waiting) ||
+        (status === "preparing" && retrying)
     )
   ) {
     return "uploading";
@@ -277,7 +337,9 @@ const unpassed = (model: Model, group: readonly string[]) => {
 
 const finish = (model: Model): Model => {
   const started =
-    model.waiting && !model.files.some((file) => file.status === "preparing")
+    model.waiting &&
+    model.pending.length === 0 &&
+    !model.files.some((file) => file.status === "preparing")
       ? { ...startBatch(model, uploadable(model)), waiting: false }
       : model;
 
@@ -301,6 +363,9 @@ const change = (
 
 const retryable = (code: string | null) => code !== "invalid_type";
 
+const codeOf = (status: 503 | 415) =>
+  status === 503 ? "server" : "invalid_type";
+
 const failed = (
   model: Model,
   name: string | undefined,
@@ -319,26 +384,27 @@ const failed = (
   failures: model.failures + 1,
 });
 
+const listedIn = (model: Model, maxFiles: 1 | 4) =>
+  new Set(
+    maxFiles === 1
+      ? []
+      : model.files.flatMap((file) =>
+          file.status === "canceled" ? [] : [file.picked]
+        )
+  );
+
+const restricted = ({ kind }: Added, transform: boolean) =>
+  kind === "ok" || (transform && kind === "size") ? null : kind;
+
 const added = (
   model: Model,
   files: readonly Added[],
   { maxFiles, transform }: Sequence
 ): Model => {
-  const listed = new Set(
-    maxFiles === 1
-      ? []
-      : model.files.flatMap((file) =>
-          file.status === "canceled" ? [] : [file.name]
-        )
-  );
+  const listed = listedIn(model, maxFiles);
 
-  const refusal = ({ kind, name }: Added) => {
-    if (listed.has(name)) {
-      return "duplicate";
-    }
-
-    return kind === "ok" || (transform && kind === "size") ? null : kind;
-  };
+  const refusal = (file: Added) =>
+    listed.has(file.name) ? "duplicate" : restricted(file, transform);
 
   const passed = files.filter((file) => refusal(file) === null);
 
@@ -353,12 +419,13 @@ const added = (
     ...model,
     files: [
       ...(replace ? [] : model.files),
-      ...accepted.map(({ kind, name }) => ({
+      ...accepted.map(({ as, kind, name }) => ({
         code: null,
         due: 0,
         failure: 0,
         kind,
-        name,
+        name: as,
+        picked: name,
         retrying: false,
         status: transform ? ("preparing" as const) : ("idle" as const),
         transformed: !transform,
@@ -366,19 +433,119 @@ const added = (
       })),
     ],
     groups: transform
-      ? [...model.groups, accepted.map(({ name }) => name)]
+      ? [...model.groups, accepted.map(({ as }) => as)]
       : model.groups,
     rejections: [
       ...files.flatMap((file) => {
         const reason = refusal(file);
 
-        return reason === null ? [] : [{ name: file.name, reason }];
+        if (reason === null) {
+          return [];
+        }
+
+        return [{ name: reason === "duplicate" ? file.name : file.as, reason }];
       }),
       ...passed
         .slice(accepted.length)
-        .map(({ name }) => ({ name, reason: "count" })),
+        .map(({ as }) => ({ name: as, reason: "count" })),
     ],
   };
+};
+
+const adding = (
+  model: Model,
+  files: readonly Added[],
+  sequence: Sequence
+): Model => {
+  const add = model.adds;
+  const counted = { ...model, adds: add + 1 };
+  const listed = listedIn(model, sequence.maxFiles);
+
+  const fresh = files.flatMap((file, index) =>
+    listed.has(file.name)
+      ? []
+      : [{ ...file, as: `d${model.calls + index}-${file.name}` }]
+  );
+
+  if (!sequence.hooks || fresh.length === 0) {
+    return added(counted, files, sequence);
+  }
+
+  return {
+    ...counted,
+    calls: model.calls + fresh.length,
+    open: [...model.open, ...fresh.map(({ name }) => ({ add, name }))],
+    pending: [
+      ...model.pending,
+      {
+        add,
+        dropped: [],
+        duplicates: files.flatMap(({ name }) =>
+          listed.has(name) ? [name] : []
+        ),
+        files: fresh,
+      },
+    ],
+  };
+};
+
+const listedAdd = (
+  model: Model,
+  add: PendingAdd,
+  sequence: Sequence
+): Model => {
+  const kept = add.files.filter(({ name }) => !add.dropped.includes(name));
+  const next = added(model, kept, sequence);
+
+  const superseded = new Set(
+    sequence.maxFiles === 1 &&
+      kept.some((file) => restricted(file, sequence.transform) === null)
+      ? model.pending.flatMap((entry) =>
+          entry.add < add.add ? [entry.add] : []
+        )
+      : []
+  );
+
+  return {
+    ...next,
+    open: next.open.filter((hook) => !superseded.has(hook.add)),
+    pending: next.pending.filter((entry) => !superseded.has(entry.add)),
+    rejections: [
+      ...add.duplicates.map((name) => ({ name, reason: "duplicate" })),
+      ...next.rejections,
+    ],
+  };
+};
+
+const decided = (
+  model: Model,
+  hook: OpenHook | undefined,
+  keep: boolean,
+  sequence: Sequence
+): Model => {
+  if (hook === undefined) {
+    return model;
+  }
+
+  const open = model.open.filter((entry) => entry !== hook);
+
+  const pending = model.pending.map((entry) =>
+    entry.add === hook.add && !keep
+      ? { ...entry, dropped: [...entry.dropped, hook.name] }
+      : entry
+  );
+
+  const add = pending.find((entry) => entry.add === hook.add);
+
+  if (add === undefined || open.some((entry) => entry.add === hook.add)) {
+    return { ...model, open, pending };
+  }
+
+  return listedAdd(
+    { ...model, open, pending: pending.filter((entry) => entry !== add) },
+    add,
+    sequence
+  );
 };
 
 interface Picking {
@@ -396,16 +563,19 @@ const addedBy = (
     return command.files.map((kind, index) => {
       const name = `f${first + index + 1}.png`;
 
-      return { file: fileOf(kind, name), kind, name };
+      return { as: name, file: fileOf(kind, name), kind, name };
     });
   }
 
-  const open = model.files.filter(
-    (file) => maxFiles === 1 || file.status !== "canceled"
-  );
+  const open = [
+    ...model.files.flatMap((file) =>
+      maxFiles === 1 || file.status !== "canceled" ? [file.picked] : []
+    ),
+    ...model.pending.flatMap(({ files }) => files.map(({ name }) => name)),
+  ];
 
   const listed = open[command.again % Math.max(1, open.length)];
-  const again = listed === undefined ? undefined : picks.get(listed.name);
+  const again = listed === undefined ? undefined : picks.get(listed);
 
   return again === undefined ? [] : [again];
 };
@@ -439,6 +609,7 @@ const restored = (
         failure: 0,
         kind: "saved",
         name,
+        picked: name,
         retrying: false,
         status: "complete",
         transformed: true,
@@ -524,9 +695,12 @@ interface Step {
   readonly added: readonly Added[];
   readonly request: Sent | undefined;
   readonly preparing: Preparing | undefined;
+  readonly deciding: Deciding | undefined;
+  readonly opened: OpenHook | undefined;
 }
 
 const uploaded = (model: Model): Model =>
+  model.pending.length > 0 ||
   model.files.some((file) => file.status === "preparing")
     ? { ...model, waiting: true }
     : startBatch(model, uploadable(model));
@@ -578,7 +752,7 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
 
   switch (step.command.kind) {
     case "add": {
-      return added(model, step.added, sequence);
+      return adding(model, step.added, sequence);
     }
 
     case "addSaved": {
@@ -638,16 +812,16 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
       return transformed(model, step.preparing);
     }
 
+    case "decide": {
+      return decided(model, step.opened, step.command.keep, sequence);
+    }
+
     case "network": {
       return failed(model, sending, "network");
     }
 
     case "server": {
-      return failed(
-        model,
-        sending,
-        step.command.status === 503 ? "server" : "invalid_type"
-      );
+      return failed(model, sending, codeOf(step.command.status));
     }
 
     case "succeed": {
@@ -755,6 +929,12 @@ const drive = (
       });
     }
 
+    case "decide": {
+      return Effect.sync(() => {
+        step.deciding?.decide(command.keep);
+      });
+    }
+
     case "network": {
       return Effect.sync(() => {
         request?.drop();
@@ -786,12 +966,14 @@ const picked = <A>(list: readonly A[], pick: number) =>
 
 const runSequence = (sequence: Sequence) =>
   Effect.gen(function* runCommands() {
-    const { commands, maxFiles, transform } = sequence;
+    const { commands, hooks, maxFiles, transform } = sequence;
     const backend = receiver(() => "hold");
     const preparing: Preparing[] = [];
+    const deciding: Deciding[] = [];
 
     const uploader = handleOf(maxFiles).uploader({
       concurrency,
+      onBeforeAdd: hooks ? openDialog(deciding) : (file) => file,
       retry: { attempts },
       transform: transform ? [heldTransform(preparing)] : [],
     });
@@ -862,10 +1044,14 @@ const runSequence = (sequence: Sequence) =>
     };
 
     let model: Model = {
+      adds: 0,
+      calls: 0,
       failures: 0,
       files: [],
       groups: [],
       now: 0,
+      open: [],
+      pending: [],
       rejections: [],
       waiting: false,
     };
@@ -885,6 +1071,8 @@ const runSequence = (sequence: Sequence) =>
             ? addedBy(command, { first, maxFiles, model, picks })
             : [],
         command,
+        deciding: picked(deciding, pick),
+        opened: picked(model.open, pick),
         preparing: picked(preparing, pick),
         request: picked(backend.open(), pick),
         target: pick % Math.max(1, model.files.length),
@@ -933,6 +1121,10 @@ const runSequence = (sequence: Sequence) =>
         `${label}: one transform running per add with a file still preparing`
       ).toStrictEqual(transforming(model));
       expect(
+        deciding.map(({ name }) => name),
+        `${label}: one open onBeforeAdd per file of an add that is neither listed nor replaced by a later pick`
+      ).toStrictEqual(model.open.map(({ name }) => name));
+      expect(
         seen,
         `${label}: every listener saw the latest snapshot last`
       ).toBe(uploader.getSnapshot());
@@ -953,6 +1145,7 @@ const runSequence = (sequence: Sequence) =>
       [
         unsettled,
         backend.open().length,
+        deciding.length,
         uploader
           .getSnapshot()
           .files.filter(({ status }) =>
@@ -960,8 +1153,8 @@ const runSequence = (sequence: Sequence) =>
           ),
         seen,
       ],
-      "destroy settles every upload(), stops every request, cancels every open file, and tells listeners the end state"
-    ).toStrictEqual([0, 0, [], uploader.getSnapshot()]);
+      "destroy settles every upload(), stops every request, aborts every open onBeforeAdd, cancels every open file, and tells listeners the end state"
+    ).toStrictEqual([0, 0, 0, [], uploader.getSnapshot()]);
   });
 
 const pick = fc.nat({ max: 7 });
@@ -1031,6 +1224,14 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     weight: 3,
   },
   {
+    arbitrary: fc.record({
+      keep: fc.boolean(),
+      kind: fc.constant("decide" as const),
+      pick,
+    }),
+    weight: 3,
+  },
+  {
     arbitrary: fc.record({ kind: fc.constant("network" as const), pick }),
     weight: 4,
   },
@@ -1064,6 +1265,7 @@ const examples: [Sequence][] = [
         { kind: "upload", via: "direct" },
         { kind: "succeed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 1,
       transform: false,
     },
@@ -1074,6 +1276,7 @@ const examples: [Sequence][] = [
         { files: ["ok"], kind: "add" },
         { again: 0, kind: "add" },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1090,6 +1293,7 @@ const examples: [Sequence][] = [
         { kind: "cancel", pick: 1, via: "direct" },
         { kind: "elapse" },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1104,6 +1308,7 @@ const examples: [Sequence][] = [
         { kind: "dismiss", pick: 1, via: "listener" },
         { kind: "dismissAll", via: "listener" },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1119,6 +1324,7 @@ const examples: [Sequence][] = [
         { kind: "network", pick: 0 },
         { kind: "retry", pick: 0, via: "direct" },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1136,6 +1342,7 @@ const examples: [Sequence][] = [
         { kind: "retryAll", via: "listener" },
         { kind: "succeed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1143,6 +1350,7 @@ const examples: [Sequence][] = [
   [
     {
       commands: [...uploading, { kind: "server", pick: 1, status: 415 }],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1150,6 +1358,7 @@ const examples: [Sequence][] = [
   [
     {
       commands: [...uploading, { kind: "server", pick: 0, status: 503 }],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1161,6 +1370,7 @@ const examples: [Sequence][] = [
         { kind: "upload", via: "direct" },
         { kind: "cancel", pick: 0, via: "direct" },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1172,6 +1382,7 @@ const examples: [Sequence][] = [
         { kind: "cancel", pick: 1, via: "direct" },
         { kind: "transformed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: true,
     },
@@ -1179,6 +1390,7 @@ const examples: [Sequence][] = [
   [
     {
       commands: [...uploading, { kind: "cancel", pick: 0, via: "listener" }],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1198,6 +1410,7 @@ const examples: [Sequence][] = [
         clear,
         { kind: "elapse" },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1211,6 +1424,7 @@ const examples: [Sequence][] = [
         { kind: "retry", pick: 0, via: "direct" },
         { kind: "succeed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: false,
     },
@@ -1226,6 +1440,7 @@ const examples: [Sequence][] = [
         { kind: "transformed", pick: 0 },
         { kind: "succeed", pick: 1 },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: true,
     },
@@ -1244,6 +1459,7 @@ const examples: [Sequence][] = [
         { kind: "succeed", pick: 0 },
         { kind: "succeed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: true,
     },
@@ -1257,6 +1473,7 @@ const examples: [Sequence][] = [
         { kind: "transformed", pick: 0 },
         { kind: "transformed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 4,
       transform: true,
     },
@@ -1274,6 +1491,7 @@ const examples: [Sequence][] = [
         { files: ["size"], kind: "add" },
         { kind: "transformed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 1,
       transform: true,
     },
@@ -1288,7 +1506,44 @@ const examples: [Sequence][] = [
         { kind: "upload", via: "direct" },
         { kind: "succeed", pick: 0 },
       ],
+      hooks: false,
       maxFiles: 1,
+      transform: true,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { files: ["ok"], kind: "add" },
+        { kind: "upload", via: "direct" },
+        { keep: true, kind: "decide", pick: 1 },
+        { kind: "succeed", pick: 0 },
+      ],
+      hooks: true,
+      maxFiles: 1,
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
+        { files: ["ok"], kind: "add" },
+        { keep: true, kind: "decide", pick: 0 },
+        { kind: "upload", via: "direct" },
+        { kind: "cancel", pick: 0, via: "direct" },
+        { again: 0, kind: "add" },
+        { again: 0, kind: "add" },
+        { keep: true, kind: "decide", pick: 1 },
+        { keep: true, kind: "decide", pick: 0 },
+        { files: ["ok", "size", "ok"], kind: "add" },
+        { kind: "reset", via: "direct" },
+        { keep: false, kind: "decide", pick: 1 },
+        { keep: true, kind: "decide", pick: 0 },
+        { keep: true, kind: "decide", pick: 0 },
+      ],
+      hooks: true,
+      maxFiles: 4,
       transform: true,
     },
   ],
@@ -1308,6 +1563,7 @@ describe("generated uploader model", () => {
               minLength: 1,
               size: "max",
             }),
+            hooks: fc.boolean(),
             maxFiles: fc.constantFrom<1 | 4>(1, 4, 4),
             transform: fc.boolean(),
           }),
