@@ -4,7 +4,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { acceptList, sizeBytes } from "#protocol";
-import type { Size } from "#protocol/types";
 
 import { abandon, addedOf } from "./lifecycle.js";
 import { aborted, atLeastOne } from "./shared.js";
@@ -12,50 +11,21 @@ import type { StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
 import type { Strategy } from "./strategy.js";
 import type {
-  CompletedFile,
+  BatchOptions,
   DroppedFile,
   Messages,
-  PreviewOption,
   Progress,
-  SavedFile,
-  Transform,
-  UploadFile,
+  UploaderFields,
   UploadHandle,
 } from "./types.js";
 
-interface BatchSettings<Meta, Input> {
+type BatchSettings<Meta, Input> = BatchOptions<Meta> & {
   readonly input?: Input;
-  readonly concurrency?: number;
-  readonly retry?: { readonly attempts?: number };
-  readonly meta?: (file: File) => Meta;
-  readonly onProgress?: (progress: Progress) => void;
-  readonly signal?: AbortSignal;
-}
+};
 
-interface UploaderSettings<Done, Meta, Input> {
+type UploaderSettings<Done, Meta, Input> = UploaderFields<Done, Meta, Input> & {
   readonly input?: Input | (() => Input);
-  readonly autoUpload?: boolean;
-  readonly concurrency?: number;
-  readonly retry?: { readonly attempts?: number };
-  readonly transform?: Transform | readonly Transform[];
-  readonly preview?: PreviewOption;
-  readonly source?: {
-    readonly accept?: readonly string[];
-    readonly maxSize?: Size;
-  };
-  readonly meta?: (file: File) => Meta;
-  readonly onBeforeAdd?: (
-    file: File,
-    options: { readonly signal: AbortSignal }
-  ) => File | false | Promise<File | false>;
-  readonly onBeforeUpload?: (batch: {
-    readonly files: readonly UploadFile<Done, Meta>[];
-    readonly input: Input;
-    readonly signal: AbortSignal;
-  }) => false | undefined | Promise<false | undefined>;
-  readonly onFileComplete?: (file: CompletedFile<Done, Meta>) => void;
-  readonly files?: readonly SavedFile<Done, Meta>[];
-}
+};
 
 export interface HandleSpec<Done, Meta, Input> {
   readonly messages: Messages;

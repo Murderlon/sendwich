@@ -83,27 +83,18 @@ export function useUploader<Input>(
 
   const snapshot = shallowRef(store.getSnapshot());
 
+  const { destroy, ...actions } = store;
+
   const uploader = reactive({
+    ...actions,
     accept: toRef(() => snapshot.value.accept),
-    add: store.add,
-    cancel: store.cancel,
-    dismissRejection: store.dismissRejection,
     failed: toRef(() => snapshot.value.failed),
     files: toRef(() => snapshot.value.files),
-    getSnapshot: store.getSnapshot,
     maxFiles: toRef(() => snapshot.value.maxFiles),
-    pause: store.pause,
     progress: toRef(() => snapshot.value.progress),
     rejections: toRef(() => snapshot.value.rejections),
-    remove: store.remove,
-    reset: store.reset,
     resumable: toRef(() => snapshot.value.resumable),
-    resume: store.resume,
-    retry: store.retry,
-    setMeta: store.setMeta,
     status: toRef(() => snapshot.value.status),
-    subscribe: store.subscribe,
-    upload: store.upload,
   });
 
   onMounted(() => {
@@ -114,7 +105,7 @@ export function useUploader<Input>(
   });
 
   onUnmounted(() => {
-    store.destroy();
+    destroy();
   });
 
   return uploader;

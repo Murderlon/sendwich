@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import { afterEach, vi } from "vitest";
 
 import type { PhotoUploader } from "./fixtures.js";
@@ -275,14 +274,10 @@ describe("previews", () => {
           reply();
         }
 
-        const thumbnail = yield* settled(uploader, () => {
-          const url: unknown = created.mock.results[1]?.value;
-
-          return Predicate.isString(url) ? url : undefined;
-        });
-
         yield* settled(uploader, () =>
-          revoke.mock.calls.some(([url]) => url === thumbnail)
+          created.mock.results.every(({ value }) =>
+            revoke.mock.calls.some(([url]) => url === value)
+          )
             ? true
             : undefined
         );

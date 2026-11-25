@@ -2,7 +2,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -11,19 +10,21 @@ import type { UrlStorage } from "tus-js-client";
 
 import { restrictionsOf } from "#protocol";
 
-import type { ErrorFacts, UploadFailure } from "./failure.js";
+import type { UploadFailure } from "./failure.js";
 import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
+import type { RefusalWords } from "./refusal.js";
+import { credentialsHint, refusalOf } from "./refusal.js";
 import {
   atLeastOne,
   called,
   headerRecord,
   hook,
   jsonOf,
+  recordOption,
   requestFields,
   restrictionFields,
-  stringRecord,
 } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import { placeOf, resolveUrl } from "./transport.js";
@@ -125,79 +126,15 @@ const bestEffort = (storage: UrlStorage): UrlStorage => ({
 
 const retriedStatuses = new Set([409, 423, 429]);
 
-const refusalOf = (
-  status: number,
-  data: Schema.Json,
-  said: (sentence: string) => string
-): ErrorFacts => {
-  switch (status) {
-    case 400:
-    case 422: {
-      return {
-        code: "bad_input",
-        data,
-        detail: said(
-          `refused the upload as bad input (status ${status}). Check the metadata and headers the endpoint expects.`
-        ),
-        retryable: false,
-      };
-    }
-
-    case 401:
-    case 403: {
-      return {
-        code: "forbidden",
-        data,
-        detail: said(
-          `refused the upload (status ${status}). Check that the headers option sends the credentials the endpoint expects.`
-        ),
-        retryable: false,
-      };
-    }
-
-    case 408: {
-      return {
-        code: "timeout",
-        detail: said("timed out waiting for the upload (status 408)."),
-        retryable: true,
-      };
-    }
-
-    case 413: {
-      return {
-        code: "too_large",
-        detail: said(
-          "refused the file as too large (status 413). Send a smaller file, or raise the endpoint's maximum upload size."
-        ),
-        retryable: false,
-      };
-    }
-
-    case 415: {
-      return {
-        code: "invalid_type",
-        detail: said(
-          "refused the file type (status 415). Send a type the endpoint accepts."
-        ),
-        retryable: false,
-      };
-    }
-
-    default: {
-      const retryable = retriedStatuses.has(status) || status >= 500;
-
-      return {
-        code: "server",
-        detail: said(
-          retryable
-            ? `answered ${status}. Try again later.`
-            : `answered ${status}. Check that the endpoint option names a tus server.`
-        ),
-        retryable,
-      };
-    }
-  }
-};
+const refusalWords = (said: (sentence: string) => string): RefusalWords => ({
+  badInput: "Check the metadata and headers the endpoint expects.",
+  forbidden: credentialsHint,
+  refused: "Check that the endpoint option names a tus server.",
+  retried: (status) => retriedStatuses.has(status),
+  said,
+  timeout: undefined,
+  tooLarge: "Send a smaller file, or raise the endpoint's maximum upload size.",
+});
 
 const failureOf = (error: Error, place: string): UploadFailure => {
   if (!(error instanceof DetailedError)) {
@@ -225,7 +162,7 @@ const failureOf = (error: Error, place: string): UploadFailure => {
     refusalOf(
       response.getStatus(),
       Option.getOrNull(jsonOf(response.getBody())),
-      said
+      refusalWords(said)
     )
   );
 };
@@ -243,14 +180,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
   const { headers, metadata } = options;
 
   const headersFor = (context: Context<Meta, Input>) =>
-    (Predicate.isFunction(headers)
-      ? called(
-          (signal) => headers({ ...context, signal }),
-          headersProblem,
-          stringRecord
-        )
-      : Effect.succeed(headers ?? {})
-    ).pipe(
+    recordOption(headers, context, headersProblem).pipe(
       Effect.flatMap((custom) => headerRecord(headersProblem, custom)),
       Effect.flatMap((record) => {
         const taken = Object.keys(record).filter((name) =>

@@ -6,9 +6,9 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
+import { absurd } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
@@ -17,7 +17,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { restrictionsOf } from "#protocol";
 
-import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, retrying, serverFailure } from "./failure.js";
 import type {
   Added,
@@ -25,26 +24,27 @@ import type {
   Declared,
   Incoming,
   Snapshot,
-  Started,
   State,
-  Status,
+  Tracked,
+  Transition,
   View,
+  Work,
 } from "./lifecycle.js";
 import {
   abandon,
   addedOf,
   admit,
+  decided,
+  dispatch,
   asFile,
-  awaitDecision,
-  awaitUpload,
   backedOff,
   cancel,
   complete,
+  decide,
   dismissRejection,
   fail,
   initial,
   localViews,
-  movable,
   pause,
   planned,
   prepared,
@@ -52,20 +52,23 @@ import {
   previewsOf,
   progressed,
   pump,
-  queue,
   refuseBatch,
   remove,
-  reprepare,
+  requestUpload,
   reset,
+  resume,
+  retry,
+  retryFailed,
   sameView,
   screen,
+  sendPrefix,
   setMeta,
   snapshotOf,
-  stopAwaiting,
-  stopDeciding,
+  unprepared,
   unqueue,
+  worksOf,
 } from "./lifecycle.js";
-import { aborted, randomKey } from "./shared.js";
+import { randomKey } from "./shared.js";
 import type { PreparedFile, Strategy } from "./strategy.js";
 import type {
   CompletedFile,
@@ -116,27 +119,16 @@ class HookFailure extends Data.TaggedError("HookFailure")<{
 interface Held<Done, Meta> {
   readonly state: State<Done, Meta>;
   readonly snapshot: Snapshot<Done, Meta>;
+  readonly works: ReadonlyMap<string, Work<Done>>;
 }
 
 type Listener<Done, Meta> = (snapshot: Snapshot<Done, Meta>) => void;
 
-interface Local<Done, Meta> {
-  readonly file: File;
-  readonly view: View<Done, Meta>;
-}
+type Send<Done> = Extract<Work<Done>, { readonly kind: "send" }>;
 
-interface Change<Done, Meta> {
-  readonly before: State<Done, Meta>;
-  readonly started: readonly Started<Done>[];
-  readonly stopped: readonly string[];
-  readonly dropped: readonly string[];
-  readonly released: readonly Local<Done, Meta>[];
-}
-
-interface Previewing {
-  readonly id: string;
-  readonly file: File;
-}
+type Commit<Done, Meta> = (
+  transition: Transition<Done, Meta>
+) => Effect.Effect<State<Done, Meta>>;
 
 const transformFailure = (file: File, cause: unknown) =>
   failure({
@@ -150,31 +142,34 @@ const inputFailure = (cause: unknown) =>
     `The input option of the uploader threw: ${messageOf(cause)}. Fix the input getter so it returns the input of the batch.`
   );
 
-const stoppedBy = <Done, Meta>(
-  before: State<Done, Meta>,
-  next: State<Done, Meta>
-) => {
-  const after = new Map(next.files.map(({ view }) => [view.id, view.status]));
-
-  return before.files.flatMap(({ view }) =>
-    (view.status === "preparing" || view.status === "uploading") &&
-    after.get(view.id) !== view.status
-      ? [view.id]
-      : []
-  );
-};
-
 const releasedBy = <Done, Meta>(
   before: State<Done, Meta>,
   next: State<Done, Meta>
 ) => {
   const after = new Map(next.files.map(({ view }) => [view.id, view.status]));
 
-  return localViews(before).filter(
-    ({ view }) =>
-      view.status !== "complete" &&
-      view.status !== "canceled" &&
-      (after.get(view.id) ?? "canceled") === "canceled"
+  return before.files.flatMap((tracked) =>
+    tracked.source.kind === "local" &&
+    tracked.view.status !== "complete" &&
+    tracked.view.status !== "canceled" &&
+    (after.get(tracked.view.id) ?? "canceled") === "canceled"
+      ? [{ file: tracked.source.file, tracked }]
+      : []
+  );
+};
+
+const completedBy = <Done, Meta>(
+  before: State<Done, Meta>,
+  next: State<Done, Meta>
+) => {
+  const sending = new Set(
+    before.files.flatMap(({ phase, view }) =>
+      phase.at === "sending" ? [view.id] : []
+    )
+  );
+
+  return next.files.flatMap(({ view }) =>
+    view.status === "complete" && sending.has(view.id) ? [view] : []
   );
 };
 
@@ -257,7 +252,10 @@ const outcomeOf = <Done, Meta>(
 const preparedOf = <Done, Meta>({
   file,
   view,
-}: Local<Done, Meta>): PreparedFile<Meta> => ({
+}: {
+  readonly file: File;
+  readonly view: View<Done, Meta>;
+}): PreparedFile<Meta> => ({
   file,
   id: view.id,
   meta: view.meta,
@@ -271,22 +269,24 @@ export const openStore = Effect.fnUntraced(function* openStore<
 >(options: StoreOptions<Done, Meta, Input>) {
   const { restrictions } = options.strategy;
   const listeners = new Set<Listener<Done, Meta>>();
-  const loaded = new Map<string, number>();
+  const loaded = new Map<number, number>();
   const start = initial<Done, Meta>();
+  const preview = options.preview ?? false;
 
   const accept = options.source?.accept ?? restrictions.accept;
 
   const sourceRules = restrictionsOf({ ...options.source, accept });
 
   const admission: Admission = {
-    bound: options.autoUpload,
     checks:
       options.transforms.length === 0
         ? [sourceRules, restrictions]
         : [sourceRules],
     maxFiles: restrictions.maxFiles,
     messages: options.messages,
-    status: options.transforms.length === 0 ? "idle" : "preparing",
+    previews: preview !== false,
+    sends: options.autoUpload,
+    transforms: options.transforms.length > 0,
   };
 
   const declared: Declared = {
@@ -298,6 +298,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
     state: start,
+    works: new Map(),
   });
 
   const retries = retrying(options.attempts);
@@ -312,12 +313,17 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const releaseAfter = (
     stopping: Effect.Effect<unknown>,
-    local: Local<Done, Meta>
+    {
+      file,
+      tracked,
+    }: { readonly file: File; readonly tracked: Tracked<Done, Meta> }
   ) =>
     FiberMap.run(
       releases,
-      local.view.id,
-      stopping.pipe(Effect.andThen(() => release(preparedOf(local)))),
+      tracked.view.id,
+      stopping.pipe(
+        Effect.andThen(() => release(preparedOf({ file, view: tracked.view })))
+      ),
       { onlyIfMissing: true }
     );
 
@@ -327,16 +333,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
       revoke(previewsOf(state));
 
-      for (const tracked of releasedBy(state, start)) {
-        yield* releaseAfter(Effect.void, tracked);
+      for (const local of releasedBy(state, start)) {
+        yield* releaseAfter(Effect.void, local);
       }
     })
   );
 
-  const jobs = yield* FiberMap.make<string>();
-  const tasks = yield* FiberSet.make();
-  const starts = yield* Queue.unbounded<Started<Done>>();
-  const previews = yield* Queue.unbounded<Previewing>();
+  const working = yield* FiberMap.make<string>();
+  const stopping = yield* FiberSet.make();
 
   let notified = current().snapshot;
 
@@ -361,7 +365,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const notify = Effect.sync(() => {
     if (notifying) {
-      return;
+      return false;
     }
 
     notifying = true;
@@ -381,161 +385,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
     }
 
     notifying = false;
+
+    return true;
   });
-
-  const commit = (
-    transition: (state: State<Done, Meta>, now: number) => State<Done, Meta>,
-    owner: string | null = null
-  ): Effect.Effect<State<Done, Meta>> =>
-    Effect.gen(function* commitTransition() {
-      const now = yield* Clock.currentTimeMillis;
-
-      const change = yield* SubscriptionRef.modify(
-        held,
-        (before): readonly [Change<Done, Meta>, Held<Done, Meta>] => {
-          const changed = transition(before.state, now);
-
-          if (changed === before.state) {
-            return [
-              {
-                before: before.state,
-                dropped: [],
-                released: [],
-                started: [],
-                stopped: [],
-              },
-              before,
-            ];
-          }
-
-          const [next, started] = pump(changed, options.concurrency, now);
-
-          return [
-            {
-              before: before.state,
-              dropped: droppedBy(before.state, next),
-              released: releasedBy(before.state, next),
-              started,
-              stopped: stoppedBy(before.state, next).filter(
-                (id) => id !== owner
-              ),
-            },
-            {
-              snapshot: sameView(next, before.state)
-                ? before.snapshot
-                : snapshotOf(next, before.snapshot, declared),
-              state: next,
-            },
-          ];
-        }
-      );
-
-      revoke(change.dropped);
-
-      for (const tracked of change.released) {
-        yield* releaseAfter(settled(jobs, tracked.view.id), tracked);
-      }
-
-      for (const id of change.stopped) {
-        yield* FiberSet.run(tasks, FiberMap.remove(jobs, id));
-      }
-
-      yield* Queue.offerAll(starts, change.started);
-      yield* notify;
-
-      return change.before;
-    }).pipe(Effect.uninterruptible);
-
-  const flushProgress = Effect.sleep("100 millis").pipe(
-    Effect.andThen(commit((state, now) => progressed(state, loaded, now))),
-    Effect.forever
-  );
-
-  const runPlan = ({ id, plan }: Started<Done>) =>
-    plan
-      .run((bytes) => {
-        loaded.set(id, Math.max(loaded.get(id) ?? 0, bytes));
-      })
-      .pipe(
-        Effect.result,
-        Effect.ensuring(
-          Effect.sync(() => {
-            loaded.delete(id);
-          })
-        )
-      );
-
-  const wakeWhenDue = (id: string) =>
-    Effect.gen(function* scheduleWake() {
-      const now = yield* Clock.currentTimeMillis;
-
-      const due =
-        current().state.files.find(
-          ({ view }) => view.id === id && view.status === "queued"
-        )?.due ?? 0;
-
-      if (due > 0) {
-        yield* FiberSet.run(
-          tasks,
-          Effect.sleep(Math.max(0, due - now)).pipe(
-            Effect.andThen(commit((state) => backedOff(state, id, due)))
-          )
-        );
-      }
-    });
-
-  const settle = (id: string, outcome: Result.Result<Done, UploadFailure>) =>
-    Result.match(outcome, {
-      onFailure: ({ error }) =>
-        commit(
-          (state, now) =>
-            fail(state, id, error, { attempts: options.attempts, now }),
-          id
-        ).pipe(Effect.andThen(wakeWhenDue(id))),
-      onSuccess: (done) =>
-        commit((state) => complete(state, id, done), id).pipe(
-          Effect.flatMap((before) =>
-            Effect.sync(() => {
-              const after = complete(before, id, done);
-
-              const view =
-                after === before
-                  ? undefined
-                  : after.files.find((tracked) => tracked.view.id === id)?.view;
-
-              if (view?.status === "complete") {
-                options.onFileComplete?.(view);
-              }
-            })
-          )
-        ),
-    });
-
-  const send = (started: Started<Done>) =>
-    Effect.suspend(() =>
-      current().state.files.some(
-        ({ plan, view }) =>
-          view.id === started.id &&
-          view.status === "uploading" &&
-          plan === started.plan
-      )
-        ? settled(releases, started.id).pipe(
-            Effect.andThen(runPlan(started)),
-            Effect.raceFirst(flushProgress),
-            Effect.flatMap((sent) => settle(started.id, sent))
-          )
-        : Effect.void
-    );
-
-  yield* FiberSet.run(
-    tasks,
-    Queue.take(starts).pipe(
-      Effect.flatMap((started) =>
-        FiberMap.run(jobs, started.id, send(started))
-      ),
-      Effect.forever
-    )
-  );
 
   const transformed = (source: File) =>
     Effect.gen(function* runTransforms() {
@@ -555,73 +407,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
       return file;
     });
 
-  const prepare = (id: string, source: File) =>
-    transformed(source).pipe(
-      Effect.matchEffect({
-        onFailure: ({ error }) =>
-          commit(
-            (state, now) =>
-              fail(state, id, error, { attempts: options.attempts, now }),
-            id
-          ),
-        onSuccess: (file) =>
-          commit(
-            (state) =>
-              prepared(state, restrictions, options.messages, id, file),
-            id
-          ),
-      })
-    );
-
-  const showPreview = (
-    { file, id }: Previewing,
-    preview: Exclude<PreviewOption, false>
-  ) =>
-    Effect.gen(function* showFilePreview() {
-      if (!current().state.files.some(({ view }) => view.id === id)) {
-        return;
-      }
-
-      const source = yield* previewOf(file, preview);
-
-      if (Option.isSome(source)) {
-        yield* Effect.sync(() => URL.createObjectURL(source.value)).pipe(
-          Effect.flatMap((url) =>
-            commit((state) => previewed(state, id, url)).pipe(
-              Effect.flatMap((before) =>
-                Effect.sync(() => {
-                  revoke(previewed(before, id, url) === before ? [url] : []);
-                })
-              )
-            )
-          ),
-          Effect.uninterruptible
-        );
-      }
-    });
-
-  const preview = options.preview ?? false;
-
-  if (preview !== false) {
-    yield* FiberSet.run(
-      tasks,
-      Queue.take(previews).pipe(
-        Effect.flatMap((previewing) => showPreview(previewing, preview)),
-        Effect.forever
-      )
-    );
-  }
-
-  const approved = (ids: ReadonlySet<string>, input: Input) => {
+  const approved = (files: readonly View<Done, Meta>[], input: Input) => {
     const hook = options.onBeforeUpload;
 
     if (hook === undefined) {
       return Effect.succeed(true);
     }
-
-    const files = current().snapshot.files.filter(
-      (view) => ids.has(view.id) && view.status === "queued"
-    );
 
     return Effect.tryPromise({
       catch: (cause) => new HookFailure({ cause }),
@@ -629,104 +420,262 @@ export const openStore = Effect.fnUntraced(function* openStore<
     }).pipe(
       Effect.map((verdict) => verdict !== false),
       Effect.catchTag("HookFailure", ({ cause }) =>
-        Effect.sync(() => {
-          queueMicrotask(() => {
-            throw cause;
-          });
-
-          return false;
-        })
+        Effect.sync(() => dropAndRethrow(cause))
       )
     );
   };
 
-  const authorize = (ids: ReadonlySet<string>, tries: Ref.Ref<number>) =>
-    Effect.gen(function* authorizeBatch() {
-      if (
-        !current().state.files.some(
-          ({ view }) => ids.has(view.id) && view.status === "queued"
+  const performing = (commit: Commit<Done, Meta>) => {
+    const flushProgress = Effect.sleep("100 millis").pipe(
+      Effect.andThen(commit((state, now) => progressed(state, loaded, now))),
+      Effect.forever
+    );
+
+    const send = ({ id, plan, run }: Send<Done>) =>
+      settled(releases, id).pipe(
+        Effect.andThen(
+          plan.run((bytes) => {
+            loaded.set(run, Math.max(loaded.get(run) ?? 0, bytes));
+          })
+        ),
+        Effect.result,
+        Effect.ensuring(
+          Effect.sync(() => {
+            loaded.delete(run);
+          })
+        ),
+        Effect.raceFirst(flushProgress),
+        Effect.flatMap((sent) =>
+          Result.match(sent, {
+            onFailure: ({ error }) =>
+              commit((state, now) =>
+                fail(state, run, error, { attempts: options.attempts, now })
+              ),
+            onSuccess: (done) => commit((state) => complete(state, run, done)),
+          })
         )
-      ) {
-        return;
-      }
-
-      const input = yield* readInput;
-
-      if (!(yield* approved(ids, input))) {
-        yield* commit((state) => unqueue(state, ids));
-      }
-
-      const sending = current().state.files.flatMap(({ plan, source, view }) =>
-        source.kind === "local" &&
-        ids.has(view.id) &&
-        view.status === "queued" &&
-        plan === null
-          ? [preparedOf({ file: source.file, view })]
-          : []
       );
 
-      if (sending.length > 0) {
-        const plans = yield* Ref.update(tries, (count) => count + 1).pipe(
-          Effect.andThen(options.strategy.prepare({ files: sending, input })),
-          Effect.retry(retries)
+    const showPreview = (
+      { file, id }: { readonly file: File; readonly id: string },
+      size: Exclude<PreviewOption, false>
+    ) =>
+      previewOf(file, size).pipe(
+        Effect.flatMap((source) =>
+          Effect.sync(() =>
+            Option.isSome(source) ? URL.createObjectURL(source.value) : null
+          ).pipe(
+            Effect.flatMap((url) =>
+              commit((state) => previewed(state, id, url)).pipe(
+                Effect.flatMap((after) =>
+                  Effect.sync(() => {
+                    revoke(
+                      url === null || previewsOf(after).has(url) ? [] : [url]
+                    );
+                  })
+                )
+              )
+            ),
+            Effect.uninterruptible
+          )
+        )
+      );
+
+    const authorize = (batch: number) => {
+      const members = () =>
+        current().state.files.filter(
+          ({ phase }) => phase.at === "authorizing" && phase.batch === batch
         );
 
-        yield* commit((state) => planned(state, plans));
+      return Ref.make(0).pipe(
+        Effect.flatMap((tries) =>
+          Effect.gen(function* authorizeBatch() {
+            const input = yield* readInput;
+
+            if (
+              !(yield* approved(
+                members().map(({ view }) => view),
+                input
+              ))
+            ) {
+              return yield* commit((state) => unqueue(state, batch));
+            }
+
+            const sending = members().flatMap(({ source, view }) =>
+              source.kind === "local"
+                ? [preparedOf({ file: source.file, view })]
+                : []
+            );
+
+            if (sending.length === 0) {
+              return current().state;
+            }
+
+            const plans = yield* Ref.update(tries, (count) => count + 1).pipe(
+              Effect.andThen(
+                options.strategy.prepare({ files: sending, input })
+              ),
+              Effect.retry(retries)
+            );
+
+            return yield* commit((state) => planned(state, batch, plans));
+          }).pipe(
+            Effect.catchTag("UploadFailure", ({ error }) =>
+              Ref.get(tries).pipe(
+                Effect.flatMap((attempts) =>
+                  commit((state) => refuseBatch(state, batch, error, attempts))
+                )
+              )
+            )
+          )
+        )
+      );
+    };
+
+    return (work: Work<Done>): Effect.Effect<unknown> => {
+      switch (work.kind) {
+        case "decide": {
+          return work.settle;
+        }
+
+        case "transform": {
+          return transformed(work.file).pipe(
+            Effect.matchEffect({
+              onFailure: ({ error }) =>
+                commit((state) => unprepared(state, work, error)),
+              onSuccess: (file) =>
+                commit((state) =>
+                  prepared(state, restrictions, options.messages, work, file)
+                ),
+            })
+          );
+        }
+
+        case "preview": {
+          return preview === false ? Effect.void : showPreview(work, preview);
+        }
+
+        case "authorize": {
+          return authorize(work.batch);
+        }
+
+        case "wake": {
+          return Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) => Effect.sleep(Math.max(0, work.due - now))),
+            Effect.andThen(
+              commit((state) => backedOff(state, work.id, work.due))
+            )
+          );
+        }
+
+        case "send": {
+          return send(work);
+        }
+
+        default: {
+          return absurd(work);
+        }
       }
-    }).pipe(
-      Effect.catchTag("UploadFailure", ({ error }) =>
-        Ref.get(tries).pipe(
-          Effect.flatMap((attempts) =>
-            commit((state) => refuseBatch(state, ids, error, attempts))
-          )
-        )
-      )
-    );
+    };
+  };
 
-  const batch = (ids: ReadonlySet<string>) =>
-    Ref.make(0).pipe(Effect.flatMap((tries) => authorize(ids, tries)));
+  const commit: Commit<Done, Meta> = (transition) =>
+    Effect.withFiber((committing) =>
+      Effect.gen(function* commitTransition() {
+        const now = yield* Clock.currentTimeMillis;
 
-  const waitFor = (ready: (now: Held<Done, Meta>) => boolean) =>
-    SubscriptionRef.changes(held).pipe(
-      Stream.filter(ready),
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
-      Effect.orDie
-    );
+        const [before, after] = yield* SubscriptionRef.modify(
+          held,
+          (
+            was
+          ): readonly [
+            readonly [Held<Done, Meta>, Held<Done, Meta>],
+            Held<Done, Meta>,
+          ] => {
+            const changed = transition(was.state, now);
 
-  const emptied = (ids: ReadonlySet<string>) =>
-    waitFor(
-      ({ snapshot: { files } }) =>
-        !files.some(
-          (view) =>
-            ids.has(view.id) &&
-            (view.status === "queued" || view.status === "idle")
-        )
-    );
+            if (changed === was.state) {
+              return [[was, was], was];
+            }
 
-  const startBatch = (ids: ReadonlySet<string>, from: readonly Status[]) =>
-    commit((state) => queue(state, ids, from)).pipe(
-      Effect.flatMap((before) => {
-        const moved = new Set(
-          before.files.flatMap((tracked) =>
-            movable(ids, from)(tracked) ? [tracked.view.id] : []
+            const state = pump(changed, options.concurrency, now);
+
+            const next = {
+              snapshot: sameView(state, was.state)
+                ? was.snapshot
+                : snapshotOf(state, was.snapshot, declared),
+              state,
+              works: worksOf(state),
+            };
+
+            return [[was, next], next];
+          }
+        );
+
+        if (after === before) {
+          return after.state;
+        }
+
+        revoke(droppedBy(before.state, after.state));
+
+        for (const local of releasedBy(before.state, after.state)) {
+          const sends = sendPrefix(local.tracked.view.id);
+
+          yield* releaseAfter(
+            Effect.all(
+              [...working].flatMap(([key, fiber]) =>
+                key.startsWith(sends) ? [Fiber.await(fiber)] : []
+              ),
+              { discard: true }
+            ),
+            local
+          );
+        }
+
+        for (const key of before.works.keys()) {
+          const fiber = after.works.has(key)
+            ? Option.none()
+            : FiberMap.getUnsafe(working, key);
+
+          if (Option.isSome(fiber) && fiber.value !== committing) {
+            yield* FiberSet.run(stopping, Fiber.interrupt(fiber.value));
+          }
+        }
+
+        for (const [key, work] of after.works) {
+          if (!before.works.has(key) && current().works.has(key)) {
+            yield* FiberMap.run(
+              working,
+              key,
+              Effect.suspend(() => performing(commit)(work)),
+              { startImmediately: false }
+            );
+          }
+        }
+
+        const outermost = yield* notify;
+
+        yield* Effect.sync(() => {
+          for (const view of completedBy(before.state, after.state)) {
+            options.onFileComplete?.(view);
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.suspend(() =>
+              outermost && dispatch(current().state) !== current().state
+                ? commit(dispatch)
+                : Effect.void
+            )
           )
         );
 
-        return FiberSet.run(
-          tasks,
-          moved.size === 0
-            ? Effect.void
-            : batch(moved).pipe(Effect.raceFirst(emptied(moved)), Effect.asVoid)
-        );
+        return after.state;
       })
-    );
+    ).pipe(Effect.uninterruptible);
 
   let adds = 0;
 
-  const undecided = new Map<number, AbortController>();
-
-  const decide = (file: File, signal: AbortSignal) => {
+  const decideOn = (file: File, signal: AbortSignal) => {
     const hook = options.onBeforeAdd;
 
     return hook === undefined
@@ -737,258 +686,116 @@ export const openStore = Effect.fnUntraced(function* openStore<
         );
   };
 
-  const admitFiles = (files: readonly Added<Done, Meta>[]) =>
-    Effect.all(
-      files.flatMap((added) =>
-        added.kind === "local"
-          ? [
-              randomKey.pipe(
-                Effect.map((key) => ({ ...added, id: `file-${key}` }))
-              ),
-            ]
-          : []
-      )
-    ).pipe(
-      Effect.flatMap((keyed) => {
-        const saved = files.flatMap((added) =>
-          added.kind === "saved" ? [added.view] : []
-        );
-
-        const [fresh, duplicates] = screen(
-          current().state,
-          keyed,
-          admission.maxFiles === 1
-        );
-
-        const number = adds;
-        const controller = new AbortController();
-
-        adds += 1;
-
-        const verdicts = fresh.map(({ file }) =>
-          decide(file, controller.signal)
-        );
-
-        const list = (returned: readonly (File | false)[]) =>
-          Effect.gen(function* listAdded() {
-            const [kept, late] = screen(
-              current().state,
-              fresh.flatMap((entry, index) => {
-                const chosen = chosenOf(entry.file, returned[index]);
-
-                return chosen === false ? [] : [{ ...entry, chosen }];
-              }),
-              admission.maxFiles === 1
-            );
-
-            const incoming = yield* Effect.sync(() =>
-              kept.map(
-                ({ chosen, id, picked, relativePath }): Incoming<Meta> => ({
-                  file: chosen,
-                  id,
-                  meta: options.metaOf(chosen),
-                  picked,
-                  relativePath,
-                })
-              )
-            );
-
-            const refused = [...duplicates, ...late];
-
-            const ids = new Set(incoming.map(({ id }) => id));
-            const added = new Set([...ids, ...saved.map(({ id }) => id)]);
-            let listed = false;
-
-            yield* commit((state) => {
-              const next = admit(state, admission, incoming, saved, refused);
-
-              listed =
-                next !== state &&
-                next.files.some(({ view }) => added.has(view.id));
-
-              return next;
-            });
-
-            if (admission.maxFiles === 1 && listed) {
-              for (const [earlier, pending] of undecided) {
-                if (earlier < number) {
-                  pending.abort();
-                }
-              }
-            }
-
-            return ids;
-          });
-
-        if (
-          verdicts.every(
-            (verdict): verdict is File | false => !Predicate.isPromise(verdict)
-          )
-        ) {
-          return list(verdicts).pipe(Effect.map(Effect.succeed));
-        }
-
-        undecided.set(number, controller);
-
-        return commit(awaitDecision).pipe(
-          Effect.as(
-            Effect.all(verdicts.map(awaited), {
-              concurrency: "unbounded",
-            }).pipe(
-              Effect.raceFirst(
-                aborted(controller.signal).pipe(Effect.as(null))
-              ),
-              Effect.flatMap((returned) =>
-                returned === null || controller.signal.aborted
-                  ? Effect.succeed(new Set<string>())
-                  : list(returned)
-              ),
-              Effect.onInterrupt(() =>
-                Effect.sync(() => {
-                  controller.abort();
-                })
-              ),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  undecided.delete(number);
-                }).pipe(Effect.andThen(commit(stopDeciding)))
-              )
-            )
-          )
-        );
-      })
-    );
-
-  const leftPreparing = (id: string) =>
-    waitFor(
-      ({ state }) =>
-        !state.files.some(
-          ({ view }) => view.id === id && view.status === "preparing"
-        )
-    );
-
-  const prepareAll = (ids: ReadonlySet<string>) =>
-    Effect.gen(function* prepareEach() {
-      for (const id of ids) {
-        const target = localViews(current().state).find(
-          ({ view }) => view.id === id && view.status === "preparing"
-        );
-
-        if (target !== undefined) {
-          yield* FiberMap.run(jobs, id, prepare(id, target.file), {
-            onlyIfMissing: true,
-          });
-          yield* leftPreparing(id);
-        }
-      }
-    });
-
-  const follow = (added: ReadonlySet<string>) =>
-    Effect.gen(function* followAdded() {
-      if (preview !== false) {
-        yield* Queue.offerAll(
-          previews,
-          localViews(current().state).flatMap(({ file, view }) =>
-            added.has(view.id) && file.type.startsWith("image/")
-              ? [{ file, id: view.id }]
-              : []
-          )
-        );
-      }
-
-      yield* prepareAll(added);
-
-      if (options.autoUpload) {
-        yield* startBatch(added, ["idle"]);
-      }
-    });
-
-  const queueWaiting = waitFor(
-    ({ state }) =>
-      state.deciding === 0 &&
-      !state.files.some(({ view }) => view.status === "preparing")
-  ).pipe(
-    Effect.andThen(() => {
-      const waiting = new Set(
-        current().snapshot.files.flatMap((view) =>
-          view.status === "idle" || view.status === "failed" ? [view.id] : []
+  const add = (files: readonly Added<Done, Meta>[]) =>
+    Effect.gen(function* addFiles() {
+      const keyed = yield* Effect.all(
+        files.flatMap((added) =>
+          added.kind === "local"
+            ? [
+                randomKey.pipe(
+                  Effect.map((key) => ({ ...added, id: `file-${key}` }))
+                ),
+              ]
+            : []
         )
       );
 
-      return waiting.size === 0
-        ? Effect.succeedNone
-        : startBatch(waiting, ["idle", "failed"]).pipe(Effect.map(Option.some));
-    })
+      const saved = files.flatMap((added) =>
+        added.kind === "saved" ? [added.view] : []
+      );
+
+      const replacing = admission.maxFiles === 1;
+      const [fresh, duplicates] = screen(current().state, keyed, replacing);
+      const number = adds;
+      const controller = new AbortController();
+
+      adds += 1;
+
+      const verdicts = fresh.map(({ file }) =>
+        decideOn(file, controller.signal)
+      );
+
+      const list = (returned: readonly (File | false)[]) =>
+        Effect.suspend(() => {
+          const [kept, late] = screen(
+            current().state,
+            fresh.flatMap((entry, index) => {
+              const chosen = chosenOf(entry.file, returned[index]);
+
+              return chosen === false ? [] : [{ ...entry, chosen }];
+            }),
+            replacing
+          );
+
+          const incoming = kept.map(
+            ({ chosen, id, picked, relativePath }): Incoming<Meta> => ({
+              file: chosen,
+              id,
+              meta: options.metaOf(chosen),
+              picked,
+              relativePath,
+            })
+          );
+
+          return commit((state) =>
+            admit(state, admission, {
+              add: number,
+              duplicates: [...duplicates, ...late],
+              incoming,
+              saved,
+            })
+          );
+        });
+
+      if (
+        verdicts.every(
+          (verdict): verdict is File | false => !Predicate.isPromise(verdict)
+        )
+      ) {
+        return yield* list(verdicts);
+      }
+
+      return yield* commit((state) =>
+        decide(state, {
+          add: number,
+          settle: Effect.all(verdicts.map(awaited), {
+            concurrency: "unbounded",
+          }).pipe(
+            Effect.flatMap(list),
+            Effect.ensuring(commit((later) => decided(later, number))),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                controller.abort();
+              })
+            )
+          ),
+        })
+      );
+    });
+
+  const upload = commit(requestUpload).pipe(
+    Effect.andThen(
+      SubscriptionRef.changes(held).pipe(
+        Stream.dropWhile(({ state }) => state.awaiting),
+        Stream.filter(
+          ({ snapshot }) =>
+            snapshot.status !== "uploading" && snapshot.status !== "paused"
+        ),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+        Effect.orDie
+      )
+    ),
+    Effect.map(({ snapshot }) => outcomeOf(snapshot))
   );
 
-  const upload = Effect.gen(function* uploadAll() {
-    const started = yield* Effect.acquireUseRelease(
-      commit(awaitUpload),
-      () => queueWaiting,
-      () => commit(stopAwaiting)
-    );
-
-    if (Option.isSome(started)) {
-      yield* Fiber.join(started.value);
-    }
-
-    const { snapshot } = yield* waitFor(
-      (now) =>
-        now.snapshot.status !== "uploading" && now.snapshot.status !== "paused"
-    );
-
-    return outcomeOf(snapshot);
-  });
-
-  const retryFailed = () =>
-    startBatch(
-      new Set(
-        current().snapshot.files.flatMap((view) =>
-          view.status === "failed" && view.error.retryable ? [view.id] : []
-        )
-      ),
-      ["failed"]
-    );
-
-  const retryFile = (id: string) => {
-    const ids = new Set([id]);
-
-    return commit((state) => reprepare(state, id)).pipe(
-      Effect.flatMap((before) =>
-        reprepare(before, id) === before
-          ? startBatch(ids, ["failed", "canceled"])
-          : prepareAll(ids).pipe(Effect.andThen(startBatch(ids, ["idle"])))
-      )
-    );
-  };
-
-  const retry = (id: string | undefined) =>
-    id === undefined ? retryFailed() : retryFile(id);
-
-  const resume = (id: string | undefined) =>
-    startBatch(
-      id === undefined
-        ? new Set(
-            current().snapshot.files.flatMap((view) =>
-              view.status === "paused" ? [view.id] : []
-            )
-          )
-        : new Set([id]),
-      ["paused"]
-    );
-
   return {
-    add: (files: readonly Added<Done, Meta>[]) =>
-      admitFiles(files).pipe(Effect.flatten, Effect.flatMap(follow)),
-    admit: admitFiles,
+    add,
     command: (transition: (state: State<Done, Meta>) => State<Done, Meta>) =>
       commit(transition),
     deliver,
-    follow,
     listeners,
     outcome: () => outcomeOf(current().snapshot),
-    resume,
-    retry,
     snapshot: () => current().snapshot,
     sources: () =>
       new Map(
@@ -1027,11 +834,7 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
   const uploader: Uploader<Done, Meta> = {
     add: (files) => {
       if (!destroyed) {
-        const listed = Effect.runSyncWith(services)(
-          store.admit(Array.from(files, addedOf))
-        );
-
-        run(listed.pipe(Effect.flatMap(store.follow)));
+        Effect.runSyncWith(services)(store.add(Array.from(files, addedOf)));
       }
     },
     cancel: (id) => {
@@ -1084,10 +887,14 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
       command(reset);
     },
     resume: (id) => {
-      run(store.resume(id));
+      command((state) =>
+        resume(state, id === undefined ? null : new Set([id]))
+      );
     },
     retry: (id) => {
-      run(store.retry(id));
+      command((state) =>
+        id === undefined ? retryFailed(state) : retry(state, id)
+      );
     },
     setMeta: (id, meta) => {
       command((state) => setMeta(state, id, meta));

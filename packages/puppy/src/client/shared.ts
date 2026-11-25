@@ -100,6 +100,22 @@ export function called<A, B>(
   );
 }
 
+type StringRecord = Readonly<Record<string, string>>;
+
+export const recordOption = <Context>(
+  given:
+    | StringRecord
+    | ((
+        context: NoInfer<Context> & { readonly signal: AbortSignal }
+      ) => StringRecord | Promise<StringRecord>)
+    | undefined,
+  context: Context,
+  problem: Problem
+): Effect.Effect<StringRecord, UploadFailure> =>
+  Predicate.isFunction(given)
+    ? called((signal) => given({ ...context, signal }), problem, stringRecord)
+    : Effect.succeed(given ?? {});
+
 const randomness = Crypto.make({
   digest: () =>
     Effect.die(new Error("puppy/client uses its Crypto only for random keys")),

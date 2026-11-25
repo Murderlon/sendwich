@@ -156,7 +156,7 @@ export interface UploadResult<Result, Meta> {
   readonly rejections: readonly Rejection[];
 }
 
-interface BatchOptions<Meta> {
+export interface BatchOptions<Meta> {
   readonly concurrency?: number;
   readonly retry?: { readonly attempts?: number };
   readonly meta?: (file: File) => Meta;
@@ -183,10 +183,7 @@ export type Transform = (
 
 export type PreviewOption = boolean | { readonly size: number };
 
-export type UploaderOptions<Result, Meta, Input> = InputField<
-  Input,
-  Input | (() => Input)
-> & {
+export interface UploaderFields<Result, Meta, Input> {
   readonly autoUpload?: boolean;
   readonly concurrency?: number;
   readonly retry?: { readonly attempts?: number };
@@ -208,7 +205,13 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
   }) => false | undefined | Promise<false | undefined>;
   readonly onFileComplete?: (file: CompletedFile<Result, Meta>) => void;
   readonly files?: readonly SavedFile<Result, Meta>[];
-};
+}
+
+export type UploaderOptions<Result, Meta, Input> = InputField<
+  Input,
+  Input | (() => Input)
+> &
+  UploaderFields<Result, Meta, Input>;
 
 export interface Uploader<Result, Meta> {
   readonly subscribe: (
