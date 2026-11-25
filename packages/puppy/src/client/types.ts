@@ -58,6 +58,11 @@ export interface UploadingFile<Meta> extends FileBase<Meta> {
   readonly progress: Progress;
 }
 
+export interface PausedFile<Meta> extends FileBase<Meta> {
+  readonly status: "paused";
+  readonly progress: Progress;
+}
+
 export interface CompletedFile<Result, Meta> extends FileBase<Meta> {
   readonly status: "complete";
   readonly result: Result;
@@ -114,6 +119,7 @@ export type UploadFile<Result, Meta> =
   | WaitingFile<Meta>
   | CanceledFile<Meta>
   | UploadingFile<Meta>
+  | PausedFile<Meta>
   | CompletedFile<Result, Meta>
   | FailedFile<Meta>;
 
@@ -128,7 +134,8 @@ export interface UploaderSnapshot<Result, Meta> {
   readonly maxFiles: number | null;
   readonly files: readonly UploadFile<Result, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly status: "idle" | "uploading" | "success" | "error";
+  readonly status: "idle" | "uploading" | "paused" | "success" | "error";
+  readonly resumable: boolean;
   readonly failed: readonly FailedFile<Meta>[];
   readonly progress: Progress;
 }
@@ -215,6 +222,8 @@ export interface Uploader<Result, Meta> {
   readonly remove: (id: string) => void;
   readonly retry: (id?: string) => void;
   readonly cancel: (id?: string) => void;
+  readonly pause: (id?: string) => void;
+  readonly resume: (id?: string) => void;
   readonly dismissRejection: (id?: string) => void;
   readonly upload: () => Promise<UploadResult<Result, Meta>>;
   readonly reset: () => void;

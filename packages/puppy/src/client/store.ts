@@ -45,6 +45,7 @@ import {
   initial,
   localViews,
   movable,
+  pause,
   planned,
   prepared,
   previewed,
@@ -288,7 +289,11 @@ export const openStore = Effect.fnUntraced(function* openStore<
     status: options.transforms.length === 0 ? "idle" : "preparing",
   };
 
-  const declared: Declared = { accept, maxFiles: restrictions.maxFiles };
+  const declared: Declared = {
+    accept,
+    maxFiles: restrictions.maxFiles,
+    resumable: options.strategy.resumable,
+  };
 
   const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
@@ -453,7 +458,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       })
       .pipe(
         Effect.result,
-        Effect.tap(() =>
+        Effect.ensuring(
           Effect.sync(() => {
             loaded.delete(id);
           })
@@ -928,7 +933,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
     }
 
     const { snapshot } = yield* waitFor(
-      (now) => now.snapshot.status !== "uploading"
+      (now) =>
+        now.snapshot.status !== "uploading" && now.snapshot.status !== "paused"
     );
 
     return outcomeOf(snapshot);
@@ -959,6 +965,18 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const retry = (id: string | undefined) =>
     id === undefined ? retryFailed() : retryFile(id);
 
+  const resume = (id: string | undefined) =>
+    startBatch(
+      id === undefined
+        ? new Set(
+            current().snapshot.files.flatMap((view) =>
+              view.status === "paused" ? [view.id] : []
+            )
+          )
+        : new Set([id]),
+      ["paused"]
+    );
+
   return {
     add: (files: readonly Added<Done, Meta>[]) =>
       admitFiles(files).pipe(Effect.flatten, Effect.flatMap(follow)),
@@ -969,6 +987,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     follow,
     listeners,
     outcome: () => outcomeOf(current().snapshot),
+    resume,
     retry,
     snapshot: () => current().snapshot,
     sources: () =>
@@ -1055,11 +1074,17 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
       command((state) => dismissRejection(state, id));
     },
     getSnapshot: store.snapshot,
+    pause: (id) => {
+      command((state) => pause(state, id === undefined ? null : new Set([id])));
+    },
     remove: (id) => {
       command((state) => remove(state, id));
     },
     reset: () => {
       command(reset);
+    },
+    resume: (id) => {
+      run(store.resume(id));
     },
     retry: (id) => {
       run(store.retry(id));

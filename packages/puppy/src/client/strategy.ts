@@ -24,6 +24,7 @@ export interface Batch<Meta, Input> {
 
 export interface Strategy<Done, Meta, Input> {
   readonly restrictions: Restrictions;
+  readonly resumable: boolean;
   readonly prepare: (
     batch: Batch<Meta, Input>
   ) => Effect.Effect<ReadonlyMap<string, Plan<Done>>, UploadFailure>;

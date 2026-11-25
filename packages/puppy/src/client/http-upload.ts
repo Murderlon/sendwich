@@ -358,6 +358,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
         Effect.map((plans) => new Map(plans))
       ),
     restrictions: restrictionsOf(parsed),
+    resumable: false,
   };
 
   return looseHandle({

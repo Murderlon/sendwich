@@ -30,12 +30,20 @@ type Command =
         | "reset"
         | "cancelAll"
         | "retryAll"
+        | "pauseAll"
+        | "resumeAll"
         | "dismissAll";
       readonly via: Via;
     }
   | { readonly kind: "elapse" }
   | {
-      readonly kind: "cancel" | "retry" | "remove" | "dismiss";
+      readonly kind:
+        | "cancel"
+        | "retry"
+        | "pause"
+        | "resume"
+        | "remove"
+        | "dismiss";
       readonly pick: number;
       readonly via: Via;
     }
@@ -244,6 +252,7 @@ const active: ReadonlySet<Status> = new Set([
   "preparing",
   "queued",
   "uploading",
+  "paused",
 ]);
 
 const statusOf = ({ files, pending, waiting }: Model) => {
@@ -262,6 +271,10 @@ const statusOf = ({ files, pending, waiting }: Model) => {
   }
 
   const statuses = live.map(({ status }) => status);
+
+  if (statuses.includes("paused")) {
+    return "paused";
+  }
 
   if (
     statuses.length === 0 ||
@@ -626,6 +639,7 @@ const restored = (
 const counted: ReadonlySet<Status> = new Set([
   "queued",
   "uploading",
+  "paused",
   "complete",
 ]);
 
@@ -672,6 +686,7 @@ const view = (snapshot: Snapshot) => ({
     name: rejection.file.name,
     reason: rejection.reason,
   })),
+  resumable: snapshot.resumable,
   status: snapshot.status,
 });
 
@@ -686,6 +701,7 @@ const expected = (model: Model) => ({
     status: file.status,
   })),
   rejections: model.rejections,
+  resumable: false,
   status: statusOf(model),
 });
 
@@ -737,6 +753,19 @@ const retried = (model: Model, target: ModelFile | undefined): Model => {
     : model;
 };
 
+const paused = (file: ModelFile): ModelFile =>
+  file.status === "queued" || file.status === "uploading"
+    ? { ...file, due: 0, retrying: false, status: "paused", tries: 0 }
+    : file;
+
+const resumed = (model: Model, files: readonly (ModelFile | undefined)[]) =>
+  startBatch(
+    model,
+    new Set(
+      files.flatMap((file) => (file?.status === "paused" ? [file.name] : []))
+    )
+  );
+
 const retriedAll = (model: Model): Model => {
   let next = model;
 
@@ -749,9 +778,79 @@ const retriedAll = (model: Model): Model => {
   return next;
 };
 
+type Event = Extract<
+  Command,
+  {
+    readonly kind:
+      | "elapse"
+      | "transformed"
+      | "decide"
+      | "network"
+      | "server"
+      | "succeed";
+  }
+>;
+
+const eventKinds: ReadonlySet<Command["kind"]> = new Set([
+  "elapse",
+  "transformed",
+  "decide",
+  "network",
+  "server",
+  "succeed",
+]);
+
+const isEvent = (command: Command): command is Event =>
+  eventKinds.has(command.kind);
+
+const happened = (
+  model: Model,
+  event: Event,
+  step: Step,
+  sequence: Sequence
+): Model => {
+  const sending = step.request?.name;
+
+  switch (event.kind) {
+    case "elapse": {
+      return elapsed(model, 5000);
+    }
+
+    case "transformed": {
+      return transformed(model, step.preparing);
+    }
+
+    case "decide": {
+      return decided(model, step.opened, event.keep, sequence);
+    }
+
+    case "network": {
+      return failed(model, sending, "network");
+    }
+
+    case "server": {
+      return failed(model, sending, codeOf(event.status));
+    }
+
+    case "succeed": {
+      return change(model, sending, (file) => ({
+        ...file,
+        status: "complete",
+      }));
+    }
+
+    default: {
+      return absurd(event);
+    }
+  }
+};
+
 const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
   const target = model.files[step.target];
-  const sending = step.request?.name;
+
+  if (isEvent(step.command)) {
+    return happened(model, step.command, step, sequence);
+  }
 
   switch (step.command.kind) {
     case "add": {
@@ -778,10 +877,6 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
       return { ...model, files: model.files.map(stopped) };
     }
 
-    case "elapse": {
-      return elapsed(model, 5000);
-    }
-
     case "remove": {
       return {
         ...model,
@@ -795,6 +890,22 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
 
     case "retryAll": {
       return retriedAll(model);
+    }
+
+    case "pause": {
+      return change(model, target?.name, paused);
+    }
+
+    case "pauseAll": {
+      return { ...model, files: model.files.map(paused) };
+    }
+
+    case "resume": {
+      return resumed(model, [target]);
+    }
+
+    case "resumeAll": {
+      return resumed(model, model.files);
     }
 
     case "dismiss": {
@@ -811,31 +922,55 @@ const nextModel = (model: Model, step: Step, sequence: Sequence): Model => {
       return { ...model, rejections: [] };
     }
 
+    default: {
+      return absurd(step.command);
+    }
+  }
+};
+
+const answer = (
+  command: Event,
+  { deciding, preparing, request }: Step
+): Effect.Effect<unknown> => {
+  switch (command.kind) {
+    case "elapse": {
+      return advance(5000).pipe(Effect.andThen(settle));
+    }
+
     case "transformed": {
-      return transformed(model, step.preparing);
+      return Effect.sync(() => {
+        preparing?.release();
+      });
     }
 
     case "decide": {
-      return decided(model, step.opened, step.command.keep, sequence);
+      return Effect.sync(() => {
+        deciding?.decide(command.keep);
+      });
     }
 
     case "network": {
-      return failed(model, sending, "network");
-    }
-
-    case "server": {
-      return failed(model, sending, codeOf(step.command.status));
+      return Effect.sync(() => {
+        request?.drop();
+      });
     }
 
     case "succeed": {
-      return change(model, sending, (file) => ({
-        ...file,
-        status: "complete",
-      }));
+      return Effect.sync(() => {
+        request?.respond(200, { name: request.name });
+      });
+    }
+
+    case "server": {
+      return Effect.sync(() => {
+        request?.respond(command.status, {
+          message: `The endpoint answered ${command.status}.`,
+        });
+      });
     }
 
     default: {
-      return absurd(step.command);
+      return absurd(command);
     }
   }
 };
@@ -850,8 +985,12 @@ const drive = (
   { perform, upload, uploader }: Harness,
   step: Step
 ): Effect.Effect<unknown> => {
-  const { added: files, command, request, target } = step;
+  const { added: files, command, target } = step;
   const id = uploader.getSnapshot().files[target]?.id ?? "";
+
+  if (isEvent(command)) {
+    return answer(command, step);
+  }
 
   switch (command.kind) {
     case "add": {
@@ -906,6 +1045,30 @@ const drive = (
       });
     }
 
+    case "pause": {
+      return perform(command.via, () => {
+        uploader.pause(id);
+      });
+    }
+
+    case "pauseAll": {
+      return perform(command.via, () => {
+        uploader.pause();
+      });
+    }
+
+    case "resume": {
+      return perform(command.via, () => {
+        uploader.resume(id);
+      });
+    }
+
+    case "resumeAll": {
+      return perform(command.via, () => {
+        uploader.resume();
+      });
+    }
+
     case "dismiss": {
       return perform(command.via, () => {
         const { rejections } = uploader.getSnapshot();
@@ -919,42 +1082,6 @@ const drive = (
     case "dismissAll": {
       return perform(command.via, () => {
         uploader.dismissRejection();
-      });
-    }
-
-    case "elapse": {
-      return advance(5000).pipe(Effect.andThen(settle));
-    }
-
-    case "transformed": {
-      return Effect.sync(() => {
-        step.preparing?.release();
-      });
-    }
-
-    case "decide": {
-      return Effect.sync(() => {
-        step.deciding?.decide(command.keep);
-      });
-    }
-
-    case "network": {
-      return Effect.sync(() => {
-        request?.drop();
-      });
-    }
-
-    case "succeed": {
-      return Effect.sync(() => {
-        request?.respond(200, { name: request.name });
-      });
-    }
-
-    case "server": {
-      return Effect.sync(() => {
-        request?.respond(command.status, {
-          message: `The endpoint answered ${command.status}.`,
-        });
       });
     }
 
@@ -1136,8 +1263,12 @@ const runSequence = (sequence: Sequence) =>
         `${label}: saved files take no share of the progress total`
       ).toBe(progressTotal(model));
       expect(
-        statusOf(model) === "uploading" || model.waiting ? 0 : unsettled,
-        `${label}: upload() settles once nothing is uploading`
+        statusOf(model) === "uploading" ||
+          statusOf(model) === "paused" ||
+          model.waiting
+          ? 0
+          : unsettled,
+        `${label}: upload() settles once nothing is uploading or paused`
       ).toBe(0);
     }
 
@@ -1152,7 +1283,9 @@ const runSequence = (sequence: Sequence) =>
         uploader
           .getSnapshot()
           .files.filter(({ status }) =>
-            ["idle", "preparing", "queued", "uploading"].includes(status)
+            ["idle", "preparing", "queued", "uploading", "paused"].includes(
+              status
+            )
           ),
         seen,
       ],
@@ -1199,6 +1332,8 @@ const command: fc.Arbitrary<Command> = fc.oneof(
         "reset" as const,
         "cancelAll" as const,
         "retryAll" as const,
+        "pauseAll" as const,
+        "resumeAll" as const,
         "dismissAll" as const
       ),
       via,
@@ -1214,6 +1349,8 @@ const command: fc.Arbitrary<Command> = fc.oneof(
       kind: fc.constantFrom(
         "cancel" as const,
         "retry" as const,
+        "pause" as const,
+        "resume" as const,
         "remove" as const,
         "dismiss" as const
       ),
@@ -1517,6 +1654,39 @@ const examples: [Sequence][] = [
   [
     {
       commands: [
+        ...uploading,
+        { kind: "pause", pick: 0, via: "direct" },
+        { kind: "resume", pick: 0, via: "listener" },
+        { kind: "succeed", pick: 0 },
+        { kind: "succeed", pick: 0 },
+        { kind: "succeed", pick: 0 },
+      ],
+      hooks: false,
+      maxFiles: 4,
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
+        ...uploading,
+        { kind: "network", pick: 0 },
+        { kind: "pause", pick: 0, via: "direct" },
+        { kind: "elapse" },
+        { kind: "upload", via: "direct" },
+        { kind: "retryAll", via: "direct" },
+        { kind: "pauseAll", via: "listener" },
+        { kind: "resumeAll", via: "direct" },
+        { kind: "cancel", pick: 1, via: "direct" },
+      ],
+      hooks: false,
+      maxFiles: 4,
+      transform: false,
+    },
+  ],
+  [
+    {
+      commands: [
         { files: ["ok"], kind: "add" },
         { files: ["ok"], kind: "add" },
         { kind: "upload", via: "direct" },
@@ -1554,7 +1724,7 @@ const examples: [Sequence][] = [
 
 describe("generated uploader model", () => {
   it.live(
-    "matches the pure model when commands land at quiet points, while a transform runs, while a file waits out its backoff without its slot, and from inside a listener",
+    "matches the pure model when commands land at quiet points, while a transform runs, while a file waits out its backoff or sits paused without its slot, and from inside a listener",
     () =>
       Effect.gen(function* generated() {
         yield* fakeTime;

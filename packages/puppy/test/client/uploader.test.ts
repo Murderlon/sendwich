@@ -1496,6 +1496,7 @@ describe("httpUpload(...).uploader", () => {
               total: 0,
             },
             rejections: [],
+            resumable: false,
             status: "idle",
           },
           first,
@@ -1531,6 +1532,80 @@ describe("httpUpload(...).uploader", () => {
           3,
         ]);
       })
+  );
+
+  it.live(
+    "pauses a file at its last progress with its request aborted, and sends it again from byte 0 on resume, since httpUpload cannot resume",
+    () =>
+      Effect.gen(function* pauseAndResume() {
+        const backend = receiver(() => "hold");
+        const uploader = httpUpload({ url: endpoint }).uploader();
+
+        uploader.add([pngFile("a.png")]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+        const done = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => backend.sent.length === 1);
+        backend.sent[0]?.progress(6);
+        yield* until(uploader, ({ progress }) => progress.loaded === 6);
+        uploader.pause(id);
+
+        const pausedAt = uploader.getSnapshot();
+
+        uploader.resume(id);
+        yield* poll(() => backend.sent.length === 2);
+        backend.sent[1]?.progress(3);
+        yield* until(uploader, ({ progress }) => progress.loaded === 3);
+        backend.sent[1]?.respond(200, { name: "a.png" });
+
+        const { completed } = yield* Fiber.join(done);
+
+        expect({
+          completed: named(completed),
+          log: backend.log(),
+          paused: {
+            files: pausedAt.files,
+            progress: pausedAt.progress,
+            resumable: pausedAt.resumable,
+            status: pausedAt.status,
+          },
+        }).toStrictEqual({
+          completed: [{ name: "a.png", status: "complete" }],
+          log: ["POST a.png aborted", "POST a.png 200"],
+          paused: {
+            files: [
+              {
+                id,
+                meta: {},
+                name: "a.png",
+                preview: null,
+                progress: {
+                  bytesPerSecond: 0,
+                  eta: null,
+                  loaded: 6,
+                  percent: 50,
+                  total: 12,
+                },
+                relativePath: null,
+                size: 12,
+                status: "paused",
+                type: "image/png",
+              },
+            ],
+            progress: {
+              bytesPerSecond: 0,
+              eta: null,
+              loaded: 6,
+              percent: 50,
+              total: 12,
+            },
+            resumable: false,
+            status: "paused",
+          },
+        });
+      }),
+    5000
   );
 
   it.effect.each(["cancel", "remove", "reset"] as const)(
