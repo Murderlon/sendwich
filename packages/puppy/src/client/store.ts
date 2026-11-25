@@ -215,8 +215,8 @@ const chosenOf = (file: File, verdict: File | false | undefined) => {
     return false;
   }
 
-  if (verdict instanceof Blob) {
-    return asFile(file, verdict);
+  if (verdict instanceof File) {
+    return verdict;
   }
 
   return dropAndRethrow(

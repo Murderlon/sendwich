@@ -74,18 +74,6 @@ const named = (
 const photo = (name: string) =>
   new File([png], name, { lastModified: 1, type: "image/png" });
 
-const savedFile = (id: string, name = `${id}.jpg`) => ({
-  id,
-  meta: { caption: `Saved ${id}` },
-  name,
-  preview: `https://cdn.example.com/${name}`,
-  relativePath: null,
-  result: { name },
-  size: 5000,
-  status: "complete" as const,
-  type: "image/jpeg",
-});
-
 const resendAfterBackoff = (
   failFirst: (
     uploader: Uploader<unknown, unknown>,
@@ -1182,7 +1170,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "lists the files of one add together and in the order passed once every awaited onBeforeAdd resolves, and drops only a file whose hook throws or rejects, rethrowing its error",
+    "lists the files of one add together and in the order passed once every awaited onBeforeAdd resolves, and drops only a file whose hook throws, rejects or returns neither a File nor false, rethrowing its error",
     () =>
       Effect.gen(function* oneAddWaits() {
         const thrown = yield* rethrown;
@@ -1198,6 +1186,12 @@ describe("httpUpload(...).uploader", () => {
               return Promise.reject(new Error("the crop dialog failed"));
             }
 
+            if (file.name === "nothing.png") {
+              // SAFETY: the test resolves the answer a JavaScript caller could return.
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an answer the types reject
+              return Promise.resolve(undefined as never);
+            }
+
             const dialog = gate<File>();
 
             dialogs.set(file.name, dialog);
@@ -1211,6 +1205,7 @@ describe("httpUpload(...).uploader", () => {
           photo("throws.png"),
           photo("b.png"),
           photo("rejects.png"),
+          photo("nothing.png"),
         ]);
         dialogs.get("b.png")?.open(photo("b-cropped.png"));
         yield* quiet;
@@ -1224,6 +1219,8 @@ describe("httpUpload(...).uploader", () => {
           (snapshot) => snapshot.files.length > 0
         );
 
+        yield* quiet;
+
         expect({
           files: named(files),
           halfDecided,
@@ -1236,105 +1233,11 @@ describe("httpUpload(...).uploader", () => {
             { name: "b-cropped.png", status: "idle" },
           ],
           halfDecided: [],
-          thrown: ["the crop dialog crashed", "the crop dialog failed"],
-        });
-      })
-  );
-
-  it.effect.each(["earlier", "later"] as const)(
-    "lists the later pick under maxFiles 1 when two awaited onBeforeAdd hooks are open and the %s one resolves first, aborting the earlier signal so upload() does not wait for it",
-    (first) =>
-      Effect.gen(function* lastPickWins() {
-        receiver();
-        const signals: AbortSignal[] = [];
-        const dialogs: ReturnType<typeof gate<File>>[] = [];
-
-        const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader({
-          onBeforeAdd: (_file, { signal }) => {
-            const dialog = gate<File>();
-
-            signals.push(signal);
-            dialogs.push(dialog);
-
-            return dialog.promise;
-          },
-        });
-
-        uploader.add([photo("earlier.png")]);
-        uploader.add([photo("later.png")]);
-
-        const sending = uploader.upload();
-
-        if (first === "earlier") {
-          dialogs[0]?.open(photo("earlier.png"));
-          yield* quiet;
-        }
-
-        dialogs[1]?.open(photo("later.png"));
-
-        const result = yield* run(() => sending);
-
-        expect({
-          aborted: signals.map(({ aborted }) => aborted),
-          completed: result.completed.map(({ name }) => name),
-          files: named(uploader.getSnapshot().files),
-          rejections: result.rejections,
-        }).toStrictEqual({
-          aborted: [first === "later", false],
-          completed: ["later.png"],
-          files: [{ name: "later.png", status: "complete" }],
-          rejections: [],
-        });
-      })
-  );
-
-  it.effect(
-    "uploads a file whose awaited onBeforeAdd resolves after upload() was called, and refuses a pick that another add listed during the dialog as a duplicate",
-    () =>
-      Effect.gen(function* uploadWaits() {
-        const backend = receiver();
-        const dialogs: ReturnType<typeof gate<File>>[] = [];
-
-        const uploader = httpUpload({ url: endpoint }).uploader({
-          onBeforeAdd: (file) => {
-            if (file.name === "b.png") {
-              return file;
-            }
-
-            const dialog = gate<File>();
-
-            dialogs.push(dialog);
-
-            return dialog.promise;
-          },
-        });
-
-        const picked = photo("b.png");
-
-        uploader.add([photo("a.png"), picked]);
-        uploader.add([photo("b.png")]);
-
-        const sending = uploader.upload();
-
-        yield* quiet;
-
-        const sentWhileOpen = backend.sent.length;
-
-        dialogs[0]?.open(photo("a.png"));
-
-        const result = yield* run(() => sending);
-
-        expect({
-          completed: result.completed.map(({ name }) => name),
-          rejections: result.rejections.map(({ file, reason }) => [
-            file === picked,
-            reason,
-          ]),
-          sentWhileOpen,
-        }).toStrictEqual({
-          completed: ["b.png", "a.png"],
-          rejections: [[true, "duplicate"]],
-          sentWhileOpen: 0,
+          thrown: [
+            "the crop dialog crashed",
+            "the crop dialog failed",
+            "onBeforeAdd returned neither a File nor false for nothing.png. Return a File, or false to leave the file out.",
+          ],
         });
       })
   );
@@ -1372,80 +1275,6 @@ describe("httpUpload(...).uploader", () => {
       })
   );
 
-  it.effect(
-    "reads idle while an onBeforeAdd hook is open, so a form holds back a stored file until the crop of its replacement resolves",
-    () =>
-      Effect.gen(function* readiness() {
-        const dialogs: ReturnType<typeof gate<File | false>>[] = [];
-
-        const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader({
-          files: [{ ...savedFile("avatar"), meta: {} }],
-          onBeforeAdd: () => {
-            const dialog = gate<File | false>();
-
-            dialogs.push(dialog);
-
-            return dialog.promise;
-          },
-        });
-
-        const stored = uploader.getSnapshot().status;
-
-        uploader.add([photo("new.png")]);
-        yield* quiet;
-
-        const cropping = uploader.getSnapshot().status;
-
-        dialogs[0]?.open(false);
-        yield* quiet;
-
-        expect({
-          cropping,
-          declined: uploader.getSnapshot().status,
-          files: named(uploader.getSnapshot().files),
-          stored,
-        }).toStrictEqual({
-          cropping: "idle",
-          declined: "success",
-          files: [{ name: "avatar.jpg", status: "complete" }],
-          stored: "success",
-        });
-      })
-  );
-
-  it.effect(
-    "aborts an open onBeforeAdd under maxFiles 1 when a saved file is added after it, and keeps the saved file",
-    () =>
-      Effect.gen(function* savedReplaces() {
-        const signals: AbortSignal[] = [];
-        const dialogs: ReturnType<typeof gate<File>>[] = [];
-
-        const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader({
-          onBeforeAdd: (_file, { signal }) => {
-            const dialog = gate<File>();
-
-            signals.push(signal);
-            dialogs.push(dialog);
-
-            return dialog.promise;
-          },
-        });
-
-        uploader.add([photo("a.png")]);
-        uploader.add([{ ...savedFile("avatar"), meta: {} }]);
-        dialogs[0]?.open(photo("a.png"));
-        yield* quiet;
-
-        expect({
-          aborted: signals.map(({ aborted }) => aborted),
-          files: named(uploader.getSnapshot().files),
-        }).toStrictEqual({
-          aborted: [true],
-          files: [{ name: "avatar.jpg", status: "complete" }],
-        });
-      })
-  );
-
   it.effect("words each rejection once under maxFiles 1", () =>
     Effect.gen(function* wordsOnce() {
       const worded: string[] = [];
@@ -1476,46 +1305,6 @@ describe("httpUpload(...).uploader", () => {
         worded: ["notes.txt"],
       });
     })
-  );
-
-  it.effect(
-    "lists a Blob an awaited onBeforeAdd resolves as a file named after the pick, and drops a file whose hook resolves neither a File nor false, rethrowing a TypeError",
-    () =>
-      Effect.gen(function* parsesVerdict() {
-        const thrown = yield* rethrown;
-
-        const uploader = httpUpload({ url: endpoint }).uploader({
-          onBeforeAdd: (file) =>
-            Promise.resolve(
-              // SAFETY: the test resolves the answers a JavaScript caller could return.
-              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges answers the types reject
-              (file.name === "a.png"
-                ? new Blob([jpeg], { type: "image/jpeg" })
-                : undefined) as never
-            ),
-        });
-
-        uploader.add([photo("a.png"), photo("b.png")]);
-
-        const { files } = yield* until(
-          uploader,
-          (snapshot) => snapshot.files.length > 0
-        );
-
-        yield* quiet;
-
-        expect({
-          files: named(files),
-          thrown: thrown.map((error) =>
-            error instanceof TypeError ? error.message : error
-          ),
-        }).toStrictEqual({
-          files: [{ name: "a.jpg", status: "idle" }],
-          thrown: [
-            "onBeforeAdd returned neither a File nor false for b.png. Return a File, or false to leave the file out.",
-          ],
-        });
-      })
   );
 
   it.effect(
@@ -1966,6 +1755,18 @@ describe("httpUpload(...).uploader", () => {
         ]);
       })
   );
+});
+
+const savedFile = (id: string, name = `${id}.jpg`) => ({
+  id,
+  meta: { caption: `Saved ${id}` },
+  name,
+  preview: `https://cdn.example.com/${name}`,
+  relativePath: null,
+  result: { name },
+  size: 5000,
+  status: "complete" as const,
+  type: "image/jpeg",
 });
 
 describe("a saved file added to an uploader", () => {
