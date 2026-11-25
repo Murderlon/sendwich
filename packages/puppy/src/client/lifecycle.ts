@@ -550,6 +550,17 @@ export const decide = <Done, Meta>(
   deciding: [...state.deciding, pending],
 });
 
+export const decided = <Done, Meta>(
+  state: State<Done, Meta>,
+  add: number
+): State<Done, Meta> =>
+  state.deciding.some((pending) => pending.add === add)
+    ? {
+        ...state,
+        deciding: state.deciding.filter((pending) => pending.add !== add),
+      }
+    : state;
+
 export const prepared = <Done, Meta>(
   state: State<Done, Meta>,
   restrictions: Restrictions,
@@ -709,7 +720,7 @@ const progressOf = (loaded: number, total: number, elapsed: number) =>
     elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0
   );
 
-export const sendKey = (run: number) => `send:${run}`;
+export const sendPrefix = (id: string) => `send:${id}:`;
 
 const sentWithGroup = <Done, Meta>(
   state: State<Done, Meta>
@@ -738,7 +749,7 @@ const sentOnRequest = <Done, Meta>(
     ? state
     : { ...batched(state, among(null, ["idle", "failed"])), awaiting: false };
 
-const pump = <Done, Meta>(
+export const pump = <Done, Meta>(
   state: State<Done, Meta>,
   concurrency: number,
   now: number
@@ -774,12 +785,9 @@ const pump = <Done, Meta>(
     : { ...next, issued: state.issued + starting.size };
 };
 
-export const advance = <Done, Meta>(
-  state: State<Done, Meta>,
-  concurrency: number,
-  now: number
-): State<Done, Meta> =>
-  pump(sentOnRequest(sentWithGroup(state)), concurrency, now);
+export const dispatch = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => sentOnRequest(sentWithGroup(state));
 
 export const progressed = <Done, Meta>(
   state: State<Done, Meta>,
@@ -1008,7 +1016,7 @@ export const worksOf = <Done, Meta>(
     }
 
     if (phase.at === "sending") {
-      works.set(sendKey(phase.run), {
+      works.set(`${sendPrefix(id)}${phase.run}`, {
         id,
         kind: "send",
         plan: phase.plan,

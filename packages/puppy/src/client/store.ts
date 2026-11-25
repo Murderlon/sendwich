@@ -34,7 +34,8 @@ import {
   abandon,
   addedOf,
   admit,
-  advance,
+  decided,
+  dispatch,
   asFile,
   backedOff,
   cancel,
@@ -50,6 +51,7 @@ import {
   previewed,
   previewsOf,
   progressed,
+  pump,
   refuseBatch,
   remove,
   requestUpload,
@@ -59,7 +61,7 @@ import {
   retryFailed,
   sameView,
   screen,
-  sendKey,
+  sendPrefix,
   setMeta,
   snapshotOf,
   unprepared,
@@ -363,7 +365,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const notify = Effect.sync(() => {
     if (notifying) {
-      return;
+      return false;
     }
 
     notifying = true;
@@ -383,6 +385,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
     }
 
     notifying = false;
+
+    return true;
   });
 
   const transformed = (source: File) =>
@@ -594,7 +598,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
               return [[was, was], was];
             }
 
-            const state = advance(changed, options.concurrency, now);
+            const state = pump(changed, options.concurrency, now);
 
             const next = {
               snapshot: sameView(state, was.state)
@@ -615,12 +619,15 @@ export const openStore = Effect.fnUntraced(function* openStore<
         revoke(droppedBy(before.state, after.state));
 
         for (const local of releasedBy(before.state, after.state)) {
-          const { phase } = local.tracked;
+          const sends = sendPrefix(local.tracked.view.id);
 
           yield* releaseAfter(
-            phase.at === "sending"
-              ? settled(working, sendKey(phase.run))
-              : Effect.void,
+            Effect.all(
+              [...working].flatMap(([key, fiber]) =>
+                key.startsWith(sends) ? [Fiber.await(fiber)] : []
+              ),
+              { discard: true }
+            ),
             local
           );
         }
@@ -636,7 +643,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
         }
 
         for (const [key, work] of after.works) {
-          if (!before.works.has(key)) {
+          if (!before.works.has(key) && current().works.has(key)) {
             yield* FiberMap.run(
               working,
               key,
@@ -646,10 +653,14 @@ export const openStore = Effect.fnUntraced(function* openStore<
           }
         }
 
-        yield* notify;
+        const outermost = yield* notify;
 
         for (const view of completedBy(before.state, after.state)) {
           options.onFileComplete?.(view);
+        }
+
+        if (outermost && dispatch(current().state) !== current().state) {
+          yield* commit(dispatch);
         }
 
         return after.state;
@@ -745,6 +756,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
             concurrency: "unbounded",
           }).pipe(
             Effect.flatMap(list),
+            Effect.ensuring(commit((later) => decided(later, number))),
             Effect.onInterrupt(() =>
               Effect.sync(() => {
                 controller.abort();
