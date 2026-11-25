@@ -12,8 +12,6 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { restrictionsOf } from "#protocol";
 
@@ -295,14 +293,16 @@ export const openStore = Effect.fnUntraced(function* openStore<
     resumable: options.strategy.resumable,
   };
 
-  const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
+  const held = yield* Ref.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
     state: start,
   });
 
+  const waiters = new Set<(now: Held<Done, Meta>) => void>();
+
   const retries = retrying(options.attempts);
 
-  const current = () => SubscriptionRef.getUnsafe(held);
+  const current = () => Ref.getUnsafe(held);
 
   const { release = () => Effect.void } = options.strategy;
 
@@ -390,7 +390,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     Effect.gen(function* commitTransition() {
       const now = yield* Clock.currentTimeMillis;
 
-      const change = yield* SubscriptionRef.modify(
+      const change = yield* Ref.modify(
         held,
         (before): readonly [Change<Done, Meta>, Held<Done, Meta>] => {
           const changed = transition(before.state, now);
@@ -429,6 +429,12 @@ export const openStore = Effect.fnUntraced(function* openStore<
           ];
         }
       );
+
+      const after = current();
+
+      for (const wake of waiters) {
+        wake(after);
+      }
 
       revoke(change.dropped);
 
@@ -687,12 +693,21 @@ export const openStore = Effect.fnUntraced(function* openStore<
     Ref.make(0).pipe(Effect.flatMap((tries) => authorize(ids, tries)));
 
   const waitFor = (ready: (now: Held<Done, Meta>) => boolean) =>
-    SubscriptionRef.changes(held).pipe(
-      Stream.filter(ready),
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
-      Effect.orDie
-    );
+    Effect.callback<Held<Done, Meta>>((resume) => {
+      const wake = (now: Held<Done, Meta>) => {
+        if (ready(now)) {
+          waiters.delete(wake);
+          resume(Effect.succeed(now));
+        }
+      };
+
+      waiters.add(wake);
+      wake(current());
+
+      return Effect.sync(() => {
+        waiters.delete(wake);
+      });
+    });
 
   const emptied = (ids: ReadonlySet<string>) =>
     waitFor(
