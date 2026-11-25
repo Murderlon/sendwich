@@ -574,7 +574,11 @@ const refusals = [
     "a complete S3 holds another object for",
     s3Stub(
       new Response(null, {
-        headers: { "content-length": "11", "content-type": "image/png" },
+        headers: {
+          "content-length": "11",
+          "content-type": "image/png",
+          etag: '"another"',
+        },
       })
     ).pipe(
       Effect.andThen(grantOf(confirming)),
@@ -804,7 +808,11 @@ const verifyRefusals = [
     "a token S3 holds another object for",
     s3Stub(
       new Response(null, {
-        headers: { "content-length": "11", "content-type": "image/png" },
+        headers: {
+          "content-length": "11",
+          "content-type": "image/png",
+          etag: '"another"',
+        },
       })
     ).pipe(Effect.andThen(refusedVerifying(grantOf(route())))),
   ],

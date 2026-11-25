@@ -120,12 +120,14 @@ describe("s3Upload with endpoint", () => {
           )
         ).toStrictEqual([
           {
+            etag: '"stored"',
             key: "avatars/user-1/a.txt",
             meta: undefined,
             size: 4,
             type: "text/plain",
           },
           {
+            etag: '"stored"',
             key: "avatars/user-1/b.txt",
             meta: undefined,
             size: 4,

@@ -90,6 +90,7 @@ export interface StoredObject {
   readonly key: string;
   readonly size: number;
   readonly type: string;
+  readonly etag: string;
 }
 
 export interface VerifiedUpload<Meta = undefined> extends StoredObject {

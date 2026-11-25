@@ -144,6 +144,7 @@ describe("verify", () => {
       readonly key: string;
       readonly size: number;
       readonly type: string;
+      readonly etag: string;
       readonly meta: undefined;
     }>();
   });

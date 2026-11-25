@@ -62,7 +62,7 @@ export const storedUpload = Effect.fnUntraced(function* storedUpload(
     );
   }
 
-  const { length, type } = stored.value;
+  const { etag, length, type } = stored.value;
 
   if (length !== String(grant.size) || type !== grant.type) {
     return yield* unverified(
@@ -72,6 +72,7 @@ export const storedUpload = Effect.fnUntraced(function* storedUpload(
   }
 
   return {
+    etag,
     key: grant.key,
     size: grant.size,
     type: grant.type,

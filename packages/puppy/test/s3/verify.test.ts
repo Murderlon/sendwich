@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { s3Upload } from "puppy/client";
 import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
 
 import { run } from "../client/fixtures.js";
+import { sign } from "./backend.js";
 
 const minio = "http://localhost:9002/puppy";
 
@@ -62,15 +64,59 @@ const uploaded = (file: File, multipart = false) =>
     })
   );
 
-const fetched = (url: string) =>
+const fetched = (url: string, headers: Record<string, string> = {}) =>
   Effect.promise(() =>
     // @effect-diagnostics-next-line globalFetchInEffect:off -- this integration test reads the object back from MinIO through the platform fetch
-    platformFetch(url).then((response) =>
+    platformFetch(url, { headers }).then((response) =>
       response.arrayBuffer().then((body) => ({
         size: body.byteLength,
         status: response.status,
         type: response.headers.get("content-type"),
       }))
+    )
+  );
+
+const signedPut = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    headers: Schema.Record(Schema.String, Schema.String),
+    url: Schema.String,
+  })
+);
+
+const putAgain = (token: string, body: string) =>
+  Effect.gen(function* putWithGrant() {
+    const put = yield* Effect.promise(() =>
+      route(
+        new Request(app, {
+          body: JSON.stringify({
+            grant: token,
+            operation: "putObject",
+            type: "sign",
+          }),
+          method: "POST",
+        })
+      ).then((response) => response.json())
+    ).pipe(Effect.flatMap(signedPut), Effect.orDie);
+
+    return yield* Effect.promise(() =>
+      // @effect-diagnostics-next-line globalFetchInEffect:off -- this integration test stores bytes in MinIO through the platform fetch, as the browser would
+      platformFetch(put.url, {
+        body,
+        headers: put.headers,
+        method: "PUT",
+      }).then((response) => response.status)
+    );
+  });
+
+const etagAt = (key: string) =>
+  sign("HEAD", key).pipe(
+    Effect.flatMap((url) =>
+      Effect.promise(() =>
+        // @effect-diagnostics-next-line globalFetchInEffect:off -- this integration test reads the ETag MinIO answers through the platform fetch
+        platformFetch(url, { method: "HEAD" }).then((response) =>
+          response.headers.get("etag")
+        )
+      )
     )
   );
 
@@ -98,6 +144,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
               route.verify(result?.token ?? "", { owner: "user-1" })
             )
           ).toStrictEqual({
+            etag: yield* etagAt(`verified/${name}`),
             key: `verified/${name}`,
             meta: undefined,
             size,
@@ -113,6 +160,51 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
             403,
             { size, status: 200, type: "text/plain" },
           ]);
+        }),
+      30_000
+    );
+
+    it.live(
+      "gives verify an ETag that changes when the grant stores other bytes of the same size and type, and holds when it stores the same bytes, so a read pinned with If-Match answers 412 after the swap",
+      () =>
+        Effect.gen(function* swapped() {
+          mount();
+
+          const original = "abcdefghijklmnopqrstuvw";
+
+          const [result] = yield* uploaded(
+            new File([original], "swapped.txt", { type: "text/plain" })
+          );
+
+          const token = result?.token ?? "";
+
+          const verifiedEtag = Effect.promise(() =>
+            route.verify(token, { owner: "user-1" })
+          ).pipe(Effect.map(({ etag }) => etag));
+
+          const first = yield* verifiedEtag;
+
+          const swapStatus = yield* putAgain(
+            token,
+            "z".repeat(original.length)
+          );
+
+          const afterSwap = yield* verifiedEtag;
+
+          const pinned = yield* fetched(
+            yield* Effect.promise(() => route.url("verified/swapped.txt")),
+            { "if-match": first }
+          );
+
+          const restoreStatus = yield* putAgain(token, original);
+          const afterRestore = yield* verifiedEtag;
+
+          expect([swapStatus, restoreStatus, pinned.status]).toStrictEqual([
+            200, 200, 412,
+          ]);
+          expect(first).toMatch(/^".+"$/u);
+          expect(afterSwap).not.toBe(first);
+          expect(afterRestore).toBe(first);
         }),
       30_000
     );
