@@ -8,7 +8,6 @@ export default defineConfig({
     ".agent_sources/**",
     "**/dist/**",
     "node_modules/**",
-    "research/**",
     "tools/oxlint/anti-slop/**",
   ],
   jsPlugins: [
