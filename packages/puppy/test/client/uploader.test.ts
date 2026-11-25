@@ -249,6 +249,72 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "resolves upload() with the completed file when a listener resets the uploader as it reports success",
+    () =>
+      Effect.gen(function* resetOnSuccess() {
+        receiver();
+
+        const uploader = gallery().uploader();
+
+        uploader.subscribe(({ status }) => {
+          if (status === "success") {
+            uploader.reset();
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const result = yield* run(uploader.upload);
+
+        expect([
+          result.completed.map(({ name, result: answer }) => [name, answer]),
+          uploader.getSnapshot().files,
+        ]).toStrictEqual([[["a.png", { name: "a.png" }]], []]);
+      })
+  );
+
+  it.effect(
+    "sends nothing for a file a listener cancels as it is queued, when another listener sets its meta as its transform finishes",
+    () =>
+      Effect.gen(function* cancelQueuedAfterTransform() {
+        const backend = receiver();
+        const transformed = gate<File>();
+        let captioned = false;
+
+        const uploader = gallery().uploader({
+          transform: () => transformed.promise,
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file?.status === "idle" && !captioned) {
+            captioned = true;
+            uploader.setMeta(file.id, { caption: "Beach" });
+          }
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file?.status === "queued") {
+            uploader.cancel(file.id);
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const uploading = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* quiet;
+        transformed.open(pngFile("a.png"));
+
+        const result = yield* Fiber.join(uploading);
+
+        expect([
+          result.canceled.map(({ name }) => name),
+          backend.sent,
+        ]).toStrictEqual([["a.png"], []]);
+      })
+  );
+
+  it.effect(
     "sends a failed file again on upload(), so fixing the meta and pressing Upload retries it, and leaves a file the transform failed alone",
     () =>
       Effect.gen(function* uploadFailedAgain() {
