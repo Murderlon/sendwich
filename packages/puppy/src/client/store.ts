@@ -655,13 +655,19 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
         const outermost = yield* notify;
 
-        for (const view of completedBy(before.state, after.state)) {
-          options.onFileComplete?.(view);
-        }
-
-        if (outermost && dispatch(current().state) !== current().state) {
-          yield* commit(dispatch);
-        }
+        yield* Effect.sync(() => {
+          for (const view of completedBy(before.state, after.state)) {
+            options.onFileComplete?.(view);
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.suspend(() =>
+              outermost && dispatch(current().state) !== current().state
+                ? commit(dispatch)
+                : Effect.void
+            )
+          )
+        );
 
         return after.state;
       })

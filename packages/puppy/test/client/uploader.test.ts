@@ -2163,6 +2163,38 @@ describe("a saved file added to an uploader", () => {
       })
   );
 
+  it.effect(
+    "sends a file a listener adds and uploads as another completes, also when onFileComplete throws",
+    () =>
+      Effect.gen(function* uploadFromCompletion() {
+        const backend = receiver();
+        const uploads: Promise<unknown>[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onFileComplete: () => {
+            throw new Error("the completion hook broke");
+          },
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (uploads.length === 1 && file?.status === "complete") {
+            uploader.add([pngFile("second.png")]);
+            uploads.push(uploader.upload());
+          }
+        });
+        uploader.add([pngFile("first.png")]);
+        uploads.push(uploader.upload());
+
+        yield* poll(() => uploads.length === 2);
+        yield* run(() => Promise.all(uploads));
+
+        expect(backend.log()).toStrictEqual([
+          "POST first.png 200",
+          "POST second.png 200",
+        ]);
+      })
+  );
+
   it.effect("uploads a File that carries a status property of its own", () =>
     Effect.gen(function* taggedFile() {
       const backend = receiver();
