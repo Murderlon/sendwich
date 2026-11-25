@@ -41,7 +41,7 @@ A complete file's `result` is what the backend answered: the parsed JSON body, t
 
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Each entry of the three lists carries `file`, the `File` you passed, or the `file` of a `{ file, relativePath }`, so a script can match each result to its input. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
-A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. With `maxFiles: 1` an accepted pick replaces the listed file, so picking the same file again, for example after it failed, replaces it, and only a match within the same call counts. A pick that is refused leaves the listed file in place. The check runs before `onBeforeAdd` and any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
+A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. With `maxFiles: 1` an accepted pick replaces the listed file, so picking the same file again, for example after it failed, replaces it, and only a match within the same call counts. A pick that is refused leaves the listed file in place. The check runs before `onBeforeAdd`, again when the hook resolves, and before any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
 
 `maxSize` is a byte count, such as `8000000`, or a size such as `"8MB"`, `"1.5GiB"` or `"512KiB"`. A size is a number in plain digits, then one of `B`, `KB`, `MB`, `GB`, `KiB`, `MiB` and `GiB` with no space between. Its decimal part may start with at most two zeros, and it must come to a whole number of bytes. `"8 MB"` fails to typecheck, and so does a size built in a template such as `` `${n}MB` ``, so pass a computed size as a byte count, such as `n * 1_000_000`. A `type/*` wildcard in `accept` never matches a type browsers run script in, so `image/*` refuses an SVG. [What the route enforces](#what-the-route-enforces) lists those types. `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
 
@@ -395,13 +395,24 @@ With `paste: true`, the zone adds files pasted inside it: after a click in the z
 
 `transform` runs on each added file before it uploads, as `resizeImage` does above. The handle's `accept` and `maxSize` check the file the transform returns. To check the picked file before its transform runs, pass `source: { accept, maxSize }` to the uploader, such as `source: { accept: ["image/*"], maxSize: "40MB" }`. A picked file that breaks `source` gets a `type` or `size` rejection and is never decoded. The file picker offers `source.accept` when it is set. Without `source.accept`, the picked file must match the handle's `accept`, so set `source.accept` when the transform changes the format. A handle with `accept: ["image/webp"]` and a transform to WebP refuses every PNG until `source.accept` takes it. Without a transform, a file must pass both `source` and the handle's restrictions.
 
+`onBeforeAdd` decides whether a picked file enters the list, and as which file. Use it for a step that waits for the person, such as a crop dialog. It may return a promise. The file enters the list once the promise resolves, as the file the hook returned, and its preview is made from that file. When the hook resolves `false`, for example because the person canceled the crop, the file never enters the list. Use `transform` for work on a file that is already listed and needs no answer, such as `resizeImage`. A transform that throws fails its file.
+
+```ts
+const uploader = avatar.uploader({
+  preview: true,
+  onBeforeAdd: (file, { signal }) => openCropDialog(file, { signal }),
+});
+```
+
+Here `openCropDialog` is your own dialog. It resolves the cropped `File`, or `false` when the person cancels. One `add()` waits for every hook it called, then lists its files together, in the order they were passed. With `autoUpload`, they upload as one batch. `upload()` waits for open hooks, so a file whose dialog is open when `upload()` is called uploads with that batch. The `signal` aborts when the uploader is destroyed, and with `maxFiles: 1` when a later pick replaces the file. Close the dialog then: the uploader has stopped waiting for it. A hook that throws or rejects drops its file, and its error is rethrown, the way a listener's error is. The duplicate check runs again when the hook resolves, so a file picked again while its dialog was open gets a `duplicate` rejection.
+
 Each file in `uploader.files` has a `status`: `idle`, `preparing`, `queued`, `uploading`, `paused`, `complete`, `failed` or `canceled`. A complete file carries the `result`, as described under each uploader. A paused file keeps the `progress` its upload reached. An uploading file's `progress.percent` counts the bytes sent, so it can read 100 while the backend is still answering.
 
 The uploader has a `status` of its own: `idle`, `uploading`, `paused`, `success` or `error`. Canceled files do not count, and the first rule that matches wins:
 
 - `uploading`: a file is queued or uploading, or a preparing or idle file will upload once its batch starts. Such a file will upload with `autoUpload`, after `retry(id)`, or while an `upload()` call waits for it.
 - `paused`: a file is paused.
-- `idle`: a file waits for `upload()`, including a preparing file that nothing will upload yet and a file whose batch `onBeforeUpload` refused, or no file is left.
+- `idle`: a file waits for `upload()`, including a preparing file that nothing will upload yet and a file whose batch `onBeforeUpload` refused, an `onBeforeAdd` hook that has not resolved, or no file is left.
 - `error`: a file failed. `uploader.failed` lists the failed files.
 - `success`: every file left is stored.
 

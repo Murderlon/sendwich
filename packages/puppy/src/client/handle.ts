@@ -7,7 +7,7 @@ import { acceptList, sizeBytes } from "#protocol";
 import type { Size } from "#protocol/types";
 
 import { abandon, addedOf } from "./lifecycle.js";
-import { atLeastOne } from "./shared.js";
+import { aborted, atLeastOne } from "./shared.js";
 import type { StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
 import type { Strategy } from "./strategy.js";
@@ -44,7 +44,10 @@ interface UploaderSettings<Done, Meta, Input> {
     readonly maxSize?: Size;
   };
   readonly meta?: (file: File) => Meta;
-  readonly onBeforeAdd?: (file: File) => File | false;
+  readonly onBeforeAdd?: (
+    file: File,
+    options: { readonly signal: AbortSignal }
+  ) => File | false | Promise<File | false>;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<Done, Meta>[];
     readonly input: Input;
@@ -125,23 +128,6 @@ const progressReporter = (onProgress: (progress: Progress) => void) => {
     }
   };
 };
-
-const aborted = (signal: AbortSignal) =>
-  Effect.callback<AbortSignal>((resume) => {
-    const abort = () => {
-      resume(Effect.succeed(signal));
-    };
-
-    signal.addEventListener("abort", abort, { once: true });
-
-    if (signal.aborted) {
-      abort();
-    }
-
-    return Effect.sync(() => {
-      signal.removeEventListener("abort", abort);
-    });
-  });
 
 export const looseHandle = <Done, Meta, Input>({
   attempts: defaultAttempts,

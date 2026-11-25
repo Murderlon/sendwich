@@ -197,7 +197,10 @@ export type UploaderOptions<Result, Meta, Input> = InputField<
     readonly maxSize?: Size;
   };
   readonly meta?: (file: File) => Meta;
-  readonly onBeforeAdd?: (file: File) => File | false;
+  readonly onBeforeAdd?: (
+    file: File,
+    options: { readonly signal: AbortSignal }
+  ) => File | false | Promise<File | false>;
   readonly onBeforeUpload?: (batch: {
     readonly files: readonly UploadFile<Result, Meta>[];
     readonly input: Input;
