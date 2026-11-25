@@ -4,7 +4,8 @@ import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { tusUpload } from "puppy/client";
-import { inject } from "vitest";
+import type { NoMeta, TusResult, UploadFile } from "puppy/client";
+import { inject, vi } from "vitest";
 
 import { run, until } from "../client/fixtures.js";
 
@@ -29,7 +30,7 @@ const refusedDetail: unknown = expect.stringContaining(
 
 const tinyFile = () => new File(["x"], "x.txt");
 
-const endpointFor = (mode: "flaky" | "forbidden" | "ok" | "stall") =>
+const endpointFor = (mode: "flaky" | "forbidden" | "ok" | "pause" | "stall") =>
   Random.nextInt.pipe(
     Effect.map((scope) => `${inject("tusEndpoint")}/${scope}/${mode}/`)
   );
@@ -55,6 +56,42 @@ const completedAt = (endpoint: string, urls: readonly string[]) => {
   expect(urls).toHaveLength(1);
   expect(urls.every((url) => url.startsWith(endpoint))).toBe(true);
 };
+
+const digits = () =>
+  new File(["0123456789"], "digits.txt", { lastModified: 1_700_000_000_000 });
+
+const stalledAtFive = (endpoint: string) =>
+  seenWhen(endpoint, ({ uploads }) =>
+    uploads.some(({ offsets }) => offsets.length === 2)
+  );
+
+const abortedAt = (endpoint: string) =>
+  seenWhen(endpoint, ({ uploads }) => uploads.every(({ aborted }) => aborted));
+
+const resumedOnce = (endpoint: string, url: string | undefined) => ({
+  posts: 1,
+  uploads: [
+    {
+      aborted: true,
+      authorization: null,
+      length: 10,
+      metadata: { filename: "digits.txt" },
+      offsets: [0, 5, 5],
+      received: "0123456789",
+      url: url ?? `no url at ${endpoint}`,
+    },
+  ],
+});
+
+const storedKeys = (endpoint: string) =>
+  Object.keys(localStorage).filter(
+    (key) => key.startsWith("tus::") && key.includes(endpoint)
+  );
+
+const urlsOf = (files: readonly UploadFile<TusResult, NoMeta>[]) =>
+  files.flatMap((file) =>
+    file.status === "complete" ? [file.result.url] : []
+  );
 
 describe("tusUpload in Chromium against a tus server", () => {
   it.live(
@@ -289,6 +326,126 @@ describe("tusUpload in Chromium against a tus server", () => {
       })
   );
 
+  it.live(
+    "pauses a file mid-upload, frees the PATCH, and resumes with a PATCH at the offset the server holds",
+    () =>
+      Effect.gen(function* pauseAndResume() {
+        const endpoint = yield* endpointFor("pause");
+        const uploader = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            uploader.destroy();
+          })
+        );
+
+        uploader.add([digits()]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+        const outcome = uploader.upload();
+
+        yield* stalledAtFive(endpoint);
+        uploader.pause(id);
+
+        const { files, resumable, status } = uploader.getSnapshot();
+
+        yield* abortedAt(endpoint);
+        uploader.resume(id);
+
+        const { completed, failed } = yield* Effect.promise(() => outcome);
+
+        expect({
+          completed: completed.map(({ name }) => name),
+          failed,
+          paused: [files.map((file) => file.status), status, resumable],
+        }).toStrictEqual({
+          completed: ["digits.txt"],
+          failed: [],
+          paused: [["paused"], "paused", true],
+        });
+        expect(yield* seenAt(endpoint)).toStrictEqual(
+          resumedOnce(endpoint, completed[0]?.result.url)
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "resumes a canceled file at the server's offset when it is retried, since cancel keeps the partial upload",
+    () =>
+      Effect.gen(function* cancelThenRetry() {
+        const endpoint = yield* endpointFor("pause");
+        const uploader = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            uploader.destroy();
+          })
+        );
+
+        uploader.add([digits()]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+        const outcome = uploader.upload();
+
+        yield* stalledAtFive(endpoint);
+        uploader.cancel(id);
+
+        const { canceled } = yield* Effect.promise(() => outcome);
+
+        yield* abortedAt(endpoint);
+        uploader.retry(id);
+
+        const { files } = yield* until(uploader, (snapshot) =>
+          snapshot.files.every((file) => file.status === "complete")
+        );
+
+        expect(canceled.map(({ name }) => name)).toStrictEqual(["digits.txt"]);
+        expect(yield* seenAt(endpoint)).toStrictEqual(
+          resumedOnce(endpoint, urlsOf(files)[0])
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "resumes after a reload from the upload localStorage kept for the same file, and drops that entry once the upload succeeds",
+    () =>
+      Effect.gen(function* resumeAfterReload() {
+        const endpoint = yield* endpointFor("pause");
+        const before = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        before.add([digits()]);
+
+        const gone = before.upload();
+
+        yield* stalledAtFive(endpoint);
+        before.destroy();
+        yield* Effect.promise(() => gone);
+        yield* abortedAt(endpoint);
+
+        const kept = storedKeys(endpoint);
+        const after = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            after.destroy();
+          })
+        );
+
+        after.add([digits()]);
+
+        const { completed } = yield* Effect.promise(() => after.upload());
+
+        expect({
+          completed: completed.map(({ name }) => name),
+          kept: kept.length,
+          left: storedKeys(endpoint),
+        }).toStrictEqual({ completed: ["digits.txt"], kept: 1, left: [] });
+        expect(yield* seenAt(endpoint)).toStrictEqual(
+          resumedOnce(endpoint, completed[0]?.result.url)
+        );
+      }).pipe(Effect.scoped)
+  );
+
   it.live("aborts the in-flight PATCH when the file is canceled", () =>
     Effect.gen(function* cancelUpload() {
       const endpoint = yield* endpointFor("stall");
@@ -328,5 +485,89 @@ describe("tusUpload in Chromium against a tus server", () => {
         failed,
       }).toStrictEqual({ canceled: ["stuck.txt"], completed: [], failed: [] });
     }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "starts a new upload for a different file with the name, type, size and modified time of a stored one, so the bytes never mix",
+    () =>
+      Effect.gen(function* refuseLookalike() {
+        const endpoint = yield* endpointFor("pause");
+        const before = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        before.add([digits()]);
+
+        const gone = before.upload();
+
+        yield* stalledAtFive(endpoint);
+        before.destroy();
+        yield* Effect.promise(() => gone);
+        yield* abortedAt(endpoint);
+
+        const after = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            after.destroy();
+          })
+        );
+
+        after.add([
+          new File(["9876543210"], "digits.txt", {
+            lastModified: digits().lastModified,
+          }),
+        ]);
+
+        const { completed } = yield* Effect.promise(() => after.upload());
+        const { posts, uploads } = yield* seenAt(endpoint);
+
+        expect({
+          completed: completed.map(({ name }) => name),
+          posts,
+          received: uploads.map(({ received }) => received),
+        }).toStrictEqual({
+          completed: ["digits.txt"],
+          posts: 2,
+          received: ["01234", "9876543210"],
+        });
+      }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "uploads the file when localStorage refuses to store its upload url",
+    () =>
+      Effect.gen(function* storageFull() {
+        const endpoint = yield* endpointFor("ok");
+
+        const setItem = vi
+          .spyOn(Storage.prototype, "setItem")
+          .mockImplementation(() => {
+            throw new DOMException("The quota is full.", "QuotaExceededError");
+          });
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            setItem.mockRestore();
+          })
+        );
+
+        const { completed, failed } = yield* run(
+          tusUpload({ chunkSize: 5, endpoint }).upload,
+          [digits()]
+        );
+
+        const { posts, uploads } = yield* seenAt(endpoint);
+
+        expect({
+          completed: completed.map(({ name }) => name),
+          failed,
+          posts,
+          received: uploads.map(({ received }) => received),
+        }).toStrictEqual({
+          completed: ["digits.txt"],
+          failed: [],
+          posts: 1,
+          received: ["0123456789"],
+        });
+      }).pipe(Effect.scoped)
   );
 });

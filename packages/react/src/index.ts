@@ -71,11 +71,17 @@ const lazyUploader = <Result, Meta, Options extends readonly unknown[]>(
       live().dismissRejection(id);
     },
     getSnapshot: () => (uploader ?? build()).getSnapshot(),
+    pause: (id) => {
+      live().pause(id);
+    },
     remove: (id) => {
       live().remove(id);
     },
     reset: () => {
       live().reset();
+    },
+    resume: (id) => {
+      live().resume(id);
     },
     retry: (id) => {
       live().retry(id);

@@ -1,12 +1,13 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import { DetailedError, Upload } from "tus-js-client";
+import { DetailedError, Upload, defaultOptions } from "tus-js-client";
+import type { UrlStorage } from "tus-js-client";
 
 import { restrictionsOf } from "#protocol";
 
@@ -20,7 +21,6 @@ import {
   headerRecord,
   hook,
   jsonOf,
-  perFile,
   requestFields,
   restrictionFields,
   stringRecord,
@@ -36,13 +36,6 @@ import type {
 } from "./types.js";
 
 type Context<Meta, Input> = Omit<TusUploadContext<Meta, Input>, "signal">;
-
-type Metadata = Readonly<Record<string, string>>;
-
-interface Created {
-  readonly url: string;
-  readonly metadata: Metadata;
-}
 
 const tusHeaders = new Set([
   "content-type",
@@ -95,6 +88,40 @@ const unresolved = (endpoint: string) => () =>
   serverFailure(
     `puppy/client cannot resolve the endpoint "${endpoint}" of tusUpload. Pass an absolute url such as "https://tus.example.com/files/".`
   );
+
+const sampledBytes = 65_536;
+
+const hex = (digest: ArrayBuffer) =>
+  Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+
+const contentOf = (file: File) =>
+  Effect.tryPromise(() =>
+    new Blob([
+      file.slice(0, sampledBytes),
+      file.slice(Math.max(sampledBytes, file.size - sampledBytes)),
+    ]).arrayBuffer()
+  ).pipe(
+    Effect.flatMap((bytes) =>
+      Effect.tryPromise(() => crypto.subtle.digest("SHA-256", bytes))
+    ),
+    Effect.map(hex),
+    Effect.option
+  );
+
+const bestEffort = (storage: UrlStorage): UrlStorage => ({
+  addUpload: (fingerprint, upload) =>
+    Effect.runPromise(
+      Effect.tryPromise(() => storage.addUpload(fingerprint, upload)).pipe(
+        Effect.orElseSucceed(() => "")
+      )
+    ),
+  findAllUploads: () => storage.findAllUploads(),
+  findUploadsByFingerprint: (fingerprint) =>
+    storage.findUploadsByFingerprint(fingerprint),
+  removeUpload: (key) => storage.removeUpload(key),
+});
 
 const retriedStatuses = new Set([409, 423, 429]);
 
@@ -214,7 +241,6 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
   );
 
   const { headers, metadata } = options;
-  const created = perFile<Ref.Ref<Option.Option<Created>>>();
 
   const headersFor = (context: Context<Meta, Input>) =>
     (Predicate.isFunction(headers)
@@ -275,66 +301,72 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
 
             const place = placeOf(endpoint);
 
-            const held = yield* created.get(
-              prepared,
-              Ref.make(Option.none<Created>())
-            );
-
             const sent = yield* headersFor(context);
             const described = yield* metadataOnce;
+            const done = yield* Deferred.make<TusResult, UploadFailure>();
 
-            const resumeFrom = (yield* Ref.get(held)).pipe(
-              Option.filter((before) =>
-                Equal.equals(before.metadata, described)
-              ),
-              Option.map(({ url }) => url),
-              Option.getOrNull
+            const content = yield* contentOf(file);
+
+            const fingerprint = JSON.stringify([
+              "puppy",
+              endpoint.href,
+              file.name,
+              file.type,
+              file.size,
+              file.lastModified,
+              relativePath,
+              Option.getOrNull(content),
+            ]);
+
+            const upload = new Upload(file, {
+              chunkSize: parsed.chunkSize ?? Number.POSITIVE_INFINITY,
+              endpoint: endpoint.href,
+              fingerprint: () => Promise.resolve(fingerprint),
+              headers: sent,
+              metadata: described,
+              onError: (error) => {
+                Deferred.doneUnsafe(done, Effect.fail(failureOf(error, place)));
+              },
+              onProgress: (loaded) => {
+                onLoaded(loaded);
+              },
+              onSuccess: () => {
+                Deferred.doneUnsafe(
+                  done,
+                  Effect.fromNullishOr(upload.url).pipe(
+                    Effect.mapBoth({
+                      onFailure: () =>
+                        serverFailure(
+                          `tus-js-client finished the upload to ${place} without an upload url. Check that the endpoint answers each creation with a Location header.`
+                        ),
+                      onSuccess: (url) => ({ url }),
+                    })
+                  )
+                );
+              },
+              removeFingerprintOnSuccess: true,
+              retryDelays: null,
+              storeFingerprintForResuming: Option.isSome(content),
+              urlStorage: bestEffort(defaultOptions.urlStorage),
+            });
+
+            const previous = yield* Effect.tryPromise(() =>
+              upload.findPreviousUploads()
+            ).pipe(Effect.orElseSucceed(() => []));
+
+            const found = previous.find((stored) =>
+              Equal.equals(stored.metadata, described)
             );
 
-            return yield* Effect.callback<TusResult, UploadFailure>(
-              (resume) => {
-                const upload = new Upload(file, {
-                  chunkSize: parsed.chunkSize ?? Number.POSITIVE_INFINITY,
-                  endpoint: endpoint.href,
-                  headers: sent,
-                  metadata: described,
-                  onError: (error) => {
-                    resume(
-                      Ref.set(
-                        held,
-                        Option.fromNullishOr(upload.url).pipe(
-                          Option.map((url) => ({ metadata: described, url }))
-                        )
-                      ).pipe(
-                        Effect.andThen(Effect.fail(failureOf(error, place)))
-                      )
-                    );
-                  },
-                  onProgress: (loaded) => {
-                    onLoaded(loaded);
-                  },
-                  onSuccess: () => {
-                    resume(
-                      Effect.fromNullishOr(upload.url).pipe(
-                        Effect.mapBoth({
-                          onFailure: () =>
-                            serverFailure(
-                              `tus-js-client finished the upload to ${place} without an upload url. Check that the endpoint answers each creation with a Location header.`
-                            ),
-                          onSuccess: (url) => ({ url }),
-                        })
-                      )
-                    );
-                  },
-                  retryDelays: null,
-                  storeFingerprintForResuming: false,
-                  uploadUrl: resumeFrom,
-                });
-
-                upload.start();
-
-                return Effect.promise(() => upload.abort());
+            return yield* Effect.sync(() => {
+              if (found !== undefined) {
+                upload.resumeFromPreviousUpload(found);
               }
+
+              upload.start();
+            }).pipe(
+              Effect.andThen(Deferred.await(done)),
+              Effect.onInterrupt(() => Effect.promise(() => upload.abort()))
             );
           }),
       };
@@ -347,8 +379,8 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
       Effect.all(files.map((prepared) => planOf(prepared, input))).pipe(
         Effect.map((plans) => new Map(plans))
       ),
-    release: created.forget,
     restrictions: restrictionsOf(parsed),
+    resumable: true,
   };
 
   return looseHandle({
