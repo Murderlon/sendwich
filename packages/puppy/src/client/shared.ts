@@ -101,6 +101,23 @@ export function called<A, B>(
 
 const hexOf = (byte: number) => byte.toString(16).padStart(2, "0");
 
+export const aborted = (signal: AbortSignal) =>
+  Effect.callback<AbortSignal>((resume) => {
+    const abort = () => {
+      resume(Effect.succeed(signal));
+    };
+
+    signal.addEventListener("abort", abort, { once: true });
+
+    if (signal.aborted) {
+      abort();
+    }
+
+    return Effect.sync(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });
+
 export const randomKey = Effect.sync(() => {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const versionNibble = 0x40;

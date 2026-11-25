@@ -26,6 +26,7 @@ interface Stored {
 interface Collection {
   posts: number;
   failedPatch: boolean;
+  stalledPatch: boolean;
   readonly uploads: Map<string, Stored>;
 }
 
@@ -37,6 +38,7 @@ const collectionAt = (path: string) => {
   const known = collections.get(path) ?? {
     failedPatch: false,
     posts: 0,
+    stalledPatch: false,
     uploads: new Map<string, Stored>(),
   };
 
@@ -166,9 +168,15 @@ const serve = (incoming: IncomingMessage, outgoing: ServerResponse) => {
         return;
       }
 
-      stored.offsets.push(Number(incoming.headers["upload-offset"]));
+      const offset = Number(incoming.headers["upload-offset"]);
 
-      if (modes.has("stall")) {
+      stored.offsets.push(offset);
+
+      const pausing =
+        modes.has("pause") && offset > 0 && !collection.stalledPatch;
+
+      if (modes.has("stall") || pausing) {
+        collection.stalledPatch ||= pausing;
         outgoing.on("close", () => {
           stored.aborted = !outgoing.writableEnded;
         });

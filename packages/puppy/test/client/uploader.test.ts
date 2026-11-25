@@ -1105,6 +1105,209 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "lists a file only once an awaited onBeforeAdd resolves, with the file it returned and a preview made from that file, and never lists a file whose hook resolves false",
+    () =>
+      Effect.gen(function* cropDialog() {
+        const created = yield* Effect.acquireRelease(
+          Effect.sync(() => vi.spyOn(URL, "createObjectURL")),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+            })
+        );
+
+        const dialogs: ReturnType<typeof gate<File | false>>[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: () => {
+            const dialog = gate<File | false>();
+
+            dialogs.push(dialog);
+
+            return dialog.promise;
+          },
+          preview: true,
+        });
+
+        uploader.add([photo("a.png")]);
+        yield* quiet;
+
+        const whileOpen = uploader.getSnapshot().files;
+
+        const cropped = new File([jpeg], "a-cropped.jpg", {
+          type: "image/jpeg",
+        });
+
+        dialogs[0]?.open(cropped);
+
+        const listed = yield* until(
+          uploader,
+          ({ files }) => (files[0]?.preview ?? null) !== null
+        );
+
+        uploader.add([photo("b.png")]);
+        dialogs[1]?.open(false);
+        yield* quiet;
+
+        expect({
+          files: listed.files.map(({ name, preview, size, status, type }) => [
+            name,
+            size,
+            type,
+            status,
+            preview?.startsWith("blob:"),
+          ]),
+          later: named(uploader.getSnapshot().files),
+          previewed: created.mock.calls.map(([source]) => source === cropped),
+          whileOpen,
+        }).toStrictEqual({
+          files: [["a-cropped.jpg", jpeg.length, "image/jpeg", "idle", true]],
+          later: [{ name: "a-cropped.jpg", status: "idle" }],
+          previewed: [true],
+          whileOpen: [],
+        });
+      })
+  );
+
+  it.effect(
+    "lists the files of one add together and in the order passed once every awaited onBeforeAdd resolves, and drops only a file whose hook throws, rejects or returns neither a File nor false, rethrowing its error",
+    () =>
+      Effect.gen(function* oneAddWaits() {
+        const thrown = yield* rethrown;
+        const dialogs = new Map<string, ReturnType<typeof gate<File>>>();
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: (file) => {
+            if (file.name === "throws.png") {
+              throw new Error("the crop dialog crashed");
+            }
+
+            if (file.name === "rejects.png") {
+              return Promise.reject(new Error("the crop dialog failed"));
+            }
+
+            if (file.name === "nothing.png") {
+              // SAFETY: the test resolves the answer a JavaScript caller could return.
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges an answer the types reject
+              return Promise.resolve(undefined as never);
+            }
+
+            const dialog = gate<File>();
+
+            dialogs.set(file.name, dialog);
+
+            return dialog.promise;
+          },
+        });
+
+        uploader.add([
+          photo("a.png"),
+          photo("throws.png"),
+          photo("b.png"),
+          photo("rejects.png"),
+          photo("nothing.png"),
+        ]);
+        dialogs.get("b.png")?.open(photo("b-cropped.png"));
+        yield* quiet;
+
+        const halfDecided = uploader.getSnapshot().files;
+
+        dialogs.get("a.png")?.open(photo("a-cropped.png"));
+
+        const { files } = yield* until(
+          uploader,
+          (snapshot) => snapshot.files.length > 0
+        );
+
+        yield* quiet;
+
+        expect({
+          files: named(files),
+          halfDecided,
+          thrown: thrown.map((error) =>
+            error instanceof Error ? error.message : error
+          ),
+        }).toStrictEqual({
+          files: [
+            { name: "a-cropped.png", status: "idle" },
+            { name: "b-cropped.png", status: "idle" },
+          ],
+          halfDecided: [],
+          thrown: [
+            "the crop dialog crashed",
+            "the crop dialog failed",
+            "onBeforeAdd returned neither a File nor false for nothing.png. Return a File, or false to leave the file out.",
+          ],
+        });
+      })
+  );
+
+  it.effect(
+    "aborts the signal of an open onBeforeAdd on destroy(), and settles an upload() that waited for it",
+    () =>
+      Effect.gen(function* destroyAborts() {
+        receiver();
+        const signals: AbortSignal[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: (_file, { signal }) => {
+            signals.push(signal);
+
+            return gate<File>().promise;
+          },
+        });
+
+        uploader.add([photo("a.png")]);
+
+        const sending = uploader.upload();
+
+        uploader.destroy();
+
+        const result = yield* run(() => sending);
+
+        expect({
+          aborted: signals.map(({ aborted }) => aborted),
+          result,
+        }).toStrictEqual({
+          aborted: [true],
+          result: { canceled: [], completed: [], failed: [], rejections: [] },
+        });
+      })
+  );
+
+  it.effect("words each rejection once under maxFiles 1", () =>
+    Effect.gen(function* wordsOnce() {
+      const worded: string[] = [];
+
+      const uploader = httpUpload({
+        accept: ["image/png"],
+        maxFiles: 1,
+        messages: {
+          type: ({ file }: { readonly file: File }) => {
+            worded.push(file.name);
+
+            return `${file.name} is not a photo.`;
+          },
+        },
+        url: endpoint,
+      }).uploader();
+
+      uploader.add([textFile("notes.txt", "text/plain")]);
+      yield* quiet;
+
+      expect({
+        messages: uploader
+          .getSnapshot()
+          .rejections.map(({ message }) => message),
+        worded,
+      }).toStrictEqual({
+        messages: ["notes.txt is not a photo."],
+        worded: ["notes.txt"],
+      });
+    })
+  );
+
+  it.effect(
     "fails each file whose fields option throws with a server error that names it, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {
@@ -1293,6 +1496,7 @@ describe("httpUpload(...).uploader", () => {
               total: 0,
             },
             rejections: [],
+            resumable: false,
             status: "idle",
           },
           first,
@@ -1328,6 +1532,80 @@ describe("httpUpload(...).uploader", () => {
           3,
         ]);
       })
+  );
+
+  it.live(
+    "pauses a file at its last progress with its request aborted, and sends it again from byte 0 on resume, since httpUpload cannot resume",
+    () =>
+      Effect.gen(function* pauseAndResume() {
+        const backend = receiver(() => "hold");
+        const uploader = httpUpload({ url: endpoint }).uploader();
+
+        uploader.add([pngFile("a.png")]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+        const done = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* poll(() => backend.sent.length === 1);
+        backend.sent[0]?.progress(6);
+        yield* until(uploader, ({ progress }) => progress.loaded === 6);
+        uploader.pause(id);
+
+        const pausedAt = uploader.getSnapshot();
+
+        uploader.resume(id);
+        yield* poll(() => backend.sent.length === 2);
+        backend.sent[1]?.progress(3);
+        yield* until(uploader, ({ progress }) => progress.loaded === 3);
+        backend.sent[1]?.respond(200, { name: "a.png" });
+
+        const { completed } = yield* Fiber.join(done);
+
+        expect({
+          completed: named(completed),
+          log: backend.log(),
+          paused: {
+            files: pausedAt.files,
+            progress: pausedAt.progress,
+            resumable: pausedAt.resumable,
+            status: pausedAt.status,
+          },
+        }).toStrictEqual({
+          completed: [{ name: "a.png", status: "complete" }],
+          log: ["POST a.png aborted", "POST a.png 200"],
+          paused: {
+            files: [
+              {
+                id,
+                meta: {},
+                name: "a.png",
+                preview: null,
+                progress: {
+                  bytesPerSecond: 0,
+                  eta: null,
+                  loaded: 6,
+                  percent: 50,
+                  total: 12,
+                },
+                relativePath: null,
+                size: 12,
+                status: "paused",
+                type: "image/png",
+              },
+            ],
+            progress: {
+              bytesPerSecond: 0,
+              eta: null,
+              loaded: 6,
+              percent: 50,
+              total: 12,
+            },
+            resumable: false,
+            status: "paused",
+          },
+        });
+      }),
+    5000
   );
 
   it.effect.each(["cancel", "remove", "reset"] as const)(

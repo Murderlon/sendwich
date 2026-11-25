@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -34,6 +35,7 @@ import {
   addedOf,
   admit,
   asFile,
+  awaitDecision,
   awaitUpload,
   backedOff,
   cancel,
@@ -43,6 +45,7 @@ import {
   initial,
   localViews,
   movable,
+  pause,
   planned,
   prepared,
   previewed,
@@ -59,9 +62,10 @@ import {
   setMeta,
   snapshotOf,
   stopAwaiting,
+  stopDeciding,
   unqueue,
 } from "./lifecycle.js";
-import { randomKey } from "./shared.js";
+import { aborted, randomKey } from "./shared.js";
 import type { PreparedFile, Strategy } from "./strategy.js";
 import type {
   CompletedFile,
@@ -86,7 +90,12 @@ export interface StoreOptions<Done, Meta, Input> {
     | { readonly accept?: readonly string[]; readonly maxSize?: number }
     | undefined;
   readonly metaOf: (file: File) => Partial<Meta>;
-  readonly onBeforeAdd?: ((file: File) => File | false) | undefined;
+  readonly onBeforeAdd?:
+    | ((
+        file: File,
+        options: { readonly signal: AbortSignal }
+      ) => File | false | Promise<File | false>)
+    | undefined;
   readonly onBeforeUpload?:
     | ((batch: {
         readonly files: readonly View<Done, Meta>[];
@@ -194,6 +203,42 @@ const previewOf = (file: File, preview: Exclude<PreviewOption, false>) =>
         Effect.option
       );
 
+const dropAndRethrow = (cause: unknown) => {
+  queueMicrotask(() => {
+    throw cause;
+  });
+
+  return false as const;
+};
+
+const chosenOf = (file: File, verdict: File | false | undefined) => {
+  if (verdict === false) {
+    return false;
+  }
+
+  if (verdict instanceof File) {
+    return verdict;
+  }
+
+  return dropAndRethrow(
+    new TypeError(
+      `onBeforeAdd returned neither a File nor false for ${file.name}. Return a File, or false to leave the file out.`
+    )
+  );
+};
+
+const awaited = (verdict: File | false | Promise<File | false>) =>
+  Predicate.isPromise(verdict)
+    ? Effect.tryPromise({
+        catch: (cause) => new HookFailure({ cause }),
+        try: () => verdict,
+      }).pipe(
+        Effect.catchTag("HookFailure", ({ cause }) =>
+          Effect.sync(() => dropAndRethrow(cause))
+        )
+      )
+    : Effect.succeed(verdict);
+
 const settled = (map: FiberMap.FiberMap<string>, id: string) =>
   Option.match(FiberMap.getUnsafe(map, id), {
     onNone: () => Effect.void,
@@ -244,7 +289,11 @@ export const openStore = Effect.fnUntraced(function* openStore<
     status: options.transforms.length === 0 ? "idle" : "preparing",
   };
 
-  const declared: Declared = { accept, maxFiles: restrictions.maxFiles };
+  const declared: Declared = {
+    accept,
+    maxFiles: restrictions.maxFiles,
+    resumable: options.strategy.resumable,
+  };
 
   const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
@@ -409,7 +458,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       })
       .pipe(
         Effect.result,
-        Effect.tap(() =>
+        Effect.ensuring(
           Effect.sync(() => {
             loaded.delete(id);
           })
@@ -673,56 +722,142 @@ export const openStore = Effect.fnUntraced(function* openStore<
       })
     );
 
+  let adds = 0;
+
+  const undecided = new Map<number, AbortController>();
+
+  const decide = (file: File, signal: AbortSignal) => {
+    const hook = options.onBeforeAdd;
+
+    return hook === undefined
+      ? file
+      : Result.getOrElse(
+          Result.try(() => hook(file, { signal })),
+          dropAndRethrow
+        );
+  };
+
   const admitFiles = (files: readonly Added<Done, Meta>[]) =>
-    Effect.gen(function* admitIncoming() {
-      const saved = files.flatMap((added) =>
-        added.kind === "saved" ? [added.view] : []
-      );
+    Effect.all(
+      files.flatMap((added) =>
+        added.kind === "local"
+          ? [
+              randomKey.pipe(
+                Effect.map((key) => ({ ...added, id: `file-${key}` }))
+              ),
+            ]
+          : []
+      )
+    ).pipe(
+      Effect.flatMap((keyed) => {
+        const saved = files.flatMap((added) =>
+          added.kind === "saved" ? [added.view] : []
+        );
 
-      const keyed = yield* Effect.all(
-        files.flatMap((added) =>
-          added.kind === "local"
-            ? [
-                randomKey.pipe(
-                  Effect.map((key) => ({ ...added, id: `file-${key}` }))
-                ),
-              ]
-            : []
-        )
-      );
+        const [fresh, duplicates] = screen(
+          current().state,
+          keyed,
+          admission.maxFiles === 1
+        );
 
-      const [fresh, duplicates] = screen(
-        current().state,
-        keyed,
-        admission.maxFiles === 1
-      );
+        const number = adds;
+        const controller = new AbortController();
 
-      const incoming = yield* Effect.sync(() =>
-        fresh.flatMap(
-          ({ file, id, picked, relativePath }): Incoming<Meta>[] => {
-            const kept = options.onBeforeAdd?.(file) ?? file;
+        adds += 1;
 
-            return kept === false
-              ? []
-              : [
-                  {
-                    file: kept,
-                    id,
-                    meta: options.metaOf(kept),
-                    picked,
-                    relativePath,
-                  },
-                ];
-          }
-        )
-      );
+        const verdicts = fresh.map(({ file }) =>
+          decide(file, controller.signal)
+        );
 
-      yield* commit((state) =>
-        admit(state, admission, incoming, saved, duplicates)
-      );
+        const list = (returned: readonly (File | false)[]) =>
+          Effect.gen(function* listAdded() {
+            const [kept, late] = screen(
+              current().state,
+              fresh.flatMap((entry, index) => {
+                const chosen = chosenOf(entry.file, returned[index]);
 
-      return new Set(incoming.map(({ id }) => id));
-    });
+                return chosen === false ? [] : [{ ...entry, chosen }];
+              }),
+              admission.maxFiles === 1
+            );
+
+            const incoming = yield* Effect.sync(() =>
+              kept.map(
+                ({ chosen, id, picked, relativePath }): Incoming<Meta> => ({
+                  file: chosen,
+                  id,
+                  meta: options.metaOf(chosen),
+                  picked,
+                  relativePath,
+                })
+              )
+            );
+
+            const refused = [...duplicates, ...late];
+
+            const ids = new Set(incoming.map(({ id }) => id));
+            const added = new Set([...ids, ...saved.map(({ id }) => id)]);
+            let listed = false;
+
+            yield* commit((state) => {
+              const next = admit(state, admission, incoming, saved, refused);
+
+              listed =
+                next !== state &&
+                next.files.some(({ view }) => added.has(view.id));
+
+              return next;
+            });
+
+            if (admission.maxFiles === 1 && listed) {
+              for (const [earlier, pending] of undecided) {
+                if (earlier < number) {
+                  pending.abort();
+                }
+              }
+            }
+
+            return ids;
+          });
+
+        if (
+          verdicts.every(
+            (verdict): verdict is File | false => !Predicate.isPromise(verdict)
+          )
+        ) {
+          return list(verdicts).pipe(Effect.map(Effect.succeed));
+        }
+
+        undecided.set(number, controller);
+
+        return commit(awaitDecision).pipe(
+          Effect.as(
+            Effect.all(verdicts.map(awaited), {
+              concurrency: "unbounded",
+            }).pipe(
+              Effect.raceFirst(
+                aborted(controller.signal).pipe(Effect.as(null))
+              ),
+              Effect.flatMap((returned) =>
+                returned === null || controller.signal.aborted
+                  ? Effect.succeed(new Set<string>())
+                  : list(returned)
+              ),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  controller.abort();
+                })
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  undecided.delete(number);
+                }).pipe(Effect.andThen(commit(stopDeciding)))
+              )
+            )
+          )
+        );
+      })
+    );
 
   const leftPreparing = (id: string) =>
     waitFor(
@@ -769,7 +904,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
     });
 
   const queueWaiting = waitFor(
-    ({ state }) => !state.files.some(({ view }) => view.status === "preparing")
+    ({ state }) =>
+      state.deciding === 0 &&
+      !state.files.some(({ view }) => view.status === "preparing")
   ).pipe(
     Effect.andThen(() => {
       const waiting = new Set(
@@ -796,7 +933,8 @@ export const openStore = Effect.fnUntraced(function* openStore<
     }
 
     const { snapshot } = yield* waitFor(
-      (now) => now.snapshot.status !== "uploading"
+      (now) =>
+        now.snapshot.status !== "uploading" && now.snapshot.status !== "paused"
     );
 
     return outcomeOf(snapshot);
@@ -827,9 +965,21 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const retry = (id: string | undefined) =>
     id === undefined ? retryFailed() : retryFile(id);
 
+  const resume = (id: string | undefined) =>
+    startBatch(
+      id === undefined
+        ? new Set(
+            current().snapshot.files.flatMap((view) =>
+              view.status === "paused" ? [view.id] : []
+            )
+          )
+        : new Set([id]),
+      ["paused"]
+    );
+
   return {
     add: (files: readonly Added<Done, Meta>[]) =>
-      admitFiles(files).pipe(Effect.flatMap(follow)),
+      admitFiles(files).pipe(Effect.flatten, Effect.flatMap(follow)),
     admit: admitFiles,
     command: (transition: (state: State<Done, Meta>) => State<Done, Meta>) =>
       commit(transition),
@@ -837,6 +987,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
     follow,
     listeners,
     outcome: () => outcomeOf(current().snapshot),
+    resume,
     retry,
     snapshot: () => current().snapshot,
     sources: () =>
@@ -876,13 +1027,11 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
   const uploader: Uploader<Done, Meta> = {
     add: (files) => {
       if (!destroyed) {
-        run(
-          store.follow(
-            Effect.runSyncWith(services)(
-              store.admit(Array.from(files, addedOf))
-            )
-          )
+        const listed = Effect.runSyncWith(services)(
+          store.admit(Array.from(files, addedOf))
         );
+
+        run(listed.pipe(Effect.flatMap(store.follow)));
       }
     },
     cancel: (id) => {
@@ -925,11 +1074,17 @@ export const openUploader = Effect.fnUntraced(function* openUploader<
       command((state) => dismissRejection(state, id));
     },
     getSnapshot: store.snapshot,
+    pause: (id) => {
+      command((state) => pause(state, id === undefined ? null : new Set([id])));
+    },
     remove: (id) => {
       command((state) => remove(state, id));
     },
     reset: () => {
       command(reset);
+    },
+    resume: (id) => {
+      run(store.resume(id));
     },
     retry: (id) => {
       run(store.retry(id));

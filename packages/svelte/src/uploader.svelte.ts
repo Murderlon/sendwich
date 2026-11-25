@@ -58,6 +58,7 @@ export const useUploader = <Options extends readonly unknown[], Result, Meta>(
     get maxFiles() {
       return snapshot.maxFiles;
     },
+    pause: store.pause,
     get progress() {
       return snapshot.progress;
     },
@@ -66,6 +67,10 @@ export const useUploader = <Options extends readonly unknown[], Result, Meta>(
     },
     remove: store.remove,
     reset: store.reset,
+    get resumable() {
+      return snapshot.resumable;
+    },
+    resume: store.resume,
     retry: store.retry,
     setMeta: store.setMeta,
     get status() {
