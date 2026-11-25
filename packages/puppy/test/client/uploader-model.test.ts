@@ -246,7 +246,7 @@ const active: ReadonlySet<Status> = new Set([
   "uploading",
 ]);
 
-const statusOf = ({ files, waiting }: Model) => {
+const statusOf = ({ files, pending, waiting }: Model) => {
   const live = files.filter(({ status }) => status !== "canceled");
 
   if (
@@ -265,6 +265,7 @@ const statusOf = ({ files, waiting }: Model) => {
 
   if (
     statuses.length === 0 ||
+    pending.length > 0 ||
     statuses.includes("idle") ||
     statuses.includes("preparing")
   ) {
@@ -616,6 +617,8 @@ const restored = (
         tries: 0,
       })),
     ],
+    open: maxFiles === 1 ? [] : model.open,
+    pending: maxFiles === 1 ? [] : model.pending,
     rejections: [],
   };
 };

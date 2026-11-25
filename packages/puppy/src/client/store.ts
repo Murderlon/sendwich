@@ -210,6 +210,22 @@ const dropAndRethrow = (cause: unknown) => {
   return false as const;
 };
 
+const chosenOf = (file: File, verdict: File | false | undefined) => {
+  if (verdict === false) {
+    return false;
+  }
+
+  if (verdict instanceof Blob) {
+    return asFile(file, verdict);
+  }
+
+  return dropAndRethrow(
+    new TypeError(
+      `onBeforeAdd returned neither a File nor false for ${file.name}. Return a File, or false to leave the file out.`
+    )
+  );
+};
+
 const awaited = (verdict: File | false | Promise<File | false>) =>
   Predicate.isPromise(verdict)
     ? Effect.tryPromise({
@@ -705,11 +721,16 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const undecided = new Map<number, AbortController>();
 
-  const decide = (file: File, signal: AbortSignal) =>
-    Result.getOrElse(
-      Result.try(() => options.onBeforeAdd?.(file, { signal }) ?? file),
-      dropAndRethrow
-    );
+  const decide = (file: File, signal: AbortSignal) => {
+    const hook = options.onBeforeAdd;
+
+    return hook === undefined
+      ? file
+      : Result.getOrElse(
+          Result.try(() => hook(file, { signal })),
+          dropAndRethrow
+        );
+  };
 
   const admitFiles = (files: readonly Added<Done, Meta>[]) =>
     Effect.all(
@@ -748,7 +769,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
             const [kept, late] = screen(
               current().state,
               fresh.flatMap((entry, index) => {
-                const chosen = returned[index] ?? false;
+                const chosen = chosenOf(entry.file, returned[index]);
 
                 return chosen === false ? [] : [{ ...entry, chosen }];
               }),
@@ -769,18 +790,21 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
             const refused = [...duplicates, ...late];
 
-            const before = yield* commit((state) =>
-              admit(state, admission, incoming, saved, refused)
-            );
-
             const ids = new Set(incoming.map(({ id }) => id));
+            const added = new Set([...ids, ...saved.map(({ id }) => id)]);
+            let listed = false;
 
-            if (
-              admission.maxFiles === 1 &&
-              admit(before, admission, incoming, saved, refused).files.some(
-                ({ view }) => ids.has(view.id)
-              )
-            ) {
+            yield* commit((state) => {
+              const next = admit(state, admission, incoming, saved, refused);
+
+              listed =
+                next !== state &&
+                next.files.some(({ view }) => added.has(view.id));
+
+              return next;
+            });
+
+            if (admission.maxFiles === 1 && listed) {
               for (const [earlier, pending] of undecided) {
                 if (earlier < number) {
                   pending.abort();

@@ -74,6 +74,18 @@ const named = (
 const photo = (name: string) =>
   new File([png], name, { lastModified: 1, type: "image/png" });
 
+const savedFile = (id: string, name = `${id}.jpg`) => ({
+  id,
+  meta: { caption: `Saved ${id}` },
+  name,
+  preview: `https://cdn.example.com/${name}`,
+  relativePath: null,
+  result: { name },
+  size: 5000,
+  status: "complete" as const,
+  type: "image/jpeg",
+});
+
 const resendAfterBackoff = (
   failFirst: (
     uploader: Uploader<unknown, unknown>,
@@ -1361,6 +1373,152 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "reads idle while an onBeforeAdd hook is open, so a form holds back a stored file until the crop of its replacement resolves",
+    () =>
+      Effect.gen(function* readiness() {
+        const dialogs: ReturnType<typeof gate<File | false>>[] = [];
+
+        const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader({
+          files: [{ ...savedFile("avatar"), meta: {} }],
+          onBeforeAdd: () => {
+            const dialog = gate<File | false>();
+
+            dialogs.push(dialog);
+
+            return dialog.promise;
+          },
+        });
+
+        const stored = uploader.getSnapshot().status;
+
+        uploader.add([photo("new.png")]);
+        yield* quiet;
+
+        const cropping = uploader.getSnapshot().status;
+
+        dialogs[0]?.open(false);
+        yield* quiet;
+
+        expect({
+          cropping,
+          declined: uploader.getSnapshot().status,
+          files: named(uploader.getSnapshot().files),
+          stored,
+        }).toStrictEqual({
+          cropping: "idle",
+          declined: "success",
+          files: [{ name: "avatar.jpg", status: "complete" }],
+          stored: "success",
+        });
+      })
+  );
+
+  it.effect(
+    "aborts an open onBeforeAdd under maxFiles 1 when a saved file is added after it, and keeps the saved file",
+    () =>
+      Effect.gen(function* savedReplaces() {
+        const signals: AbortSignal[] = [];
+        const dialogs: ReturnType<typeof gate<File>>[] = [];
+
+        const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader({
+          onBeforeAdd: (_file, { signal }) => {
+            const dialog = gate<File>();
+
+            signals.push(signal);
+            dialogs.push(dialog);
+
+            return dialog.promise;
+          },
+        });
+
+        uploader.add([photo("a.png")]);
+        uploader.add([{ ...savedFile("avatar"), meta: {} }]);
+        dialogs[0]?.open(photo("a.png"));
+        yield* quiet;
+
+        expect({
+          aborted: signals.map(({ aborted }) => aborted),
+          files: named(uploader.getSnapshot().files),
+        }).toStrictEqual({
+          aborted: [true],
+          files: [{ name: "avatar.jpg", status: "complete" }],
+        });
+      })
+  );
+
+  it.effect("words each rejection once under maxFiles 1", () =>
+    Effect.gen(function* wordsOnce() {
+      const worded: string[] = [];
+
+      const uploader = httpUpload({
+        accept: ["image/png"],
+        maxFiles: 1,
+        messages: {
+          type: ({ file }: { readonly file: File }) => {
+            worded.push(file.name);
+
+            return `${file.name} is not a photo.`;
+          },
+        },
+        url: endpoint,
+      }).uploader();
+
+      uploader.add([textFile("notes.txt", "text/plain")]);
+      yield* quiet;
+
+      expect({
+        messages: uploader
+          .getSnapshot()
+          .rejections.map(({ message }) => message),
+        worded,
+      }).toStrictEqual({
+        messages: ["notes.txt is not a photo."],
+        worded: ["notes.txt"],
+      });
+    })
+  );
+
+  it.effect(
+    "lists a Blob an awaited onBeforeAdd resolves as a file named after the pick, and drops a file whose hook resolves neither a File nor false, rethrowing a TypeError",
+    () =>
+      Effect.gen(function* parsesVerdict() {
+        const thrown = yield* rethrown;
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: (file) =>
+            Promise.resolve(
+              // SAFETY: the test resolves the answers a JavaScript caller could return.
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges answers the types reject
+              (file.name === "a.png"
+                ? new Blob([jpeg], { type: "image/jpeg" })
+                : undefined) as never
+            ),
+        });
+
+        uploader.add([photo("a.png"), photo("b.png")]);
+
+        const { files } = yield* until(
+          uploader,
+          (snapshot) => snapshot.files.length > 0
+        );
+
+        yield* quiet;
+
+        expect({
+          files: named(files),
+          thrown: thrown.map((error) =>
+            error instanceof TypeError ? error.message : error
+          ),
+        }).toStrictEqual({
+          files: [{ name: "a.jpg", status: "idle" }],
+          thrown: [
+            "onBeforeAdd returned neither a File nor false for b.png. Return a File, or false to leave the file out.",
+          ],
+        });
+      })
+  );
+
+  it.effect(
     "fails each file whose fields option throws with a server error that names it, so per-file UI shows it",
     () =>
       Effect.gen(function* refuseBatch() {
@@ -1808,18 +1966,6 @@ describe("httpUpload(...).uploader", () => {
         ]);
       })
   );
-});
-
-const savedFile = (id: string, name = `${id}.jpg`) => ({
-  id,
-  meta: { caption: `Saved ${id}` },
-  name,
-  preview: `https://cdn.example.com/${name}`,
-  relativePath: null,
-  result: { name },
-  size: 5000,
-  status: "complete" as const,
-  type: "image/jpeg",
 });
 
 describe("a saved file added to an uploader", () => {

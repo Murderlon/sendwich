@@ -776,6 +776,7 @@ const sameProgress = (left: Progress, right: Progress) =>
 
 const statusOf = <Done, Meta>({
   awaiting,
+  deciding,
   files,
 }: State<Done, Meta>): Snapshot<Done, Meta>["status"] => {
   const kept = files.filter(({ view }) => view.status !== "canceled");
@@ -792,6 +793,7 @@ const statusOf = <Done, Meta>({
 
   if (
     kept.length === 0 ||
+    deciding > 0 ||
     kept.some(
       ({ view }) => view.status === "idle" || view.status === "preparing"
     )
@@ -825,7 +827,8 @@ export const sameView = <Done, Meta>(
 ) =>
   left.files === right.files &&
   left.rejections === right.rejections &&
-  (left.awaiting === right.awaiting || statusOf(left) === statusOf(right));
+  ((left.awaiting === right.awaiting && left.deciding === right.deciding) ||
+    statusOf(left) === statusOf(right));
 
 export interface Declared {
   readonly accept: readonly string[];
