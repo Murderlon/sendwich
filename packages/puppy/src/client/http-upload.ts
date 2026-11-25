@@ -7,7 +7,6 @@ import * as Schema from "effect/Schema";
 
 import { restrictionsOf } from "#protocol";
 
-import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
@@ -20,9 +19,9 @@ import {
   jsonOf,
   perFile,
   randomKey,
+  recordOption,
   requestFields,
   restrictionFields,
-  stringRecord,
 } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -60,12 +59,6 @@ const decodeOptions = Schema.decodeUnknownResult(
     )
   )
 );
-
-const recordFrom = <Meta, Input>(
-  run: (context: HttpUploadContext<Meta, Input>) => Fields | Promise<Fields>,
-  context: Context<Meta, Input>,
-  problem: (detail: string) => UploadFailure
-) => called((signal) => run({ ...context, signal }), problem, stringRecord);
 
 const fieldsProblem = (detail: string) =>
   serverFailure(
@@ -203,10 +196,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
     });
 
   const headersFor = (context: Context<Meta, Input>) =>
-    (Predicate.isFunction(options.headers)
-      ? recordFrom(options.headers, context, headersProblem)
-      : Effect.succeed(options.headers ?? {})
-    ).pipe(
+    recordOption(options.headers, context, headersProblem).pipe(
       Effect.flatMap((custom) =>
         headerRecord(
           headersProblem,
@@ -250,9 +240,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
               ? file
               : formOf(
                   parsed.field ?? "file",
-                  options.fields === undefined
-                    ? {}
-                    : yield* recordFrom(options.fields, context, fieldsProblem),
+                  yield* recordOption(options.fields, context, fieldsProblem),
                   file
                 );
 

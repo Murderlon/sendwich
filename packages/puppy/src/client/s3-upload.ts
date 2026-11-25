@@ -41,9 +41,9 @@ import {
   hook,
   perFile,
   randomKey,
+  recordOption,
   requestFields,
   restrictionFields,
-  stringRecord,
 } from "./shared.js";
 import type { Batch, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -464,15 +464,7 @@ export function s3Upload<Meta, Input>(
 
   const routeOption = options.sign === undefined ? options.headers : undefined;
 
-  const routeHeaders = (
-    Predicate.isFunction(routeOption)
-      ? called(
-          (signal) => routeOption({ signal }),
-          headersProblem,
-          stringRecord
-        )
-      : Effect.succeed(routeOption ?? {})
-  ).pipe(
+  const routeHeaders = recordOption(routeOption, {}, headersProblem).pipe(
     Effect.flatMap((custom) =>
       headerRecord(headersProblem, custom, {
         "content-type": "application/json",

@@ -2,7 +2,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -23,9 +22,9 @@ import {
   headerRecord,
   hook,
   jsonOf,
+  recordOption,
   requestFields,
   restrictionFields,
-  stringRecord,
 } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import { placeOf, resolveUrl } from "./transport.js";
@@ -181,14 +180,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
   const { headers, metadata } = options;
 
   const headersFor = (context: Context<Meta, Input>) =>
-    (Predicate.isFunction(headers)
-      ? called(
-          (signal) => headers({ ...context, signal }),
-          headersProblem,
-          stringRecord
-        )
-      : Effect.succeed(headers ?? {})
-    ).pipe(
+    recordOption(headers, context, headersProblem).pipe(
       Effect.flatMap((custom) => headerRecord(headersProblem, custom)),
       Effect.flatMap((record) => {
         const taken = Object.keys(record).filter((name) =>
