@@ -430,12 +430,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
         }
       );
 
-      const after = current();
-
-      for (const wake of waiters) {
-        wake(after);
-      }
-
       revoke(change.dropped);
 
       for (const tracked of change.released) {
@@ -448,6 +442,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
       yield* Queue.offerAll(starts, change.started);
       yield* notify;
+
+      for (const wake of waiters) {
+        wake(current());
+      }
 
       return change.before;
     }).pipe(Effect.uninterruptible);

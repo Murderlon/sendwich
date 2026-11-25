@@ -213,6 +213,42 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "shows listeners a file that finished its transform as idle before the waiting upload() queues it",
+    () =>
+      Effect.gen(function* idleBeforeQueued() {
+        receiver();
+        const transformed = gate<File>();
+        const seen: string[] = [];
+
+        const uploader = gallery().uploader({
+          transform: () => transformed.promise,
+        });
+
+        uploader.subscribe(({ files }) => {
+          const status = files[0]?.status ?? "none";
+
+          if (seen.at(-1) !== status) {
+            seen.push(status);
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const uploading = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* quiet;
+        transformed.open(pngFile("a.png"));
+
+        const result = yield* Fiber.join(uploading);
+
+        expect([seen, result.completed.map(({ name }) => name)]).toStrictEqual([
+          ["preparing", "idle", "queued", "uploading", "complete"],
+          ["a.png"],
+        ]);
+      })
+  );
+
+  it.effect(
     "sends a failed file again on upload(), so fixing the meta and pressing Upload retries it, and leaves a file the transform failed alone",
     () =>
       Effect.gen(function* uploadFailedAgain() {
