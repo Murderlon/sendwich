@@ -175,6 +175,45 @@ describe("httpUpload's accept and maxFiles", () => {
   );
 
   it.effect(
+    "takes a type browsers run script in only when accept names it, not through a wildcard",
+    () =>
+      Effect.gen(function* addActive() {
+        const uploader = httpUpload({
+          accept: ["image/*", "text/*", "application/xhtml+xml"],
+          maxFiles: 10,
+          url: endpoint,
+        }).uploader();
+
+        const files = [
+          textFile("photo.png", "image/png"),
+          textFile("notes.txt", "text/plain"),
+          textFile("page.xhtml", "application/xhtml+xml"),
+          textFile("logo.svg", "image/svg+xml"),
+          textFile("page.html", "text/html"),
+        ];
+
+        uploader.add(files);
+
+        const snapshot = yield* until(
+          uploader,
+          ({ files: added, rejections }) =>
+            added.length + rejections.length === files.length
+        );
+
+        expect([
+          snapshot.files.map(({ name }) => name),
+          snapshot.rejections.map(({ file, reason }) => [file.name, reason]),
+        ]).toStrictEqual([
+          ["photo.png", "notes.txt", "page.xhtml"],
+          [
+            ["logo.svg", "type"],
+            ["page.html", "type"],
+          ],
+        ]);
+      })
+  );
+
+  it.effect(
     "lists each refused file with its reason, the limit it broke and the default message",
     () =>
       Effect.gen(function* addRefused() {

@@ -41,9 +41,11 @@ A client holding a grant can therefore write at most the granted bytes, with the
 
 ## Content type
 
-The route signs the media type without parameters, and only when a MIME pattern in `accept` matches it. A file that `accept` takes only by extension, or that has no valid media type, is signed `application/octet-stream`. A route without `accept` signs the declared type.
+The route signs the media type without parameters when an `accept` entry names it exactly. A type that a wildcard matches, or that a route without `accept` takes, is signed as itself only when it is in `inertTypes` in `protocol/restrictions.ts`: image, audio and video types, PDF, plain text, CSV and JSON that browsers show without running script. Every other type, a file that `accept` takes only by extension, and a file with no valid media type are signed `application/octet-stream`. A `type/*` wildcard never matches `text/html`, `text/xsl` or an XML type, so `image/*` refuses an SVG.
 
 Signing the claimed type as is was the original design. The first review broke it. `accept` compared a cut-down type, while the raw claim was signed, so `image/a,text/html` passed `image/*`, and browsers render a listed Content-Type as its last valid entry. That allowed stored HTML on an images-only route.
+
+Issue #31 found that a wildcard and a route without `accept` still signed SVG and HTML. A list of script types to refuse was tried first, and review broke it. `text/xsl` runs script in Chromium, and S3 sends no `nosniff`, so Chromium reads `unknown/unknown` and `application/unknown` as HTML, and Firefox does the same with `application/x-unknown-content-type`. A list of types that are safe to sign does not depend on finding every type that runs script.
 
 ## Binding uploads to grants
 

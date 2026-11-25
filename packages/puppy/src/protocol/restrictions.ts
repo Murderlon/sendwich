@@ -115,6 +115,41 @@ export const acceptList = Schema.Array(Schema.String).check(
   )
 );
 
+const runsScript = (type: string) =>
+  type === "text/html" ||
+  type === "text/xsl" ||
+  type.endsWith("/xml") ||
+  type.endsWith("+xml");
+
+const inertTypes: ReadonlySet<string> = new Set([
+  "application/json",
+  "application/pdf",
+  "audio/aac",
+  "audio/flac",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "audio/webm",
+  "image/avif",
+  "image/bmp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "image/jpeg",
+  "image/png",
+  "image/tiff",
+  "image/vnd.microsoft.icon",
+  "image/webp",
+  "image/x-icon",
+  "text/csv",
+  "text/plain",
+  "video/mp4",
+  "video/ogg",
+  "video/quicktime",
+  "video/webm",
+]);
+
 const matches = (pattern: string, file: FileClaim) => {
   if (pattern === "*/*") {
     return true;
@@ -127,7 +162,7 @@ const matches = (pattern: string, file: FileClaim) => {
   const type = normalized(file.type);
 
   return pattern.endsWith("/*")
-    ? type.startsWith(pattern.slice(0, -1))
+    ? type.startsWith(pattern.slice(0, -1)) && !runsScript(type)
     : type === pattern;
 };
 
@@ -147,9 +182,18 @@ export const restrictionsOf = ({
 
   return {
     accept: patterns,
-    acceptsType: (type) =>
-      patterns.length === 0 ||
-      types.some((pattern) => matches(pattern, { name: "", size: 0, type })),
+    acceptsType: (type) => {
+      const essence = normalized(type);
+
+      return (
+        types.includes(essence) ||
+        (inertTypes.has(essence) &&
+          (patterns.length === 0 ||
+            types.some((pattern) =>
+              matches(pattern, { name: "", size: 0, type: essence })
+            )))
+      );
+    },
     check: (file) => {
       if (
         patterns.length > 0 &&
