@@ -2195,6 +2195,96 @@ describe("a saved file added to an uploader", () => {
       })
   );
 
+  it.effect(
+    "settles an upload() when its file finishes, while a later upload() still waits for an onBeforeAdd answer",
+    () =>
+      Effect.gen(function* earlierUploadSettles() {
+        const backend = receiver(() => "hold");
+        const dialog = gate<File | false>();
+        const order: string[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: (file) =>
+            file.name === "first.png" ? file : dialog.promise,
+        });
+
+        uploader.add([pngFile("first.png")]);
+
+        const first = uploader.upload();
+
+        yield* poll(() => backend.open().length === 1);
+        uploader.add([pngFile("second.png")]);
+
+        const second = uploader.upload();
+
+        const settled = yield* Effect.forkChild(
+          Effect.all(
+            [first, second].map((upload, index) =>
+              run(() => upload).pipe(
+                Effect.flatMap(({ completed }) =>
+                  Effect.sync(() => {
+                    order.push(
+                      `upload ${index + 1} completed ${completed.map(({ name }) => name).join(",")}`
+                    );
+                  })
+                )
+              )
+            ),
+            { concurrency: "unbounded" }
+          )
+        );
+
+        yield* quiet;
+        backend.open()[0]?.respond(200, { name: "first.png" });
+        yield* quiet;
+        yield* quiet;
+        order.push("the dialog answers");
+        dialog.open(false);
+        yield* Fiber.join(settled);
+
+        expect(order).toStrictEqual([
+          "upload 1 completed first.png",
+          "the dialog answers",
+          "upload 2 completed first.png",
+        ]);
+      })
+  );
+
+  it.effect(
+    "notifies listeners once per change they can see while a queued file waits for its turn",
+    () =>
+      Effect.gen(function* noRepeatedSnapshot() {
+        const backend = receiver(() => "hold");
+        const seen: string[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          concurrency: 1,
+        });
+
+        uploader.add([pngFile("first.png")]);
+        void uploader.upload();
+        yield* poll(() => backend.open().length === 1);
+        uploader.subscribe((snapshot) => {
+          seen.push(JSON.stringify(snapshot));
+        });
+        uploader.add([pngFile("second.png")]);
+        void uploader.upload();
+        yield* quiet;
+        yield* quiet;
+
+        expect([
+          seen.map((snapshot) => snapshot.match(/"status":"\w+"/gu)?.join(" ")),
+          seen.filter((snapshot, at) => snapshot === seen[at - 1]),
+        ]).toStrictEqual([
+          [
+            '"status":"uploading" "status":"idle" "status":"uploading"',
+            '"status":"uploading" "status":"queued" "status":"uploading"',
+          ],
+          [],
+        ]);
+      })
+  );
+
   it.effect("uploads a File that carries a status property of its own", () =>
     Effect.gen(function* taggedFile() {
       const backend = receiver();

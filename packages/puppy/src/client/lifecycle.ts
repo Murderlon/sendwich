@@ -1148,7 +1148,8 @@ export const sameView = <Done, Meta>(
   left: State<Done, Meta>,
   right: State<Done, Meta>
 ) =>
-  left.files === right.files &&
+  left.files.length === right.files.length &&
+  left.files.every(({ view }, index) => view === right.files[index]?.view) &&
   left.rejections === right.rejections &&
   statusOf(left) === statusOf(right);
 

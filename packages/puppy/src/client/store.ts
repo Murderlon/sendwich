@@ -776,11 +776,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const upload = commit(requestUpload).pipe(
     Effect.andThen(
       SubscriptionRef.changes(held).pipe(
+        Stream.dropWhile(({ state }) => state.awaiting),
         Stream.filter(
-          ({ snapshot, state }) =>
-            !state.awaiting &&
-            snapshot.status !== "uploading" &&
-            snapshot.status !== "paused"
+          ({ snapshot }) =>
+            snapshot.status !== "uploading" && snapshot.status !== "paused"
         ),
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
