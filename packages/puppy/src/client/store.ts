@@ -300,7 +300,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
   });
 
   const waiters = new Set<(now: Held<Done, Meta>) => void>();
-  let waking = false;
 
   const retries = retrying(options.attempts);
 
@@ -583,10 +582,6 @@ export const openStore = Effect.fnUntraced(function* openStore<
   const commit: Commit<Done, Meta> = (transition) =>
     Effect.withFiber((committing) =>
       Effect.gen(function* commitTransition() {
-        if (waking) {
-          yield* Effect.yieldNow;
-        }
-
         const now = yield* Clock.currentTimeMillis;
 
         const [before, after] = yield* Ref.modify(
@@ -621,13 +616,9 @@ export const openStore = Effect.fnUntraced(function* openStore<
           return after.state;
         }
 
-        waking = true;
-
         for (const wake of waiters) {
           wake(after);
         }
-
-        waking = false;
 
         revoke(droppedBy(before.state, after.state));
 
