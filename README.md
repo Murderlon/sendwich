@@ -339,7 +339,7 @@ A complete file resolves to `{ url }`, the upload's URL on the server. `headers`
 
 - `pause(id)` stops the file's request and frees its `concurrency` slot. `resume(id)` continues at the server's offset.
 - `cancel(id)` keeps the partial upload on the server, and `retry(id)` continues it. The server's expiration removes the uploads nobody continues.
-- After a page reload, the same file picked again continues its upload. puppy matches it by name, type, size, last-modified time, folder path and endpoint, then by equal metadata, so a file whose metadata changed starts a new upload. The upload's URL is stored in `localStorage`, and the entry is removed when the upload succeeds or when the server no longer knows the upload.
+- After a page reload, the same file picked again continues its upload. puppy matches it by name, type, size, last-modified time, folder path, endpoint and a SHA-256 of its first and last 64 KiB, then by equal metadata, so a file whose metadata changed starts a new upload. The upload's URL is stored in `localStorage`, and the entry is removed when the upload succeeds or when the server no longer knows the upload. A page served over plain HTTP from another host than `localhost` has no `crypto.subtle`, so its uploads store nothing and do not resume. When `localStorage` is full or blocked, the upload still completes, and does not resume.
 
 ## A stateful uploader in React
 
@@ -415,7 +415,7 @@ After a cancel of every file, `status` is `idle`, so the form cannot submit with
 
 `upload()` sends the idle files and the failed ones, so a person who fixes what the backend refused, such as a missing caption, can press Upload again. `upload()` resolves like the one-shot `upload`, with each file in `completed`, `failed` or `canceled`. `retry()` sends again only the failed files whose `error.retryable` is true. `retry(id)` sends any failed or canceled file again. A file whose transform failed is prepared again only by `retry(id)`. `cancel()` never queues a file again: a cancel is the person's choice, so `retry()` and `upload()` leave canceled files alone.
 
-`pause(id)` stops a queued or uploading file, and `pause()` stops every one. A paused file frees its `concurrency` slot for the next queued file. `resume(id)` and `resume()` queue paused files again, and `onBeforeUpload` runs for them as it does for a retry. `retry()` and `upload()` leave paused files alone, and `upload()` resolves once no file is uploading or paused. `uploader.resumable` is `true` when a resumed file continues at the bytes the server holds, as with `tusUpload`. `httpUpload` and `s3Upload` send a resumed file again from byte 0.
+`pause(id)` stops a queued or uploading file, and `pause()` stops every one. A paused file frees its `concurrency` slot for the next queued file. `resume(id)` and `resume()` queue paused files again, and `onBeforeUpload` runs for them as it does for a retry. `retry()` and `upload()` leave paused files alone, and `upload()` resolves once no file is uploading or paused. `uploader.resumable` is `true` when a resumed file continues at the bytes the server holds, as with `tusUpload`. `httpUpload` sends a resumed file again from byte 0. `s3Upload` sends a single-part file again, and continues a multipart upload at the parts it has not sent within the page.
 
 ### Keep uploads running across pages
 

@@ -5,7 +5,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { tusUpload } from "puppy/client";
 import type { NoMeta, TusResult, UploadFile } from "puppy/client";
-import { inject } from "vitest";
+import { inject, vi } from "vitest";
 
 import { run, until } from "../client/fixtures.js";
 
@@ -485,5 +485,89 @@ describe("tusUpload in Chromium against a tus server", () => {
         failed,
       }).toStrictEqual({ canceled: ["stuck.txt"], completed: [], failed: [] });
     }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "starts a new upload for a different file with the name, type, size and modified time of a stored one, so the bytes never mix",
+    () =>
+      Effect.gen(function* refuseLookalike() {
+        const endpoint = yield* endpointFor("pause");
+        const before = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        before.add([digits()]);
+
+        const gone = before.upload();
+
+        yield* stalledAtFive(endpoint);
+        before.destroy();
+        yield* Effect.promise(() => gone);
+        yield* abortedAt(endpoint);
+
+        const after = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            after.destroy();
+          })
+        );
+
+        after.add([
+          new File(["9876543210"], "digits.txt", {
+            lastModified: digits().lastModified,
+          }),
+        ]);
+
+        const { completed } = yield* Effect.promise(() => after.upload());
+        const { posts, uploads } = yield* seenAt(endpoint);
+
+        expect({
+          completed: completed.map(({ name }) => name),
+          posts,
+          received: uploads.map(({ received }) => received),
+        }).toStrictEqual({
+          completed: ["digits.txt"],
+          posts: 2,
+          received: ["01234", "9876543210"],
+        });
+      }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "uploads the file when localStorage refuses to store its upload url",
+    () =>
+      Effect.gen(function* storageFull() {
+        const endpoint = yield* endpointFor("ok");
+
+        const setItem = vi
+          .spyOn(Storage.prototype, "setItem")
+          .mockImplementation(() => {
+            throw new DOMException("The quota is full.", "QuotaExceededError");
+          });
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            setItem.mockRestore();
+          })
+        );
+
+        const { completed, failed } = yield* run(
+          tusUpload({ chunkSize: 5, endpoint }).upload,
+          [digits()]
+        );
+
+        const { posts, uploads } = yield* seenAt(endpoint);
+
+        expect({
+          completed: completed.map(({ name }) => name),
+          failed,
+          posts,
+          received: uploads.map(({ received }) => received),
+        }).toStrictEqual({
+          completed: ["digits.txt"],
+          failed: [],
+          posts: 1,
+          received: ["0123456789"],
+        });
+      }).pipe(Effect.scoped)
   );
 });
