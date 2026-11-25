@@ -1,4 +1,5 @@
 import * as Array from "effect/Array";
+import type * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -33,24 +34,86 @@ export type Source =
   | { readonly kind: "local"; readonly file: File }
   | { readonly kind: "saved" };
 
+export type Phase<Done> =
+  | {
+      readonly at: "preparing";
+      readonly group: number;
+      readonly sends: boolean;
+    }
+  | { readonly at: "idle"; readonly sendsWith: number | null }
+  | { readonly at: "authorizing"; readonly batch: number }
+  | {
+      readonly at: "ready";
+      readonly plan: Plan<Done>;
+      readonly attempts: number;
+    }
+  | {
+      readonly at: "backoff";
+      readonly plan: Plan<Done>;
+      readonly attempts: number;
+      readonly due: number;
+    }
+  | {
+      readonly at: "sending";
+      readonly plan: Plan<Done>;
+      readonly attempts: number;
+      readonly run: number;
+      readonly started: number;
+      readonly progress: Progress;
+    }
+  | { readonly at: "paused"; readonly progress: Progress }
+  | { readonly at: "complete"; readonly result: Done }
+  | {
+      readonly at: "failed";
+      readonly error: UploadError;
+      readonly attempts: number;
+    }
+  | { readonly at: "canceled" };
+
 export interface Tracked<Done, Meta> {
   readonly view: View<Done, Meta>;
+  readonly phase: Phase<Done>;
   readonly source: Source;
   readonly transformed: boolean;
-  readonly bound: boolean;
   readonly picked: string | null;
-  readonly plan: Plan<Done> | null;
-  readonly started: number;
-  readonly attempts: number;
-  readonly due: number;
+  readonly previewing: File | null;
+}
+
+export interface Deciding {
+  readonly add: number;
+  readonly settle: Effect.Effect<void>;
 }
 
 export interface State<Done, Meta> {
   readonly files: readonly Tracked<Done, Meta>[];
   readonly rejections: readonly Rejection[];
-  readonly awaiting: number;
-  readonly deciding: number;
+  readonly deciding: readonly Deciding[];
+  readonly awaiting: boolean;
+  readonly issued: number;
 }
+
+export type Transition<Done, Meta> = (
+  state: State<Done, Meta>,
+  now: number
+) => State<Done, Meta>;
+
+export type Work<Done> =
+  | { readonly kind: "decide"; readonly settle: Effect.Effect<void> }
+  | {
+      readonly kind: "transform";
+      readonly id: string;
+      readonly group: number;
+      readonly file: File;
+    }
+  | { readonly kind: "preview"; readonly id: string; readonly file: File }
+  | { readonly kind: "authorize"; readonly batch: number }
+  | { readonly kind: "wake"; readonly id: string; readonly due: number }
+  | {
+      readonly kind: "send";
+      readonly id: string;
+      readonly run: number;
+      readonly plan: Plan<Done>;
+    };
 
 export interface Picked {
   readonly kind: "local";
@@ -68,15 +131,18 @@ export interface Incoming<Meta> extends Omit<Picked, "kind"> {
   readonly picked: string;
 }
 
-export interface Started<Done> {
-  readonly id: string;
-  readonly plan: Plan<Done>;
+export interface Arrival<Done, Meta> {
+  readonly add: number;
+  readonly incoming: readonly Incoming<Meta>[];
+  readonly saved: readonly CompletedFile<Done, Meta>[];
+  readonly duplicates: readonly Pick<Incoming<Meta>, "file" | "id">[];
 }
 
 export const initial = <Done, Meta>(): State<Done, Meta> => ({
-  awaiting: 0,
-  deciding: 0,
+  awaiting: false,
+  deciding: [],
   files: [],
+  issued: 0,
   rejections: [],
 });
 
@@ -256,8 +322,9 @@ export interface Admission {
   readonly checks: readonly Restrictions[];
   readonly maxFiles: number | null;
   readonly messages: Messages;
-  readonly status: "idle" | "preparing";
-  readonly bound: boolean;
+  readonly transforms: boolean;
+  readonly sends: boolean;
+  readonly previews: boolean;
 }
 
 const edit = <Done, Meta>(
@@ -274,28 +341,109 @@ const edit = <Done, Meta>(
     : state;
 };
 
+const viewOf = <Done, Meta>(
+  base: FileBase<Meta>,
+  phase: Phase<Done>
+): View<Done, Meta> => {
+  switch (phase.at) {
+    case "preparing":
+    case "idle":
+    case "canceled": {
+      return { ...base, status: phase.at };
+    }
+
+    case "authorizing":
+    case "ready":
+    case "backoff": {
+      return { ...base, status: "queued" };
+    }
+
+    case "sending": {
+      return { ...base, progress: phase.progress, status: "uploading" };
+    }
+
+    case "paused": {
+      return { ...base, progress: phase.progress, status: "paused" };
+    }
+
+    case "complete": {
+      return { ...base, result: phase.result, status: "complete" };
+    }
+
+    case "failed": {
+      return {
+        ...base,
+        attempts: phase.attempts,
+        error: phase.error,
+        status: "failed",
+      };
+    }
+
+    default: {
+      return absurd(phase);
+    }
+  }
+};
+
+const at = <Done, Meta>(
+  tracked: Tracked<Done, Meta>,
+  phase: Phase<Done>
+): Tracked<Done, Meta> => {
+  const view = viewOf(baseOf(tracked.view), phase);
+
+  return {
+    ...tracked,
+    phase,
+    view:
+      view.status === "queued" && tracked.view.status === "queued"
+        ? tracked.view
+        : view,
+  };
+};
+
+const shift = <Done, Meta>(
+  state: State<Done, Meta>,
+  phaseOf: (tracked: Tracked<Done, Meta>) => Phase<Done> | null
+): State<Done, Meta> => {
+  const files = state.files.map((tracked) => {
+    const phase = phaseOf(tracked);
+
+    return phase === null ? tracked : at(tracked, phase);
+  });
+
+  return files.some((tracked, index) => tracked !== state.files[index])
+    ? { ...state, files }
+    : state;
+};
+
 const among =
   (ids: ReadonlySet<string> | null, statuses: readonly Status[]) =>
   <Done, Meta>({ view }: Tracked<Done, Meta>) =>
     (ids === null || ids.has(view.id)) && statuses.includes(view.status);
 
-const moveTo =
-  (status: "idle" | "preparing" | "queued" | "canceled") =>
-  <Done, Meta>(tracked: Tracked<Done, Meta>): Tracked<Done, Meta> => ({
-    ...tracked,
-    attempts: 0,
-    bound: false,
-    due: 0,
-    plan: null,
-    view: { ...baseOf(tracked.view), status },
-  });
+const sendsOnceReady = <Done, Meta>(
+  { awaiting }: State<Done, Meta>,
+  { phase }: Tracked<Done, Meta>
+) => phase.at === "idle" && (phase.sendsWith !== null || awaiting);
 
-export const admit = <Done, Meta>(
+const underway =
+  <Done, Meta>(
+    state: State<Done, Meta>,
+    ids: ReadonlySet<string> | null,
+    statuses: readonly Status[]
+  ) =>
+  (tracked: Tracked<Done, Meta>) =>
+    among(ids, statuses)(tracked) ||
+    (among(ids, ["idle"])(tracked) && sendsOnceReady(state, tracked));
+
+const resting = { at: "idle", sendsWith: null } as const;
+
+const canceled = { at: "canceled" } as const;
+
+const listing = <Done, Meta>(
   state: State<Done, Meta>,
-  { bound, checks, messages, status, ...admission }: Admission,
-  incoming: readonly Incoming<Meta>[],
-  saved: readonly CompletedFile<Done, Meta>[],
-  duplicates: readonly Pick<Incoming<Meta>, "file" | "id">[]
+  { checks, messages, previews, sends, transforms, ...admission }: Admission,
+  { duplicates, incoming, saved }: Arrival<Done, Meta>
 ): State<Done, Meta> => {
   const fresh = unseen(state, saved);
 
@@ -335,32 +483,29 @@ export const admit = <Done, Meta>(
   const kept = maxFiles === 1 && accepted.length > 0 ? [] : fresh;
   const restored = maxFiles === 1 ? kept.slice(-1) : kept;
   const replace = maxFiles === 1 && accepted.length + restored.length > 0;
+  const group = state.issued;
 
   return {
     ...state,
     files: [
       ...(replace ? [] : state.files),
       ...restored.map((view): Tracked<Done, Meta> => ({
-        attempts: 0,
-        bound: false,
-        due: 0,
+        phase: { at: "complete", result: view.result },
         picked: null,
-        plan: null,
+        previewing: null,
         source: { kind: "saved" },
-        started: 0,
         transformed: true,
         view,
       })),
       ...accepted.map(
         ({ file, id, meta, picked, relativePath }): Tracked<Done, Meta> => ({
-          attempts: 0,
-          bound,
-          due: 0,
+          phase: transforms
+            ? { at: "preparing", group, sends }
+            : { at: "idle", sendsWith: sends ? group : null },
           picked,
-          plan: null,
+          previewing: previews && file.type.startsWith("image/") ? file : null,
           source: { file, kind: "local" },
-          started: 0,
-          transformed: status === "idle",
+          transformed: !transforms,
           view: {
             id,
             meta,
@@ -368,12 +513,13 @@ export const admit = <Done, Meta>(
             preview: null,
             relativePath,
             size: file.size,
-            status,
+            status: transforms ? "preparing" : "idle",
             type: file.type,
           },
         })
       ),
     ],
+    issued: group + 1,
     rejections: [
       ...duplicates.map(({ file, id }): Rejection => {
         const duplicate = { file, id, reason: "duplicate" as const };
@@ -386,92 +532,189 @@ export const admit = <Done, Meta>(
   };
 };
 
+export const admit = <Done, Meta>(
+  state: State<Done, Meta>,
+  admission: Admission,
+  arrival: Arrival<Done, Meta>
+): State<Done, Meta> => {
+  const next = listing(state, admission, arrival);
+
+  const arrived = new Set(
+    [...arrival.incoming, ...arrival.saved].map(({ id }) => id)
+  );
+
+  const supersedes =
+    admission.maxFiles === 1 &&
+    next !== state &&
+    next.files.some(({ view }) => arrived.has(view.id));
+
+  const deciding = next.deciding.filter(({ add }) =>
+    supersedes ? add > arrival.add : add !== arrival.add
+  );
+
+  return deciding.length === next.deciding.length
+    ? next
+    : { ...next, deciding };
+};
+
+export const decide = <Done, Meta>(
+  state: State<Done, Meta>,
+  pending: Deciding
+): State<Done, Meta> => ({
+  ...state,
+  deciding: [...state.deciding, pending],
+});
+
+export const decided = <Done, Meta>(
+  state: State<Done, Meta>,
+  add: number
+): State<Done, Meta> =>
+  state.deciding.some((pending) => pending.add === add)
+    ? {
+        ...state,
+        deciding: state.deciding.filter((pending) => pending.add !== add),
+      }
+    : state;
+
 export const prepared = <Done, Meta>(
   state: State<Done, Meta>,
   restrictions: Restrictions,
   messages: Messages,
-  id: string,
+  { group, id }: { readonly id: string; readonly group: number },
   file: File
-): State<Done, Meta> =>
-  Option.match(
-    Array.findFirst(state.files, among(new Set([id]), ["preparing"])),
-    {
-      onNone: () => state,
-      onSome: (target) =>
-        Result.match(checked([restrictions], messages, { file, id }), {
-          onFailure: (rejection) => ({
-            ...state,
-            files: state.files.filter((tracked) => tracked !== target),
-            rejections: [...state.rejections, rejection],
-          }),
-          onSuccess: () =>
-            edit(
-              state,
-              (tracked) => tracked === target,
-              (tracked) => ({
-                ...tracked,
-                source: { file, kind: "local" },
-                transformed: true,
-                view: {
-                  ...baseOf(tracked.view),
-                  name: file.name,
-                  size: file.size,
-                  status: "idle",
-                  type: file.type,
-                },
-              })
-            ),
-        }),
-    }
+): State<Done, Meta> => {
+  const target = state.files.find(
+    ({ phase, view }) =>
+      view.id === id && phase.at === "preparing" && phase.group === group
   );
 
-export const movable =
-  (ids: ReadonlySet<string>, from: readonly Status[]) =>
-  <Done, Meta>(tracked: Tracked<Done, Meta>) =>
-    tracked.transformed && among(ids, from)(tracked);
+  if (target === undefined || target.phase.at !== "preparing") {
+    return state;
+  }
 
-export const queue = <Done, Meta>(
+  const { sends } = target.phase;
+
+  return Result.match(checked([restrictions], messages, { file, id }), {
+    onFailure: (rejection) => ({
+      ...state,
+      files: state.files.filter((tracked) => tracked !== target),
+      rejections: [...state.rejections, rejection],
+    }),
+    onSuccess: () =>
+      edit(
+        state,
+        (tracked) => tracked === target,
+        (tracked) =>
+          at(
+            {
+              ...tracked,
+              source: { file, kind: "local" },
+              transformed: true,
+              view: {
+                ...tracked.view,
+                name: file.name,
+                size: file.size,
+                type: file.type,
+              },
+            },
+            { at: "idle", sendsWith: sends ? group : null }
+          )
+      ),
+  });
+};
+
+export const unprepared = <Done, Meta>(
   state: State<Done, Meta>,
-  ids: ReadonlySet<string>,
-  from: readonly Status[]
-): State<Done, Meta> => edit(state, movable(ids, from), moveTo("queued"));
+  { group, id }: { readonly id: string; readonly group: number },
+  error: UploadError
+): State<Done, Meta> =>
+  shift(state, ({ phase, view }) =>
+    view.id === id && phase.at === "preparing" && phase.group === group
+      ? { at: "failed", attempts: 0, error }
+      : null
+  );
+
+const batched = <Done, Meta>(
+  state: State<Done, Meta>,
+  matches: (tracked: Tracked<Done, Meta>) => boolean
+): State<Done, Meta> => {
+  const batch = state.issued;
+
+  const next = shift(state, (tracked) =>
+    tracked.transformed && matches(tracked)
+      ? { at: "authorizing", batch }
+      : null
+  );
+
+  return next === state ? state : { ...next, issued: batch + 1 };
+};
+
+export const resume = <Done, Meta>(
+  state: State<Done, Meta>,
+  ids: ReadonlySet<string> | null
+): State<Done, Meta> => batched(state, among(ids, ["paused"]));
+
+export const retryFailed = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> =>
+  batched(state, ({ phase }) => phase.at === "failed" && phase.error.retryable);
+
+export const retry = <Done, Meta>(
+  state: State<Done, Meta>,
+  id: string
+): State<Done, Meta> => {
+  const stopped = among(new Set([id]), ["failed", "canceled"]);
+  const group = state.issued;
+
+  const next = shift(state, (tracked) =>
+    !tracked.transformed && stopped(tracked)
+      ? { at: "preparing", group, sends: true }
+      : null
+  );
+
+  return next === state
+    ? batched(state, stopped)
+    : { ...next, issued: group + 1 };
+};
+
+export const requestUpload = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => (state.awaiting ? state : { ...state, awaiting: true });
 
 export const unqueue = <Done, Meta>(
   state: State<Done, Meta>,
-  ids: ReadonlySet<string>
+  batch: number
 ): State<Done, Meta> =>
-  edit(
-    state,
-    (tracked) => among(ids, ["queued"])(tracked) && tracked.plan === null,
-    moveTo("idle")
+  shift(state, ({ phase }) =>
+    phase.at === "authorizing" && phase.batch === batch ? resting : null
   );
 
 export const refuseBatch = <Done, Meta>(
   state: State<Done, Meta>,
-  ids: ReadonlySet<string>,
+  batch: number,
   error: UploadError,
   attempts: number
 ): State<Done, Meta> =>
-  edit(
-    state,
-    (tracked) => among(ids, ["queued"])(tracked) && tracked.plan === null,
-    (tracked) => ({
-      ...tracked,
-      view: { ...baseOf(tracked.view), attempts, error, status: "failed" },
-    })
+  shift(state, ({ phase }) =>
+    phase.at === "authorizing" && phase.batch === batch
+      ? { at: "failed", attempts, error }
+      : null
   );
 
 export const planned = <Done, Meta>(
   state: State<Done, Meta>,
+  batch: number,
   plans: ReadonlyMap<string, Plan<Done>>
 ): State<Done, Meta> =>
-  edit(
-    state,
-    (tracked) =>
-      among(new Set(plans.keys()), ["queued"])(tracked) &&
-      tracked.plan === null,
-    (tracked) => ({ ...tracked, plan: plans.get(tracked.view.id) ?? null })
-  );
+  shift(state, ({ phase, view }) => {
+    if (phase.at !== "authorizing" || phase.batch !== batch) {
+      return null;
+    }
+
+    const plan = plans.get(view.id);
+
+    return plan === undefined ? resting : { at: "ready", attempts: 0, plan };
+  });
 
 const progressAt = (
   loaded: number,
@@ -492,187 +735,190 @@ const progressOf = (loaded: number, total: number, elapsed: number) =>
     elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0
   );
 
+export const sendPrefix = (id: string) => `send:${id}:`;
+
+const sentWithGroup = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => {
+  const preparing = new Set(
+    state.files.flatMap(({ phase }) =>
+      phase.at === "preparing" ? [phase.group] : []
+    )
+  );
+
+  return shift(state, ({ phase }) =>
+    phase.at === "idle" &&
+    phase.sendsWith !== null &&
+    !preparing.has(phase.sendsWith)
+      ? { at: "authorizing", batch: phase.sendsWith }
+      : null
+  );
+};
+
+const sentOnRequest = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> =>
+  !state.awaiting ||
+  state.deciding.length > 0 ||
+  state.files.some(({ phase }) => phase.at === "preparing")
+    ? state
+    : { ...batched(state, among(null, ["idle", "failed"])), awaiting: false };
+
 export const pump = <Done, Meta>(
   state: State<Done, Meta>,
   concurrency: number,
   now: number
-): readonly [State<Done, Meta>, readonly Started<Done>[]] => {
-  const uploading = state.files.filter(
-    ({ view }) => view.status === "uploading"
+): State<Done, Meta> => {
+  const sending = state.files.filter(
+    ({ phase }) => phase.at === "sending"
   ).length;
 
-  const starting = new Set(
+  const starting = new Map(
     state.files
-      .filter(
-        ({ due, plan, view }) =>
-          view.status === "queued" && plan !== null && due === 0
-      )
-      .slice(0, Math.max(0, concurrency - uploading))
+      .filter(({ phase }) => phase.at === "ready")
+      .slice(0, Math.max(0, concurrency - sending))
+      .map((tracked, index) => [tracked, state.issued + index] as const)
   );
 
-  return [
-    edit(
-      state,
-      (tracked) => starting.has(tracked),
-      (tracked) => ({
-        ...tracked,
-        attempts: tracked.attempts + 1,
-        started: now,
-        view: {
-          ...baseOf(tracked.view),
+  const next = shift(state, (tracked) => {
+    const run = starting.get(tracked);
+
+    return run === undefined || tracked.phase.at !== "ready"
+      ? null
+      : {
+          at: "sending",
+          attempts: tracked.phase.attempts + 1,
+          plan: tracked.phase.plan,
           progress: progressOf(0, tracked.view.size, 0),
-          status: "uploading",
-        },
-      })
-    ),
-    [...starting].flatMap(({ plan, view }) =>
-      plan === null ? [] : [{ id: view.id, plan }]
-    ),
-  ];
+          run,
+          started: now,
+        };
+  });
+
+  return next === state
+    ? state
+    : { ...next, issued: state.issued + starting.size };
 };
+
+export const dispatch = <Done, Meta>(
+  state: State<Done, Meta>
+): State<Done, Meta> => sentOnRequest(sentWithGroup(state));
 
 export const progressed = <Done, Meta>(
   state: State<Done, Meta>,
-  loaded: ReadonlyMap<string, number>,
+  loaded: ReadonlyMap<number, number>,
   now: number
 ): State<Done, Meta> =>
-  edit(
-    state,
-    ({ view }) =>
-      view.status === "uploading" &&
-      (loaded.get(view.id) ?? 0) !== view.progress.loaded,
-    (tracked) => ({
-      ...tracked,
-      view: {
-        ...baseOf(tracked.view),
-        progress: progressOf(
-          loaded.get(tracked.view.id) ?? 0,
-          tracked.view.size,
-          now - tracked.started
-        ),
-        status: "uploading",
-      },
-    })
-  );
+  shift(state, ({ phase, view }) => {
+    if (phase.at !== "sending") {
+      return null;
+    }
+
+    const sent = loaded.get(phase.run) ?? 0;
+
+    return sent === phase.progress.loaded
+      ? null
+      : {
+          ...phase,
+          progress: progressOf(sent, view.size, now - phase.started),
+        };
+  });
 
 export const complete = <Done, Meta>(
   state: State<Done, Meta>,
-  id: string,
+  run: number,
   result: Done
 ): State<Done, Meta> =>
-  edit(state, among(new Set([id]), ["uploading"]), (tracked) => ({
-    ...tracked,
-    plan: null,
-    view: { ...baseOf(tracked.view), result, status: "complete" },
-  }));
+  shift(state, ({ phase }) =>
+    phase.at === "sending" && phase.run === run
+      ? { at: "complete", result }
+      : null
+  );
 
 export const fail = <Done, Meta>(
   state: State<Done, Meta>,
-  id: string,
+  run: number,
   error: UploadError,
   { attempts, now }: { readonly attempts: number; readonly now: number }
 ): State<Done, Meta> =>
-  edit(state, among(new Set([id]), ["preparing", "uploading"]), (tracked) =>
-    tracked.view.status === "uploading" &&
-    error.retryable &&
-    tracked.attempts < attempts
+  shift(state, ({ phase }) => {
+    if (phase.at !== "sending" || phase.run !== run) {
+      return null;
+    }
+
+    return error.retryable && phase.attempts < attempts
       ? {
-          ...tracked,
-          due: now + backoffMillis(tracked.attempts),
-          view: { ...baseOf(tracked.view), status: "queued" },
+          at: "backoff",
+          attempts: phase.attempts,
+          due: now + backoffMillis(phase.attempts),
+          plan: phase.plan,
         }
-      : {
-          ...tracked,
-          plan: null,
-          view: {
-            ...baseOf(tracked.view),
-            attempts: tracked.attempts,
-            error,
-            status: "failed",
-          },
-        }
-  );
+      : { at: "failed", attempts: phase.attempts, error };
+  });
 
 export const backedOff = <Done, Meta>(
   state: State<Done, Meta>,
   id: string,
   due: number
 ): State<Done, Meta> =>
-  edit(
-    state,
-    (tracked) =>
-      among(new Set([id]), ["queued"])(tracked) && tracked.due === due,
-    (tracked) => ({ ...tracked, due: 0 })
+  shift(state, ({ phase, view }) =>
+    view.id === id && phase.at === "backoff" && phase.due === due
+      ? { at: "ready", attempts: phase.attempts, plan: phase.plan }
+      : null
   );
-
-export const reprepare = <Done, Meta>(
-  state: State<Done, Meta>,
-  id: string
-): State<Done, Meta> =>
-  edit(
-    state,
-    (tracked) =>
-      among(new Set([id]), ["canceled", "failed"])(tracked) &&
-      !tracked.transformed,
-    (tracked) => ({ ...moveTo("preparing")(tracked), bound: true })
-  );
-
-export const awaitUpload = <Done, Meta>(
-  state: State<Done, Meta>
-): State<Done, Meta> => ({ ...state, awaiting: state.awaiting + 1 });
-
-export const stopAwaiting = <Done, Meta>(
-  state: State<Done, Meta>
-): State<Done, Meta> => ({ ...state, awaiting: state.awaiting - 1 });
-
-export const awaitDecision = <Done, Meta>(
-  state: State<Done, Meta>
-): State<Done, Meta> => ({ ...state, deciding: state.deciding + 1 });
-
-export const stopDeciding = <Done, Meta>(
-  state: State<Done, Meta>
-): State<Done, Meta> => ({ ...state, deciding: state.deciding - 1 });
-
-const pausedProgress = <Done, Meta>(view: View<Done, Meta>): Progress =>
-  view.status === "uploading"
-    ? { ...view.progress, bytesPerSecond: 0, eta: null }
-    : progressAt(0, view.size, 0);
 
 export const pause = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string> | null
-): State<Done, Meta> =>
-  edit(state, among(ids, ["queued", "uploading"]), (tracked) => ({
-    ...tracked,
-    attempts: 0,
-    bound: false,
-    due: 0,
-    plan: null,
-    view: {
-      ...baseOf(tracked.view),
-      progress: pausedProgress(tracked.view),
-      status: "paused",
-    },
-  }));
+): State<Done, Meta> => {
+  const active = underway(state, ids, ["queued", "uploading"]);
+
+  return shift(state, (tracked) => {
+    if (!active(tracked)) {
+      return null;
+    }
+
+    return {
+      at: "paused",
+      progress:
+        tracked.phase.at === "sending"
+          ? { ...tracked.phase.progress, bytesPerSecond: 0, eta: null }
+          : progressAt(0, tracked.view.size, 0),
+    };
+  });
+};
 
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string> | null
-): State<Done, Meta> =>
-  edit(
-    state,
-    among(ids, ["preparing", "queued", "uploading", "paused"]),
-    moveTo("canceled")
-  );
+): State<Done, Meta> => {
+  const stopping = underway(state, ids, [
+    "preparing",
+    "queued",
+    "uploading",
+    "paused",
+  ]);
+
+  return shift(state, (tracked) => (stopping(tracked) ? canceled : null));
+};
+
+const open = among(null, [
+  "idle",
+  "preparing",
+  "queued",
+  "uploading",
+  "paused",
+]);
 
 export const abandon = <Done, Meta>(
   state: State<Done, Meta>
-): State<Done, Meta> =>
-  edit(
-    state,
-    among(null, ["idle", "preparing", "queued", "uploading", "paused"]),
-    moveTo("canceled")
-  );
+): State<Done, Meta> => {
+  const stopped = shift(state, (tracked) => (open(tracked) ? canceled : null));
+
+  return stopped.awaiting || stopped.deciding.length > 0
+    ? { ...stopped, awaiting: false, deciding: [] }
+    : stopped;
+};
 
 export const remove = <Done, Meta>(
   state: State<Done, Meta>,
@@ -685,13 +931,19 @@ export const remove = <Done, Meta>(
 export const previewed = <Done, Meta>(
   state: State<Done, Meta>,
   id: string,
-  url: string
+  url: string | null
 ): State<Done, Meta> =>
   edit(
     state,
-    ({ source, view }) =>
-      source.kind === "local" && view.id === id && view.preview === null,
-    (tracked) => ({ ...tracked, view: { ...tracked.view, preview: url } })
+    ({ previewing, view }) => view.id === id && previewing !== null,
+    (tracked) => ({
+      ...tracked,
+      previewing: null,
+      view:
+        url === null || tracked.view.preview !== null
+          ? tracked.view
+          : { ...tracked.view, preview: url },
+    })
   );
 
 export const previewsOf = <Done, Meta>(
@@ -733,7 +985,70 @@ export const reset = <Done, Meta>(
 ): State<Done, Meta> =>
   state.files.length === 0 && state.rejections.length === 0
     ? state
-    : { ...initial(), awaiting: state.awaiting, deciding: state.deciding };
+    : { ...state, files: [], rejections: [] };
+
+export const worksOf = <Done, Meta>(
+  state: State<Done, Meta>
+): ReadonlyMap<string, Work<Done>> => {
+  const works = new Map<string, Work<Done>>(
+    state.deciding.map(({ add, settle }) => [
+      `decide:${add}`,
+      { kind: "decide", settle },
+    ])
+  );
+
+  const transforming = new Set<number>();
+  let previewing = false;
+
+  for (const { phase, previewing: file, source, view } of state.files) {
+    const { id } = view;
+
+    if (file !== null && !previewing) {
+      previewing = true;
+      works.set(`preview:${id}`, { file, id, kind: "preview" });
+    }
+
+    if (
+      phase.at === "preparing" &&
+      source.kind === "local" &&
+      !transforming.has(phase.group)
+    ) {
+      transforming.add(phase.group);
+      works.set(`transform:${id}:${phase.group}`, {
+        file: source.file,
+        group: phase.group,
+        id,
+        kind: "transform",
+      });
+    }
+
+    if (phase.at === "authorizing") {
+      works.set(`authorize:${phase.batch}`, {
+        batch: phase.batch,
+        kind: "authorize",
+      });
+    }
+
+    if (phase.at === "backoff") {
+      works.set(`wake:${id}:${phase.due}`, {
+        due: phase.due,
+        id,
+        kind: "wake",
+      });
+    }
+
+    if (phase.at === "sending") {
+      works.set(`${sendPrefix(id)}${phase.run}`, {
+        id,
+        kind: "send",
+        plan: phase.plan,
+        run: phase.run,
+      });
+    }
+  }
+
+  return works;
+};
 
 interface Share {
   readonly loaded: number;
@@ -800,18 +1115,17 @@ const sameProgress = (left: Progress, right: Progress) =>
   left.bytesPerSecond === right.bytesPerSecond &&
   left.eta === right.eta;
 
-const statusOf = <Done, Meta>({
-  awaiting,
-  deciding,
-  files,
-}: State<Done, Meta>): Snapshot<Done, Meta>["status"] => {
+const statusOf = <Done, Meta>(
+  state: State<Done, Meta>
+): Snapshot<Done, Meta>["status"] => {
+  const { awaiting, deciding, files } = state;
   const kept = files.filter(({ view }) => view.status !== "canceled");
 
-  const sending = ({ bound, view }: Tracked<Done, Meta>) =>
-    view.status === "queued" ||
-    view.status === "uploading" ||
-    ((view.status === "preparing" || view.status === "idle") &&
-      (bound || awaiting > 0));
+  const sending = (tracked: Tracked<Done, Meta>) =>
+    tracked.view.status === "queued" ||
+    tracked.view.status === "uploading" ||
+    (tracked.phase.at === "preparing" && (tracked.phase.sends || awaiting)) ||
+    sendsOnceReady(state, tracked);
 
   if (kept.some(sending)) {
     return "uploading";
@@ -823,7 +1137,7 @@ const statusOf = <Done, Meta>({
 
   if (
     kept.length === 0 ||
-    deciding > 0 ||
+    deciding.length > 0 ||
     kept.some(
       ({ view }) => view.status === "idle" || view.status === "preparing"
     )
@@ -855,10 +1169,10 @@ export const sameView = <Done, Meta>(
   left: State<Done, Meta>,
   right: State<Done, Meta>
 ) =>
-  left.files === right.files &&
+  left.files.length === right.files.length &&
+  left.files.every(({ view }, index) => view === right.files[index]?.view) &&
   left.rejections === right.rejections &&
-  ((left.awaiting === right.awaiting && left.deciding === right.deciding) ||
-    statusOf(left) === statusOf(right));
+  statusOf(left) === statusOf(right);
 
 export interface Declared {
   readonly accept: readonly string[];

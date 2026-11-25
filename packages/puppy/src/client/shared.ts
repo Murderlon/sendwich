@@ -99,6 +99,22 @@ export function called<A, B>(
   );
 }
 
+type StringRecord = Readonly<Record<string, string>>;
+
+export const recordOption = <Context>(
+  given:
+    | StringRecord
+    | ((
+        context: NoInfer<Context> & { readonly signal: AbortSignal }
+      ) => StringRecord | Promise<StringRecord>)
+    | undefined,
+  context: Context,
+  problem: Problem
+): Effect.Effect<StringRecord, UploadFailure> =>
+  Predicate.isFunction(given)
+    ? called((signal) => given({ ...context, signal }), problem, stringRecord)
+    : Effect.succeed(given ?? {});
+
 const hexOf = (byte: number) => byte.toString(16).padStart(2, "0");
 
 export const aborted = (signal: AbortSignal) =>

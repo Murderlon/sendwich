@@ -2168,6 +2168,310 @@ describe("a saved file added to an uploader", () => {
       })
   );
 
+  it.effect(
+    "sends nothing for a queued file when a cancel() made from another file's abort stops it before its turn",
+    () =>
+      Effect.gen(function* cancelFromAbort() {
+        const backend = receiver();
+        const signing = gate<null>();
+
+        const uploader = httpUpload({
+          headers: ({ file, signal }) => {
+            if (file.name !== "first.png") {
+              return {};
+            }
+
+            signal.addEventListener("abort", () => {
+              uploader.cancel();
+            });
+            signing.open(null);
+
+            return gate<Readonly<Record<string, string>>>().promise;
+          },
+          url: endpoint,
+        }).uploader({ concurrency: 1 });
+
+        uploader.add([pngFile("first.png"), pngFile("second.png")]);
+
+        const done = uploader.upload();
+
+        yield* run(() => signing.promise);
+        uploader.cancel(uploader.getSnapshot().files[0]?.id);
+
+        const { canceled } = yield* run(() => done);
+
+        yield* quiet;
+
+        expect([canceled.map(({ name }) => name), backend.log()]).toStrictEqual(
+          [["first.png", "second.png"], []]
+        );
+      })
+  );
+
+  it.effect(
+    "shows a transformed file as idle before a waiting upload() sends it, so a listener can still remove it",
+    () =>
+      Effect.gen(function* idleBeforeSend() {
+        const backend = receiver();
+        const transform = gate<File>();
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          transform: () => transform.promise,
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file?.status === "idle") {
+            uploader.remove(file.id);
+          }
+        });
+        uploader.add([pngFile("picked.png")]);
+
+        const done = uploader.upload();
+
+        transform.open(pngFile("transformed.png"));
+
+        const { completed } = yield* run(() => done);
+
+        expect([completed, backend.log()]).toStrictEqual([[], []]);
+      })
+  );
+
+  it.effect(
+    "settles upload() when meta throws for a file an awaited onBeforeAdd let in",
+    () =>
+      Effect.gen(function* metaThrowsLate() {
+        const backend = receiver();
+        const decision = gate<File>();
+
+        const uploader = httpUpload<unknown, Caption>({
+          url: endpoint,
+        }).uploader({
+          meta: () => {
+            throw new Error("the caption store is down");
+          },
+          onBeforeAdd: () => decision.promise,
+        });
+
+        uploader.add([pngFile("picked.png")]);
+
+        const done = uploader.upload();
+
+        decision.open(pngFile("accepted.png"));
+
+        expect([yield* run(() => done), backend.log()]).toStrictEqual([
+          { canceled: [], completed: [], failed: [], rejections: [] },
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "sends a file a listener adds and uploads as another completes, also when onFileComplete throws",
+    () =>
+      Effect.gen(function* uploadFromCompletion() {
+        const backend = receiver();
+        const uploads: Promise<unknown>[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onFileComplete: () => {
+            throw new Error("the completion hook broke");
+          },
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (uploads.length === 1 && file?.status === "complete") {
+            uploader.add([pngFile("second.png")]);
+            uploads.push(uploader.upload());
+          }
+        });
+        uploader.add([pngFile("first.png")]);
+        uploads.push(uploader.upload());
+
+        yield* poll(() => uploads.length === 2);
+        yield* run(() => Promise.all(uploads));
+
+        expect(backend.log()).toStrictEqual([
+          "POST first.png 200",
+          "POST second.png 200",
+        ]);
+      })
+  );
+
+  it.effect(
+    "settles an upload() when its file finishes, while a later upload() still waits for an onBeforeAdd answer",
+    () =>
+      Effect.gen(function* earlierUploadSettles() {
+        const backend = receiver(() => "hold");
+        const dialog = gate<File | false>();
+        const order: string[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          onBeforeAdd: (file) =>
+            file.name === "first.png" ? file : dialog.promise,
+        });
+
+        uploader.add([pngFile("first.png")]);
+
+        const first = uploader.upload();
+
+        yield* poll(() => backend.open().length === 1);
+        uploader.add([pngFile("second.png")]);
+
+        const second = uploader.upload();
+
+        const settled = yield* Effect.forkChild(
+          Effect.all(
+            [first, second].map((upload, index) =>
+              run(() => upload).pipe(
+                Effect.flatMap(({ completed }) =>
+                  Effect.sync(() => {
+                    order.push(
+                      `upload ${index + 1} completed ${completed.map(({ name }) => name).join(",")}`
+                    );
+                  })
+                )
+              )
+            ),
+            { concurrency: "unbounded" }
+          )
+        );
+
+        yield* quiet;
+        backend.open()[0]?.respond(200, { name: "first.png" });
+        yield* quiet;
+        yield* quiet;
+        order.push("the dialog answers");
+        dialog.open(false);
+        yield* Fiber.join(settled);
+
+        expect(order).toStrictEqual([
+          "upload 1 completed first.png",
+          "the dialog answers",
+          "upload 2 completed first.png",
+        ]);
+      })
+  );
+
+  it.effect(
+    "notifies listeners once per change they can see while a queued file waits for its turn",
+    () =>
+      Effect.gen(function* noRepeatedSnapshot() {
+        const backend = receiver(() => "hold");
+        const seen: string[] = [];
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          concurrency: 1,
+        });
+
+        uploader.add([pngFile("first.png")]);
+        void uploader.upload();
+        yield* poll(() => backend.open().length === 1);
+        uploader.subscribe((snapshot) => {
+          seen.push(JSON.stringify(snapshot));
+        });
+        uploader.add([pngFile("second.png")]);
+        void uploader.upload();
+        yield* quiet;
+        yield* quiet;
+
+        expect([
+          seen.map((snapshot) => snapshot.match(/"status":"\w+"/gu)?.join(" ")),
+          seen.filter((snapshot, at) => snapshot === seen[at - 1]),
+        ]).toStrictEqual([
+          [
+            '"status":"uploading" "status":"idle" "status":"uploading"',
+            '"status":"uploading" "status":"queued" "status":"uploading"',
+          ],
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "cancels a ready file that autoUpload holds until the rest of its add is transformed",
+    () =>
+      Effect.gen(function* cancelBeforeAutoUpload() {
+        const backend = receiver();
+        const slow = gate<File>();
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          autoUpload: true,
+          transform: (file) => (file.name === "slow.png" ? slow.promise : file),
+        });
+
+        uploader.add([pngFile("ready.png"), pngFile("slow.png")]);
+
+        const held = yield* until(
+          uploader,
+          ({ files }) => files[0]?.status === "idle"
+        );
+
+        uploader.cancel(held.files[0]?.id);
+        slow.open(pngFile("slow.png"));
+        yield* until(uploader, ({ status }) => status === "success");
+
+        expect([
+          held.status,
+          uploader
+            .getSnapshot()
+            .files.map(({ name, status }) => `${name} ${status}`),
+          backend.log(),
+        ]).toStrictEqual([
+          "uploading",
+          ["ready.png canceled", "slow.png complete"],
+          ["POST slow.png 200"],
+        ]);
+      })
+  );
+
+  it.effect(
+    "pauses a ready file that a waiting upload() is about to send, and sends it on resume",
+    () =>
+      Effect.gen(function* pauseBeforeWaitingUpload() {
+        const backend = receiver();
+        const slow = gate<File>();
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          transform: (file) => (file.name === "slow.png" ? slow.promise : file),
+        });
+
+        uploader.add([pngFile("ready.png"), pngFile("slow.png")]);
+
+        const done = uploader.upload();
+
+        const held = yield* until(
+          uploader,
+          ({ files }) => files[0]?.status === "idle"
+        );
+
+        uploader.pause(held.files[0]?.id);
+        slow.open(pngFile("slow.png"));
+
+        const waiting = yield* until(
+          uploader,
+          ({ files }) => files[1]?.status === "complete"
+        );
+
+        const sent = backend.log();
+
+        uploader.resume(held.files[0]?.id);
+
+        const { completed } = yield* run(() => done);
+
+        expect([
+          waiting.files.map(({ name, status }) => `${name} ${status}`),
+          sent,
+          completed.map(({ name }) => name),
+          backend.log(),
+        ]).toStrictEqual([
+          ["ready.png paused", "slow.png complete"],
+          ["POST slow.png 200"],
+          ["ready.png", "slow.png"],
+          ["POST slow.png 200", "POST ready.png 200"],
+        ]);
+      })
+  );
+
   it.effect("uploads a File that carries a status property of its own", () =>
     Effect.gen(function* taggedFile() {
       const backend = receiver();
