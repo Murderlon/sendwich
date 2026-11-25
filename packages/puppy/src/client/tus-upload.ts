@@ -349,6 +349,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
       ),
     release: created.forget,
     restrictions: restrictionsOf(parsed),
+    resumable: false,
   };
 
   return looseHandle({

@@ -999,6 +999,7 @@ export function s3Upload<Meta, Input>(
         : grantedPlans(options.endpoint, batch),
     release,
     restrictions: restrictionsOf(parsed),
+    resumable: false,
   };
 
   return looseHandle({

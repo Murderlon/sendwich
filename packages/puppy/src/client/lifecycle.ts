@@ -623,13 +623,35 @@ export const stopAwaiting = <Done, Meta>(
   state: State<Done, Meta>
 ): State<Done, Meta> => ({ ...state, awaiting: state.awaiting - 1 });
 
+const pausedProgress = <Done, Meta>(view: View<Done, Meta>): Progress =>
+  view.status === "uploading"
+    ? { ...view.progress, bytesPerSecond: 0, eta: null }
+    : progressAt(0, view.size, 0);
+
+export const pause = <Done, Meta>(
+  state: State<Done, Meta>,
+  ids: ReadonlySet<string> | null
+): State<Done, Meta> =>
+  edit(state, among(ids, ["queued", "uploading"]), (tracked) => ({
+    ...tracked,
+    attempts: 0,
+    bound: false,
+    due: 0,
+    plan: null,
+    view: {
+      ...baseOf(tracked.view),
+      progress: pausedProgress(tracked.view),
+      status: "paused",
+    },
+  }));
+
 export const cancel = <Done, Meta>(
   state: State<Done, Meta>,
   ids: ReadonlySet<string> | null
 ): State<Done, Meta> =>
   edit(
     state,
-    among(ids, ["preparing", "queued", "uploading"]),
+    among(ids, ["preparing", "queued", "uploading", "paused"]),
     moveTo("canceled")
   );
 
@@ -638,7 +660,7 @@ export const abandon = <Done, Meta>(
 ): State<Done, Meta> =>
   edit(
     state,
-    among(null, ["idle", "preparing", "queued", "uploading"]),
+    among(null, ["idle", "preparing", "queued", "uploading", "paused"]),
     moveTo("canceled")
   );
 
@@ -723,6 +745,10 @@ const counted = <Done, Meta>(view: View<Done, Meta>): Share => {
       };
     }
 
+    case "paused": {
+      return { loaded: view.progress.loaded, rate: 0, total: view.size };
+    }
+
     case "complete": {
       return { loaded: view.size, rate: 0, total: view.size };
     }
@@ -780,6 +806,10 @@ const statusOf = <Done, Meta>({
     return "uploading";
   }
 
+  if (kept.some(({ view }) => view.status === "paused")) {
+    return "paused";
+  }
+
   if (
     kept.length === 0 ||
     kept.some(
@@ -820,12 +850,13 @@ export const sameView = <Done, Meta>(
 export interface Declared {
   readonly accept: readonly string[];
   readonly maxFiles: number | null;
+  readonly resumable: boolean;
 }
 
 export const snapshotOf = <Done, Meta>(
   state: State<Done, Meta>,
   previous: Snapshot<Done, Meta> | null,
-  { accept, maxFiles }: Declared
+  { accept, maxFiles, resumable }: Declared
 ): Snapshot<Done, Meta> => {
   const files = state.files.map(({ view }) => view);
   const progress = aggregate(localViews(state).map(({ view }) => view));
@@ -840,6 +871,7 @@ export const snapshotOf = <Done, Meta>(
         ? previous.progress
         : progress,
     rejections: state.rejections,
+    resumable,
     status: statusOf(state),
   };
 };

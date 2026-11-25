@@ -24,6 +24,7 @@ export type {
   HttpUploadOptions,
   Messages,
   NoMeta,
+  PausedFile,
   PreviewOption,
   Progress,
   Rejection,
