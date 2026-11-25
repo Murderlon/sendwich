@@ -1014,11 +1014,131 @@ describe("s3Handler content types", () => {
       route: "no accept",
       signed: "application/pdf",
     },
+    {
+      file: { name: "x.html", relativePath: null, size: 4, type: "text/html" },
+      handler: unlimited(),
+      route: "no accept",
+      signed: "application/octet-stream",
+    },
+    {
+      file: { name: "x.xml", relativePath: null, size: 4, type: "text/xml" },
+      handler: unlimited(),
+      route: "no accept",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "x.svg",
+        relativePath: null,
+        size: 4,
+        type: "image/svg+xml",
+      },
+      handler: unlimited(),
+      route: "no accept",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "x.xhtml",
+        relativePath: null,
+        size: 4,
+        type: "application/xhtml+xml",
+      },
+      handler: unlimited({ accept: ["*/*"] }),
+      route: "accept */*",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "logo.svg",
+        relativePath: null,
+        size: 4,
+        type: "image/svg+xml; charset=utf-8",
+      },
+      handler: avatars({ accept: ["image/png", "Image/SVG+XML"] }),
+      route: "accept image/svg+xml, which names the type",
+      signed: "image/svg+xml",
+    },
+    {
+      file: { name: "x.xsl", relativePath: null, size: 4, type: "text/xsl" },
+      handler: unlimited(),
+      route: "no accept",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "x.bin",
+        relativePath: null,
+        size: 4,
+        type: "unknown/unknown",
+      },
+      handler: unlimited({ accept: ["*/*"] }),
+      route: "accept */*",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "x.bin",
+        relativePath: null,
+        size: 4,
+        type: "application/unknown",
+      },
+      handler: unlimited({ accept: ["application/*"] }),
+      route: "accept application/*",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "x.jxl",
+        relativePath: null,
+        size: 4,
+        type: "image/jxl",
+      },
+      handler: avatars(),
+      route: "accept image/*",
+      signed: "application/octet-stream",
+    },
+    {
+      file: {
+        name: "data.bin",
+        relativePath: null,
+        size: 4,
+        type: "application/x-custom",
+      },
+      handler: unlimited({ accept: ["application/x-custom"] }),
+      route: "accept application/x-custom, which names the type",
+      signed: "application/x-custom",
+    },
   ])(
     "signs $file.type as $signed at a route with $route",
     ({ file, handler, signed }) =>
       Effect.gen(function* signTheMediaType() {
         expect(yield* signedType(handler, file)).toBe(signed);
+      })
+  );
+
+  it.effect.each([
+    { name: "logo.svg", pattern: "image/*", type: "image/svg+xml" },
+    { name: "page.html", pattern: "text/*", type: "text/html" },
+    { name: "feed.xml", pattern: "application/*", type: "application/xml" },
+    { name: "style.xsl", pattern: "text/*", type: "text/xsl" },
+  ])(
+    "refuses $type at a route that accepts $pattern, because a wildcard does not take a type browsers run script in",
+    ({ name, pattern, type }) =>
+      Effect.gen(function* refuseActive() {
+        expect(
+          yield* post(avatars({ accept: [pattern] }), {
+            files: [{ name, relativePath: null, size: 4, type }],
+            type: "start",
+          })
+        ).toStrictEqual({
+          json: {
+            code: "invalid_type",
+            detail: `${name} has the type "${type}", and this route accepts ${pattern}. Upload a file of an accepted type.`,
+            message: "This type of file is not accepted.",
+          },
+          status: 400,
+        });
       })
   );
 
