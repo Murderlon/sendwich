@@ -1,4 +1,3 @@
-import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -100,14 +99,26 @@ export function called<A, B>(
   );
 }
 
-const randomness = Crypto.make({
-  digest: () =>
-    Effect.die(new Error("puppy/client uses its Crypto only for random keys")),
-  randomBytes: (size) =>
-    globalThis.crypto.getRandomValues(new Uint8Array(size)),
-});
+const hexOf = (byte: number) => byte.toString(16).padStart(2, "0");
 
-export const randomKey = randomness.randomUUIDv4.pipe(Effect.orDie);
+export const randomKey = Effect.sync(() => {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const versionNibble = 0x40;
+  const variantBits = 0x80;
+
+  bytes[6] = versionNibble + ((bytes[6] ?? 0) % 0x10);
+  bytes[8] = variantBits + ((bytes[8] ?? 0) % 0x40);
+
+  const hex = Array.from(bytes, hexOf).join("");
+
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+});
 
 export const perFile = <A>() => {
   const known = new WeakMap<File, Map<string, A>>();
