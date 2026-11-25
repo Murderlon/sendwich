@@ -7,10 +7,12 @@ import * as Schema from "effect/Schema";
 
 import { restrictionsOf } from "#protocol";
 
-import type { ErrorFacts, UploadFailure } from "./failure.js";
+import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
+import type { RefusalWords } from "./refusal.js";
+import { credentialsHint, refusalOf } from "./refusal.js";
 import {
   called,
   headerRecord,
@@ -120,13 +122,17 @@ interface Wording {
   readonly threw: Option.Option<string>;
 }
 
-const refusalOf = (
-  status: number,
-  data: Schema.Json,
+const refusalWords = (
   place: string,
+  data: Schema.Json,
   { appWorded, threw }: Wording
-): ErrorFacts => {
-  const said = (sentence: string) =>
+): RefusalWords => ({
+  badInput: "Check the fields and the file the endpoint expects.",
+  forbidden: appWorded ? undefined : credentialsHint,
+  refused:
+    "Check that the url, method and body options match what the endpoint expects.",
+  retried: (status) => status === 429,
+  said: (sentence) =>
     [
       `The upload endpoint ${place} ${sentence}`,
       ...Option.toArray(
@@ -140,80 +146,10 @@ const refusalOf = (
       ...Option.toArray(
         named(data).pipe(Option.map((text) => `It said: ${text}`))
       ),
-    ].join(" ");
-
-  switch (status) {
-    case 400:
-    case 422: {
-      return {
-        code: "bad_input",
-        data,
-        detail: said(
-          `refused the upload as bad input (status ${status}). Check the fields and the file the endpoint expects.`
-        ),
-        retryable: false,
-      };
-    }
-
-    case 401:
-    case 403: {
-      return {
-        code: "forbidden",
-        data,
-        detail: said(
-          appWorded
-            ? `refused the upload (status ${status}).`
-            : `refused the upload (status ${status}). Check that the headers option sends the credentials the endpoint expects.`
-        ),
-        retryable: false,
-      };
-    }
-
-    case 408: {
-      return {
-        code: "timeout",
-        detail: said(
-          "timed out waiting for the upload (status 408). Try again."
-        ),
-        retryable: true,
-      };
-    }
-
-    case 413: {
-      return {
-        code: "too_large",
-        detail: said(
-          "refused the file as too large (status 413). Send a smaller file, or raise the endpoint's body size limit."
-        ),
-        retryable: false,
-      };
-    }
-
-    case 415: {
-      return {
-        code: "invalid_type",
-        detail: said(
-          "refused the file type (status 415). Send a type the endpoint accepts."
-        ),
-        retryable: false,
-      };
-    }
-
-    default: {
-      const retryable = status === 429 || status >= 500;
-
-      return {
-        code: "server",
-        detail: said(
-          retryable
-            ? `answered ${status}. Try again later.`
-            : `answered ${status}. Check that the url, method and body options match what the endpoint expects.`
-        ),
-        retryable,
-      };
-    }
-  }
-};
+    ].join(" "),
+  timeout: "Try again.",
+  tooLarge: "Send a smaller file, or raise the endpoint's body size limit.",
+});
 
 export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   options: HttpUploadOptions<Meta, Input>
@@ -249,17 +185,18 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
       const message = Result.getOrUndefined(custom);
       const appWorded = Predicate.isString(message) && message !== "";
 
+      const data = Option.getOrNull(jsonOf(reply.text));
+
       const facts = refusalOf(
         reply.status,
-        Option.getOrNull(jsonOf(reply.text)),
-        placeOf(url),
-        {
+        data,
+        refusalWords(placeOf(url), data, {
           appWorded,
           threw: Result.match(custom, {
             onFailure: ({ cause }) => Option.some(messageOf(cause)),
             onSuccess: () => Option.none(),
           }),
-        }
+        })
       );
 
       return yield* failure(facts, appWorded ? message : undefined);
