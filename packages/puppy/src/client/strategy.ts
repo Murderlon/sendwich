@@ -4,10 +4,13 @@ import type { Restrictions } from "#protocol";
 
 import type { UploadFailure } from "./failure.js";
 
+export interface Report {
+  readonly loaded: (loaded: number) => void;
+  readonly resumed: (offset: number) => void;
+}
+
 export interface Plan<Done> {
-  readonly run: (
-    onLoaded: (loaded: number) => void
-  ) => Effect.Effect<Done, UploadFailure>;
+  readonly run: (report: Report) => Effect.Effect<Done, UploadFailure>;
 }
 
 export interface PreparedFile<Meta> {

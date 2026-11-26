@@ -222,7 +222,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
       const metadataOnce = yield* Effect.cached(metadataFor(context));
 
       const plan: Plan<TusResult> = {
-        run: (onLoaded) =>
+        run: (report) =>
           Effect.gen(function* send() {
             const endpoint = yield* resolveUrl(
               parsed.endpoint,
@@ -234,6 +234,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
             const sent = yield* headersFor(context);
             const described = yield* metadataOnce;
             const done = yield* Deferred.make<TusResult, UploadFailure>();
+            let offsetKnown = false;
 
             const content = yield* contentOf(file);
 
@@ -258,7 +259,12 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
                 Deferred.doneUnsafe(done, Effect.fail(failureOf(error, place)));
               },
               onProgress: (loaded) => {
-                onLoaded(loaded);
+                if (offsetKnown) {
+                  report.loaded(loaded);
+                } else {
+                  offsetKnown = true;
+                  report.resumed(loaded);
+                }
               },
               onSuccess: () => {
                 Deferred.doneUnsafe(

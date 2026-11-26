@@ -27,6 +27,7 @@ interface Collection {
   posts: number;
   failedPatch: boolean;
   stalledPatch: boolean;
+  parkedHead: (() => void) | null;
   readonly uploads: Map<string, Stored>;
 }
 
@@ -37,6 +38,7 @@ let created = 0;
 const collectionAt = (path: string) => {
   const known = collections.get(path) ?? {
     failedPatch: false,
+    parkedHead: null,
     posts: 0,
     stalledPatch: false,
     uploads: new Map<string, Stored>(),
@@ -68,6 +70,44 @@ const recordOf = (stored: Stored) => ({
   received: stored.body.toString("utf-8"),
   url: stored.url,
 });
+
+const stallsAt = (
+  modes: ReadonlySet<string>,
+  offset: number,
+  collection: Collection
+) => {
+  const pausing = modes.has("pause") && offset > 0 && !collection.stalledPatch;
+
+  collection.stalledPatch ||= pausing;
+
+  return modes.has("stall") || pausing || (modes.has("hold") && offset > 0);
+};
+
+const steered = (
+  collection: Collection,
+  query: URLSearchParams,
+  answer: (
+    status: number,
+    headers?: Readonly<Record<string, string>>,
+    body?: string
+  ) => void
+) => {
+  if (query.has("parked")) {
+    answer(200, {}, String(collection.parkedHead !== null));
+
+    return true;
+  }
+
+  if (query.has("release")) {
+    collection.parkedHead?.();
+    collection.parkedHead = null;
+    answer(204);
+
+    return true;
+  }
+
+  return false;
+};
 
 const bodyOf = (incoming: IncomingMessage, then: (body: Buffer) => void) => {
   const chunks: Buffer[] = [];
@@ -153,10 +193,18 @@ const serve = (incoming: IncomingMessage, outgoing: ServerResponse) => {
         return;
       }
 
-      answer(200, {
-        "upload-length": String(stored.length),
-        "upload-offset": String(stored.body.length),
-      });
+      const answerHead = () => {
+        answer(200, {
+          "upload-length": String(stored.length),
+          "upload-offset": String(stored.body.length),
+        });
+      };
+
+      if (modes.has("hold")) {
+        collection.parkedHead = answerHead;
+      } else {
+        answerHead();
+      }
 
       return;
     }
@@ -172,11 +220,7 @@ const serve = (incoming: IncomingMessage, outgoing: ServerResponse) => {
 
       stored.offsets.push(offset);
 
-      const pausing =
-        modes.has("pause") && offset > 0 && !collection.stalledPatch;
-
-      if (modes.has("stall") || pausing) {
-        collection.stalledPatch ||= pausing;
+      if (stallsAt(modes, offset, collection)) {
         outgoing.on("close", () => {
           stored.aborted = !outgoing.writableEnded;
         });
@@ -202,6 +246,12 @@ const serve = (incoming: IncomingMessage, outgoing: ServerResponse) => {
     }
 
     default: {
+      const { searchParams } = new URL(incoming.url ?? "/", base);
+
+      if (steered(collection, searchParams, answer)) {
+        return;
+      }
+
       answer(
         200,
         { "content-type": "application/json" },

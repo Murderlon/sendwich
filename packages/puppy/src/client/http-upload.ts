@@ -232,7 +232,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
       };
 
       const plan: Plan<Result> = {
-        run: (onLoaded) =>
+        run: (report) =>
           Effect.gen(function* send() {
             const url = yield* urlFor(context);
 
@@ -250,7 +250,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
               headers: yield* headersFor(context),
               method: parsed.method ?? "POST",
               onLoaded: (loaded) => {
-                onLoaded(Math.min(loaded, file.size));
+                report.loaded(Math.min(loaded, file.size));
               },
               stall: Option.fromUndefinedOr(parsed.timeout),
               url,
