@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
-import { s3Upload } from "puppy/client";
-import { s3Handler } from "puppy/server";
+import { s3Upload } from "zoomies/client";
+import { s3Handler } from "zoomies/server";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,

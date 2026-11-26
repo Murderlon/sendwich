@@ -1,4 +1,4 @@
-import { s3Handler } from "puppy/server";
+import { s3Handler } from "zoomies/server";
 
 import { avatarRules } from "#shared/rules";
 

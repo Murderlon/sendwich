@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { s3Upload } from "puppy/client";
-import type { S3Request } from "puppy/client";
 import { vi } from "vitest";
+import { s3Upload } from "zoomies/client";
+import type { S3Request } from "zoomies/client";
 
 import {
   advance,
@@ -878,7 +878,7 @@ describe("s3Upload's multipart option", () => {
           failed: [
             {
               code: "server",
-              detail: `puppy/client could not choose how to upload clip.mp4 with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`,
+              detail: `zoomies/client could not choose how to upload clip.mp4 with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`,
               message: "This file could not be uploaded.",
               retryable: false,
             },

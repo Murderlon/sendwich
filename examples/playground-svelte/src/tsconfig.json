@@ -3,7 +3,7 @@
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["svelte", "node"],
-    "customConditions": ["@puppy/source"],
+    "customConditions": ["@zoomies/source"],
     "rootDirs": [".", "../.svelte-kit/types/src"]
   },
   "include": ["**/*.ts", "../.svelte-kit/types/**/$types.d.ts"],

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { s3Upload } from "puppy/client";
-import type { S3SignedRequest } from "puppy/client";
+import { s3Upload } from "zoomies/client";
+import type { S3SignedRequest } from "zoomies/client";
 
 import { gate, run } from "../client/fixtures.js";
 import { sign, signRequest } from "./backend.js";

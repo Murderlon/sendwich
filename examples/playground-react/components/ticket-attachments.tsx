@@ -1,6 +1,6 @@
 "use client";
 
-import { useDropzone, useUploader } from "puppy/react";
+import { useDropzone, useUploader } from "zoomies/react";
 
 import { attachments } from "../lib/upload";
 

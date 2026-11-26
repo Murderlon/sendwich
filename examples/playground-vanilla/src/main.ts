@@ -1,7 +1,7 @@
-import { httpUpload } from "puppy/client";
-import type { NoMeta, UploadFile, Uploader } from "puppy/client";
-import { dropzone, fileInput, openPicker } from "puppy/dom";
-import { resizeImage } from "puppy/image";
+import { httpUpload } from "zoomies/client";
+import type { NoMeta, UploadFile, Uploader } from "zoomies/client";
+import { dropzone, fileInput, openPicker } from "zoomies/dom";
+import { resizeImage } from "zoomies/image";
 
 type PlaygroundUploader<Result> = Uploader<Result, NoMeta>;
 

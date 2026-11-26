@@ -1,4 +1,5 @@
-import { httpUpload } from "puppy/client";
+import { describe, expectTypeOf, it } from "vitest";
+import { httpUpload } from "zoomies/client";
 import type {
   BatchUploadResult,
   CompletedFile,
@@ -10,8 +11,7 @@ import type {
   UploadHandle,
   Uploader,
   UploadResult,
-} from "puppy/client";
-import { describe, expectTypeOf, it } from "vitest";
+} from "zoomies/client";
 
 interface Photo {
   readonly id: string;

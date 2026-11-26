@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { DroppedFile } from "puppy/client";
+import type { DroppedFile } from "zoomies/client";
 
 const isDirectory = (
   entry: FileSystemEntry

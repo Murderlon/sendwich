@@ -31,7 +31,7 @@ import type { S3EndpointObject, S3EndpointOptions } from "./types.js";
 
 const headersProblem = (detail: string) =>
   serverFailure(
-    `puppy/client could not build the route's request headers from the headers option of s3Upload: ${detail}. Return an object of header names to string values.`
+    `zoomies/client could not build the route's request headers from the headers option of s3Upload: ${detail}. Return an object of header names to string values.`
   );
 
 const decodeStart = Schema.decodeUnknownResult(
@@ -70,7 +70,7 @@ const endpointRefusal = (
         code: "server",
         detail: retryable
           ? `The s3Handler route ${place} answered ${reply.status}. Try again later.`
-          : `The s3Handler route ${place} answered ${reply.status} without a puppy refusal. Check that the endpoint option of s3Upload points at an s3Handler route.`,
+          : `The s3Handler route ${place} answered ${reply.status} without a zoomies refusal. Check that the endpoint option of s3Upload points at an s3Handler route.`,
         retryable,
       });
     },
@@ -117,7 +117,7 @@ const unsendable = (
     : ["the input", "input"];
 
   return serverFailure(
-    `puppy/client could not send ${what} to the s3Handler route as JSON: ${detail}. Set ${field} to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
+    `zoomies/client could not send ${what} to the s3Handler route as JSON: ${detail}. Set ${field} to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.`
   );
 };
 
@@ -170,7 +170,7 @@ export const endpointAuthority = <Meta, Input>({
   ) {
     const url = yield* resolveUrl(endpoint, () =>
       serverFailure(
-        `puppy/client could not resolve the endpoint option of s3Upload, "${endpoint}", to a URL. Pass an absolute URL, or a path such as "/api/uploads" on a page served over http or https.`
+        `zoomies/client could not resolve the endpoint option of s3Upload, "${endpoint}", to a URL. Pass an absolute URL, or a path such as "/api/uploads" on a page served over http or https.`
       )
     );
 
@@ -197,7 +197,7 @@ export const endpointAuthority = <Meta, Input>({
     return yield* Effect.fromResult(decode(reply.text)).pipe(
       Effect.mapError(() =>
         serverFailure(
-          `The s3Handler route ${placeOf(url)} answered with a body puppy cannot read. Check that the endpoint option of s3Upload points at an s3Handler route from the same puppy version.`
+          `The s3Handler route ${placeOf(url)} answered with a body zoomies cannot read. Check that the endpoint option of s3Upload points at an s3Handler route from the same zoomies version.`
         )
       )
     );
@@ -223,7 +223,7 @@ export const endpointAuthority = <Meta, Input>({
 
     if (answer.files.length !== claimed.length) {
       return yield* serverFailure(
-        `The s3Handler route ${endpoint} granted ${answer.files.length} files for a batch of ${claimed.length}. Check that the endpoint option of s3Upload points at an s3Handler route from the same puppy version.`
+        `The s3Handler route ${endpoint} granted ${answer.files.length} files for a batch of ${claimed.length}. Check that the endpoint option of s3Upload points at an s3Handler route from the same zoomies version.`
       );
     }
 
@@ -266,7 +266,7 @@ export const endpointAuthority = <Meta, Input>({
       post(JSON.stringify(signMessage(grant, request)), decodeSigned, forget),
     signProblem: (request) => (detail) =>
       serverFailure(
-        `puppy/client could not sign ${request.operation} of "${request.key}" through ${signer}: ${detail}. Check that the endpoint option of s3Upload points at an s3Handler route from the same puppy version.`
+        `zoomies/client could not sign ${request.operation} of "${request.key}" through ${signer}: ${detail}. Check that the endpoint option of s3Upload points at an s3Handler route from the same zoomies version.`
       ),
     signer,
     target: (input, prepared) =>

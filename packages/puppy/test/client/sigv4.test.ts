@@ -3,9 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
-import { signWithCredentials } from "puppy/client";
-import type { S3Credentials, S3Request } from "puppy/client";
 import { vi } from "vitest";
+import { signWithCredentials } from "zoomies/client";
+import type { S3Credentials, S3Request } from "zoomies/client";
 
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 import { fakeTime, gate, run } from "./fixtures.js";
@@ -279,7 +279,7 @@ it.each([
   expect(construct).toThrow(TypeError);
   expect(construct).toThrow(
     new RegExp(
-      `^puppy signWithCredentials options are not valid: .+\\n  at \\["${name}"\\]$`,
+      `^zoomies signWithCredentials options are not valid: .+\\n  at \\["${name}"\\]$`,
       "u"
     )
   );

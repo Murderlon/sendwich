@@ -1,4 +1,4 @@
-import { s3Handler } from "puppy/server";
+import { s3Handler } from "zoomies/server";
 
 import { avatarRules } from "#lib/rules.js";
 import { bucket, secret } from "#lib/server/s3.js";

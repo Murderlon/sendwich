@@ -1,8 +1,8 @@
 import * as Schema from "effect/Schema";
-import type { S3RouteResult } from "puppy/client";
-import type { ClaimedFile, S3Handler, VerifiedUpload } from "puppy/server";
-import { s3Handler } from "puppy/server";
 import { describe, expectTypeOf, it } from "vitest";
+import type { S3RouteResult } from "zoomies/client";
+import type { ClaimedFile, S3Handler, VerifiedUpload } from "zoomies/server";
+import { s3Handler } from "zoomies/server";
 
 interface Locals {
   readonly user: string;

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { s3Upload } from "puppy/client";
-import { s3Handler } from "puppy/server";
 import { afterEach, vi } from "vitest";
+import { s3Upload } from "zoomies/client";
+import { s3Handler } from "zoomies/server";
 
 import { run } from "../client/fixtures.js";
 import { sign } from "./backend.js";

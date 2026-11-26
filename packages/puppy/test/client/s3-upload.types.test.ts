@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import { s3Upload } from "puppy/client";
+import { describe, expectTypeOf, it } from "vitest";
+import { s3Upload } from "zoomies/client";
 import type {
   CompletedFile,
   NoMeta,
@@ -9,9 +10,8 @@ import type {
   SavedFile,
   SavedFileOf,
   UploadHandle,
-} from "puppy/client";
-import { s3Handler } from "puppy/server";
-import { describe, expectTypeOf, it } from "vitest";
+} from "zoomies/client";
+import { s3Handler } from "zoomies/server";
 
 interface Caption {
   readonly caption: string;

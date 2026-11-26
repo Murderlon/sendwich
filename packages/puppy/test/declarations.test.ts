@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the test runs the TypeScript compiler as an app's build would
 import { spawnSync } from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test writes a throwaway app that installs puppy
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test writes a throwaway app that installs zoomies
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the test finds the package, its dist and the compiler on disk
@@ -59,7 +59,7 @@ const typecheckApp = (name: string, source: string) => {
   const app = path.join(apps, name);
 
   fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
-  fs.symlinkSync(packageDirectory, path.join(app, "node_modules/puppy"));
+  fs.symlinkSync(packageDirectory, path.join(app, "node_modules/zoomies"));
   fs.writeFileSync(path.join(app, "app.ts"), source);
   fs.writeFileSync(
     path.join(app, "tsconfig.json"),
@@ -99,7 +99,7 @@ const typecheckApp = (name: string, source: string) => {
 };
 
 describe("published declarations", () => {
-  it("typecheck in an app with skipLibCheck off, lib ES2022 and DOM, and no @types/node, and load no declarations outside puppy", () => {
+  it("typecheck in an app with skipLibCheck off, lib ES2022 and DOM, and no @types/node, and load no declarations outside zoomies", () => {
     expect(
       typecheckApp(
         "every-entry",
@@ -107,7 +107,7 @@ describe("published declarations", () => {
           .filter((entry) => !bindings.has(entry))
           .map(
             (entry, index) =>
-              `export * as entry${index} from "puppy/${entry.slice(2)}";\n`
+              `export * as entry${index} from "zoomies/${entry.slice(2)}";\n`
           )
           .join("")
       )
@@ -116,7 +116,7 @@ describe("published declarations", () => {
 
   it("report each misuse once, in words that name the mistake", () => {
     const misuses = [
-      'import { s3Upload } from "puppy/client";',
+      'import { s3Upload } from "zoomies/client";',
       'export const keyed = s3Upload({ endpoint: "/api", key: () => "k" });',
       'export const captioned = s3Upload<{ caption: string }>({ endpoint: "/api" });',
       'export const signed = s3Upload({ headers: { a: "b" }, sign: () => ({ url: "https://b.example.com" }) });',

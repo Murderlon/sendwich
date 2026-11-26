@@ -4,7 +4,7 @@ import { createHash, createHmac } from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { signWithCredentials } from "puppy/client";
+import { signWithCredentials } from "zoomies/client";
 
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 

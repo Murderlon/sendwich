@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { resizeImage } from "puppy/image";
-import { useDropzone, useUploader } from "puppy/vue";
+import { resizeImage } from "zoomies/image";
+import { useDropzone, useUploader } from "zoomies/vue";
 
 import { avatar as handle } from "~/lib/upload";
 import type { SavedAvatar } from "~/lib/upload";

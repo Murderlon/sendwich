@@ -47,7 +47,7 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/dom/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
-      'import { resizeImage } from "puppy/image";\nexport { resizeImage };\n',
+      'import { resizeImage } from "zoomies/image";\nexport { resizeImage };\n',
   },
   {
     file: "packages/puppy/src/client/react-import.ts",
@@ -58,17 +58,17 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/client/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
-      'import { resizeImage } from "puppy/image";\nexport { resizeImage };\n',
+      'import { resizeImage } from "zoomies/image";\nexport { resizeImage };\n',
   },
   {
     file: "packages/puppy/src/client/self-import.ts",
     findings: [["zone-imports", 1]],
-    source: 'import { x } from "puppy/client";\nexport { x };\n',
+    source: 'import { x } from "zoomies/client";\nexport { x };\n',
   },
   {
     file: "packages/puppy/src/client/unknown-entry.ts",
     findings: [["zone-imports", 1]],
-    source: 'import { x } from "puppy/internal";\nexport { x };\n',
+    source: 'import { x } from "zoomies/internal";\nexport { x };\n',
   },
   {
     file: "packages/puppy/src/client/module-scope.ts",
@@ -94,34 +94,34 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/image/type-import.ts",
     findings: [],
     source:
-      'import type { Uploader } from "puppy/client";\nexport type { Uploader };\n',
+      'import type { Uploader } from "zoomies/client";\nexport type { Uploader };\n',
   },
   {
     file: "packages/puppy/src/image/inline-type-import.ts",
     findings: [],
     source:
-      'import { type Uploader } from "puppy/client";\nexport type { Uploader };\n',
+      'import { type Uploader } from "zoomies/client";\nexport type { Uploader };\n',
   },
   {
     file: "packages/puppy/src/image/value-import.ts",
     findings: [["zone-imports", 1]],
     source:
-      'import { httpUpload } from "puppy/client";\nexport { httpUpload };\n',
+      'import { httpUpload } from "zoomies/client";\nexport { httpUpload };\n',
   },
   {
     file: "packages/puppy/src/image/value-reexport.ts",
     findings: [["zone-imports", 1]],
-    source: 'export * from "puppy/client";\n',
+    source: 'export * from "zoomies/client";\n',
   },
   {
     file: "packages/puppy/src/image/type-reexport.ts",
     findings: [],
-    source: 'export type * from "puppy/client";\n',
+    source: 'export type * from "zoomies/client";\n',
   },
   {
     file: "packages/puppy/src/image/dynamic-import.ts",
     findings: [["zone-imports", 1]],
-    source: 'export const load = () => import("puppy/client");\n',
+    source: 'export const load = () => import("zoomies/client");\n',
   },
   {
     file: "packages/puppy/src/dom/relative-escape.ts",
@@ -132,7 +132,7 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/dom/public-client.ts",
     findings: [],
     source:
-      'import { httpUpload } from "puppy/client";\nexport { httpUpload };\n',
+      'import { httpUpload } from "zoomies/client";\nexport { httpUpload };\n',
   },
   {
     file: "packages/puppy/src/dom/document.ts",
@@ -176,7 +176,7 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/protocol/client-import.ts",
     findings: [["zone-imports", 1]],
     source:
-      'import { httpUpload } from "puppy/client";\nexport { httpUpload };\n',
+      'import { httpUpload } from "zoomies/client";\nexport { httpUpload };\n',
   },
   {
     file: "packages/puppy/src/server/protocol-import.ts",
@@ -186,7 +186,8 @@ const fixtures: readonly Fixture[] = [
   {
     file: "packages/puppy/src/server/client-import.ts",
     findings: [["zone-imports", 1]],
-    source: 'import { s3Upload } from "puppy/client";\nexport { s3Upload };\n',
+    source:
+      'import { s3Upload } from "zoomies/client";\nexport { s3Upload };\n',
   },
   {
     file: "packages/puppy/src/server/window.ts",
@@ -197,7 +198,7 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/client/server-import.ts",
     findings: [["zone-imports", 1]],
     source:
-      'import { s3Handler } from "puppy/server";\nexport { s3Handler };\n',
+      'import { s3Handler } from "zoomies/server";\nexport { s3Handler };\n',
   },
   {
     file: "packages/puppy/src/protocol/in-function.ts",
@@ -208,13 +209,13 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/src/react/react-ok.ts",
     findings: [],
     source:
-      'import { useSyncExternalStore } from "react";\nimport { httpUpload } from "puppy/client";\nexport { httpUpload, useSyncExternalStore };\n',
+      'import { useSyncExternalStore } from "react";\nimport { httpUpload } from "zoomies/client";\nexport { httpUpload, useSyncExternalStore };\n',
   },
   {
     file: "packages/puppy/src/react/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
-      'import { resizeImage } from "puppy/image";\nexport { resizeImage };\n',
+      'import { resizeImage } from "zoomies/image";\nexport { resizeImage };\n',
   },
   {
     file: "packages/puppy/src/react/vue-import.ts",
@@ -225,7 +226,7 @@ const fixtures: readonly Fixture[] = [
     file: "packages/puppy/test/anything.test.ts",
     findings: [],
     source:
-      'import { x } from "puppy/image";\nimport { y } from "../src/client/module-scope.ts";\nexport { x, y };\n',
+      'import { x } from "zoomies/image";\nimport { y } from "../src/client/module-scope.ts";\nexport { x, y };\n',
   },
 ];
 

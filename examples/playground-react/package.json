@@ -9,9 +9,9 @@
   },
   "dependencies": {
     "next": "catalog:",
-    "puppy": "workspace:*",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "zoomies": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "catalog:",

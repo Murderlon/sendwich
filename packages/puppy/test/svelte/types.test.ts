@@ -1,7 +1,7 @@
-import type { BoundUploader, UploadHandle } from "puppy/client";
-import type { useDropzone } from "puppy/svelte";
-import { useUploader } from "puppy/svelte";
 import { describe, expectTypeOf, it } from "vitest";
+import type { BoundUploader, UploadHandle } from "zoomies/client";
+import type { useDropzone } from "zoomies/svelte";
+import { useUploader } from "zoomies/svelte";
 
 interface Photo {
   readonly id: string;

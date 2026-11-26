@@ -1,5 +1,5 @@
-import { httpUpload, s3Upload } from "puppy/client";
-import type { SavedFileOf } from "puppy/client";
+import { httpUpload, s3Upload } from "zoomies/client";
+import type { SavedFileOf } from "zoomies/client";
 
 import type { avatars } from "#lib/server/avatar-uploads.js";
 

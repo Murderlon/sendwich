@@ -3,14 +3,14 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
-import { httpUpload } from "puppy/client";
+import { vi } from "vitest";
+import { httpUpload } from "zoomies/client";
 import type {
   FailedFile,
   NoMeta,
   Uploader,
   UploaderOptions,
-} from "puppy/client";
-import { vi } from "vitest";
+} from "zoomies/client";
 
 import {
   advance,
@@ -1518,7 +1518,7 @@ describe("httpUpload(...).uploader", () => {
         const refusal = {
           code: "server",
           detail:
-            "puppy/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
+            "zoomies/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
           message: "This file could not be uploaded.",
           retryable: false,
         };

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type { DropzoneUploader } from "puppy/dom";
-import { useDropzone, useUploader } from "puppy/react";
 import { Activity, StrictMode, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { commands, userEvent } from "vitest/browser";
+import type { DropzoneUploader } from "zoomies/dom";
+import { useDropzone, useUploader } from "zoomies/react";
 
 import {
   attachments,

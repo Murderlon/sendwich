@@ -89,7 +89,7 @@ export const verifyUpload = Effect.fnUntraced(function* verifyUpload<Meta>(
   if (Result.isFailure(checked)) {
     return yield* Effect.die(
       new TypeError(
-        "puppy s3Handler: verify needs { owner }, a non-empty string that names the user who saves the upload, as authorize returned it."
+        "zoomies s3Handler: verify needs { owner }, a non-empty string that names the user who saves the upload, as authorize returned it."
       )
     );
   }

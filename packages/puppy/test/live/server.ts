@@ -164,5 +164,5 @@ server.listen(Number(option("port", "0")), "127.0.0.1", () => {
   const port =
     address === null || Predicate.isString(address) ? 0 : address.port;
 
-  say(`puppy live harness ready on http://127.0.0.1:${port}`);
+  say(`zoomies live harness ready on http://127.0.0.1:${port}`);
 });

@@ -1,17 +1,17 @@
 ---
 name: verify
-description: Prove a puppy change on the built artifact the way an app developer uses it. Drives the packed tarball from a Node consumer against a live receiver or MinIO, and drives the playgrounds in Chromium. Use after you change client, server, DOM, image, binding or playground code.
+description: Prove a zoomies change on the built artifact the way an app developer uses it. Drives the packed tarball from a Node consumer against a live receiver or MinIO, and drives the playgrounds in Chromium. Use after you change client, server, DOM, image, binding or playground code.
 ---
 
-# Verify puppy end to end
+# Verify zoomies end to end
 
-The user is an app developer who installs the tarball and calls puppy from app code. Every lane drives that path on the built `dist`. Read only the lanes your change touches:
+The user is an app developer who installs the tarball and calls zoomies from app code. Every lane drives that path on the built `dist`. Read only the lanes your change touches:
 
 | Change touches | Lane |
 | --- | --- |
 | `httpUpload`, the uploader store, retries, restrictions | [http.md](http.md) |
 | `s3Upload`, `signWithCredentials`, `s3Handler` | [s3.md](s3.md) |
-| `puppy/dom`, `puppy/image` | [browser.md](browser.md) |
+| `zoomies/dom`, `zoomies/image` | [browser.md](browser.md) |
 | a binding, a playground, the S3 avatars | [playgrounds.md](playgrounds.md) |
 
 ## Setup

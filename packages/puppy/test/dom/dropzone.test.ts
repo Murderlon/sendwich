@@ -1,16 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { httpUpload } from "puppy/client";
+import { afterEach, vi } from "vitest";
+import { commands, userEvent } from "vitest/browser";
+import { httpUpload } from "zoomies/client";
 import {
   createDropzone,
   dropzone,
   fileInput,
   openPicker,
   paste,
-} from "puppy/dom";
-import { afterEach, vi } from "vitest";
-import { commands, userEvent } from "vitest/browser";
+} from "zoomies/dom";
 
 declare module "vitest/browser" {
   interface BrowserCommands {

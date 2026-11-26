@@ -1,5 +1,5 @@
-import { httpUpload } from "puppy/client";
-import { useDropzone, useUploader } from "puppy/react";
+import { httpUpload } from "zoomies/client";
+import { useDropzone, useUploader } from "zoomies/react";
 
 interface Uploaded {
   readonly id: string;

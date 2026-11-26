@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
-import { httpUpload } from "puppy/client";
-import { useDropzone, useUploader } from "puppy/vue";
 import { defineComponent } from "vue";
+import { httpUpload } from "zoomies/client";
+import { useDropzone, useUploader } from "zoomies/vue";
 
 export const attachments = httpUpload<
   unknown,

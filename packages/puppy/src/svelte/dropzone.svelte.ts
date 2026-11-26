@@ -1,3 +1,4 @@
+import { createSubscriber } from "svelte/reactivity";
 import type {
   ChangeEventLike,
   DropHandlers,
@@ -6,9 +7,8 @@ import type {
   DropzoneSnapshot,
   DropzoneUploader,
   PickHandlers,
-} from "puppy/dom";
-import { createDropzone } from "puppy/dom";
-import { createSubscriber } from "svelte/reactivity";
+} from "zoomies/dom";
+import { createDropzone } from "zoomies/dom";
 
 const cssOf = (style: Readonly<Record<string, string>>) =>
   Object.entries(style)

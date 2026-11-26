@@ -1,8 +1,8 @@
 "use client";
 
-import type { SavedFileOf } from "puppy/client";
-import { resizeImage } from "puppy/image";
-import { useDropzone, useUploader } from "puppy/react";
+import type { SavedFileOf } from "zoomies/client";
+import { resizeImage } from "zoomies/image";
+import { useDropzone, useUploader } from "zoomies/react";
 
 import { avatar } from "../lib/upload";
 

@@ -66,7 +66,7 @@ export default defineConfig({
   },
   resolve: {
     conditions: [
-      "@puppy/source",
+      "@zoomies/source",
       "module",
       "browser",
       "development|production",
@@ -74,7 +74,12 @@ export default defineConfig({
   },
   ssr: {
     resolve: {
-      conditions: ["@puppy/source", "module", "node", "development|production"],
+      conditions: [
+        "@zoomies/source",
+        "module",
+        "node",
+        "development|production",
+      ],
     },
   },
   test: {

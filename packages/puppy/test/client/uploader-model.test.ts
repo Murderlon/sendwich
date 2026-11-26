@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
 import * as fc from "fast-check";
-import { httpUpload } from "puppy/client";
-import type { Transform } from "puppy/client";
+import { httpUpload } from "zoomies/client";
+import type { Transform } from "zoomies/client";
 
 import type { Sent } from "./fixtures.js";
 import {

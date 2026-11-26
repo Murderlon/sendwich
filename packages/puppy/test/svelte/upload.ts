@@ -1,5 +1,5 @@
-import type { BoundUploader, Uploader } from "puppy/client";
-import { httpUpload } from "puppy/client";
+import type { BoundUploader, Uploader } from "zoomies/client";
+import { httpUpload } from "zoomies/client";
 
 export interface FixtureProps {
   readonly ticketId: string;

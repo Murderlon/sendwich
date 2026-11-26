@@ -1,7 +1,7 @@
-import type { BoundUploader, UploadHandle } from "puppy/client";
-import { useUploader } from "puppy/vue";
 import { describe, expectTypeOf, it } from "vitest";
 import { ref } from "vue";
+import type { BoundUploader, UploadHandle } from "zoomies/client";
+import { useUploader } from "zoomies/vue";
 
 interface Photo {
   readonly id: string;

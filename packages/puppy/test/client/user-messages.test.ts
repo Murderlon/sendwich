@@ -4,10 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { httpUpload, s3Upload, tusUpload } from "puppy/client";
-import type { UploadError, UploadHandle, UploadResult } from "puppy/client";
-import { s3Handler, UploadRefusedError } from "puppy/server";
 import { vi } from "vitest";
+import { httpUpload, s3Upload, tusUpload } from "zoomies/client";
+import type { UploadError, UploadHandle, UploadResult } from "zoomies/client";
+import { s3Handler, UploadRefusedError } from "zoomies/server";
 
 import { advance, fakeTime, presignedFor, run, textFile } from "./fixtures.js";
 
@@ -32,7 +32,7 @@ const leaks = [
   {
     name: "an option name",
     pattern:
-      /\b(?:accept|authorize|body|bucket|cors|endpoint|errormessage|etag|field|fields|grant|headers|httpupload|key|maxfiles|maxsize|method|multipart|onuploaded|option|puppy|s3|s3handler|s3upload|timeout|token|transform|uploadid|url)\b/iu,
+      /\b(?:accept|authorize|body|bucket|cors|endpoint|errormessage|etag|field|fields|grant|headers|httpupload|key|maxfiles|maxsize|method|multipart|onuploaded|option|zoomies|s3|s3handler|s3upload|timeout|token|transform|uploadid|url)\b/iu,
   },
   { name: "a code identifier", pattern: /\b[a-z]+_[a-z]+\b|\b[a-z]+[A-Z]\w*/u },
 ];

@@ -1,13 +1,3 @@
-import type { BoundUploader, Uploader } from "puppy/client";
-import { createDropzone } from "puppy/dom";
-import type {
-  DropHandlers,
-  Dropzone,
-  DropzoneOptions,
-  DropzoneSnapshot,
-  DropzoneUploader,
-  PickHandlers,
-} from "puppy/dom";
 import {
   useInsertionEffect,
   useMemo,
@@ -15,6 +5,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { BoundUploader, Uploader } from "zoomies/client";
+import { createDropzone } from "zoomies/dom";
+import type {
+  DropHandlers,
+  Dropzone,
+  DropzoneOptions,
+  DropzoneSnapshot,
+  DropzoneUploader,
+  PickHandlers,
+} from "zoomies/dom";
 
 interface UploaderSource<Result, Meta, Options extends readonly unknown[]> {
   readonly uploader: (...options: Options) => Uploader<Result, Meta>;

@@ -1,13 +1,3 @@
-import type { BoundUploader, Uploader } from "puppy/client";
-import type {
-  DropHandlers,
-  Dropzone,
-  DropzoneOptions,
-  DropzoneSnapshot,
-  DropzoneUploader,
-  PickHandlers,
-} from "puppy/dom";
-import { createDropzone } from "puppy/dom";
 import type { MaybeRefOrGetter } from "vue";
 import {
   computed,
@@ -20,6 +10,16 @@ import {
   toRef,
   toValue,
 } from "vue";
+import type { BoundUploader, Uploader } from "zoomies/client";
+import type {
+  DropHandlers,
+  Dropzone,
+  DropzoneOptions,
+  DropzoneSnapshot,
+  DropzoneUploader,
+  PickHandlers,
+} from "zoomies/dom";
+import { createDropzone } from "zoomies/dom";
 
 type InputOf<Options> = Options extends { readonly input?: infer Input }
   ? Exclude<Input, (...input: never) => void>

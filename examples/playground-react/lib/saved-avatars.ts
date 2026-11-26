@@ -1,4 +1,4 @@
-import type { StoredObject } from "puppy/server";
+import type { StoredObject } from "zoomies/server";
 
 declare global {
   var puppySavedAvatars: Map<string, StoredObject> | undefined;
