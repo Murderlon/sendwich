@@ -14,6 +14,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 - Tests call the code the way a user does and assert the exact result they see. Anything with history (the uploader lifecycle, retries, concurrency) gets a model test over generated command sequences. Plant a bug before trusting a new test.
 - Lint debt only shrinks: every `oxlint-disable-next-line`, `@ts-expect-error` or Effect diagnostic override names its rule and carries `-- <reason>`. When you find a bad pattern, add a lint rule against it before cleaning it up.
 - Borrowed code keeps its upstream license notice: a `LICENSE` beside a vendored directory, or the third-party section of the root `LICENSE` and, when the code ships, the package's `LICENSE`.
+- A change an app developer can see adds a changeset (`pnpm changeset`). The release workflow turns the changesets into the version PR and the changelog.
 - Before writing or reviewing Effect code, read the installed `effect` package's `AGENTS.md`, then the mirrors in `.agent_sources/` (`pnpm vendor:agent-sources`). Check uploadthing's and uppy's source there before inventing an approach they already solved.
 
 ## Zone table
@@ -39,5 +40,5 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 ## Sign-off
 
 - **Ask first** (one question, with your recommendation): a change to an existing public export's shape, or to the request `httpUpload` sends.
-- **Owner sign-off**: adding or changing a dependency; loosening `oxlint.config.ts`, the diagnostics in `tsconfig.base.json`, or `lefthook.yml`; adding a zone; publishing.
+- **Owner sign-off**: adding or changing a dependency; loosening `oxlint.config.ts`, the diagnostics in `tsconfig.base.json`, or `lefthook.yml`; adding a zone; publishing, which the release workflow does when the owner merges its version PR.
 - **Never**: a hook bypass such as `--no-verify`, force-pushing, `npm publish`. When a hook fails, fix the failure. Update this file when a convention changes.

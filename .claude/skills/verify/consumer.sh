@@ -8,7 +8,7 @@ mkdir -p "$dir/pkg" "$dir/consumer"
 (cd "$root" && pnpm --filter zoomies pack --pack-destination "$dir/pkg" >/dev/null)
 cd "$dir/consumer"
 printf '%s\n' '{"private":true,"type":"module"}' > package.json
-pnpm add "$dir/pkg/zoomies-0.0.0.tgz" >/dev/null
+pnpm add "$dir"/pkg/zoomies-*.tgz >/dev/null
 for template in "$root/.claude/skills/verify/consumer/"*.mts.tmpl; do
   cp "$template" "$(basename "$template" .tmpl)"
 done

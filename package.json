@@ -21,6 +21,7 @@
     "vendor:agent-sources": "./scripts/vendor-agent-sources.sh"
   },
   "devDependencies": {
+    "@changesets/cli": "3.0.3",
     "@effect/tsgo": "0.55.0",
     "@oxlint/plugins": "1.88.0",
     "@types/node": "24.19.2",
