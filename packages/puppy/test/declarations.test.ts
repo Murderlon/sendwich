@@ -19,6 +19,8 @@ const manifest = Schema.decodeUnknownSync(
   )
 )(fs.readFileSync(path.join(packageDirectory, "package.json"), "utf-8"));
 
+const bindings = new Set(["./react", "./svelte", "./vue"]);
+
 const apps = fs.mkdtempSync(path.join(tmpdir(), "puppy-declarations-"));
 
 const modified = (file: string) => fs.statSync(file).mtimeMs;
@@ -102,6 +104,7 @@ describe("published declarations", () => {
       typecheckApp(
         "every-entry",
         Object.keys(manifest.exports)
+          .filter((entry) => !bindings.has(entry))
           .map(
             (entry, index) =>
               `export * as entry${index} from "puppy/${entry.slice(2)}";\n`

@@ -1,0 +1,5 @@
+{
+  "extends": "../../src/svelte/tsconfig.json",
+  "include": ["*.ts"],
+  "exclude": ["projects.ts"]
+}

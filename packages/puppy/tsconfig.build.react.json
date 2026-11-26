@@ -1,0 +1,12 @@
+{
+  "extends": "./src/react/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "removeComments": true,
+    "customConditions": []
+  },
+  "include": ["src/react/**/*.ts"]
+}

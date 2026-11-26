@@ -6,6 +6,10 @@ import type { FileChooser } from "playwright";
 import { defineConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 
+import { reactProjects } from "./test/react/projects.js";
+import { svelteProject } from "./test/svelte/projects.js";
+import { vueProjects } from "./test/vue/projects.js";
+
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
   "base64"
@@ -82,8 +86,11 @@ export default defineConfig({
           exclude: [
             "test/dom/**",
             "test/image/**",
+            "test/react/**",
             "test/s3/browser.test.ts",
+            "test/svelte/**",
             "test/tus/**",
+            "test/vue/**",
           ],
           include: ["test/**/*.test.ts"],
           name: "node",
@@ -123,6 +130,9 @@ export default defineConfig({
           name: "browser",
         },
       },
+      ...reactProjects,
+      svelteProject,
+      ...vueProjects,
     ],
   },
 });

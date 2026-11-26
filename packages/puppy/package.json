@@ -35,15 +35,31 @@
       "types": "./dist/image/index.d.ts",
       "default": "./dist/image/index.js"
     },
+    "./react": {
+      "@puppy/source": "./src/react/index.ts",
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    },
     "./server": {
       "@puppy/source": "./src/server/index.ts",
       "types": "./dist/server/index.d.ts",
       "default": "./dist/server/index.js"
+    },
+    "./svelte": {
+      "@puppy/source": "./src/svelte/index.ts",
+      "types": "./dist/svelte/index.d.ts",
+      "svelte": "./dist/svelte/index.js",
+      "default": "./dist/svelte/index.js"
+    },
+    "./vue": {
+      "@puppy/source": "./src/vue/index.ts",
+      "types": "./dist/vue/index.d.ts",
+      "default": "./dist/vue/index.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p src/image && tsc --noEmit -p test/image",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json && tsc -p tsconfig.build.react.json && tsc -p tsconfig.build.svelte.json && tsc -p tsconfig.build.vue.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p src/image && tsc --noEmit -p test/image && tsc --noEmit -p src/react && tsc --noEmit -p test/react && tsc --noEmit -p src/svelte && tsc --noEmit -p test/svelte && tsc --noEmit -p src/vue && tsc --noEmit -p test/vue",
     "test": "vitest run"
   },
   "dependencies": {
@@ -52,9 +68,33 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "fast-check": "catalog:",
     "playwright": "catalog:",
-    "vitest": "catalog:"
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "svelte": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "vue": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "svelte": "^5.40.0",
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
   }
 }

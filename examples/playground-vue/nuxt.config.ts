@@ -12,6 +12,6 @@ export default defineNuxtConfig({
     tsConfig: source,
   },
   vite: {
-    optimizeDeps: { include: ["@puppy/vue", "puppy/client", "puppy/dom"] },
+    optimizeDeps: { include: ["puppy/vue", "puppy/client", "puppy/dom"] },
   },
 });

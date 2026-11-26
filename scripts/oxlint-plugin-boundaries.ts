@@ -78,29 +78,29 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "inside-functions",
-    directory: "packages/react/src",
+    directory: `${puppySource}/react`,
     frameworks: ["react", "react-dom"],
     imports: ["client", "dom"],
     name: "react",
-    specifier: "@puppy/react",
+    specifier: "puppy/react",
     typeImports: [],
   },
   {
     browserGlobals: "inside-functions",
-    directory: "packages/vue/src",
+    directory: `${puppySource}/vue`,
     frameworks: ["vue"],
     imports: ["client", "dom"],
     name: "vue",
-    specifier: "@puppy/vue",
+    specifier: "puppy/vue",
     typeImports: [],
   },
   {
     browserGlobals: "inside-functions",
-    directory: "packages/svelte/src",
+    directory: `${puppySource}/svelte`,
     frameworks: ["svelte"],
     imports: ["client", "dom"],
     name: "svelte",
-    specifier: "@puppy/svelte",
+    specifier: "puppy/svelte",
     typeImports: [],
   },
 ];
@@ -165,7 +165,6 @@ const zoneOfFile = (filename: string) => {
 const isPuppySpecifier = (specifier: string) =>
   specifier === "puppy" ||
   specifier.startsWith("puppy/") ||
-  specifier.startsWith("@puppy/") ||
   specifier.startsWith("#");
 
 const frameworkOf = (specifier: string) =>
@@ -333,7 +332,7 @@ const zoneImports = defineRule({
       forbidden:
         "{{zone}} cannot import {{target}}. It may import {{allowed}}. Code both the client and the server need belongs in #protocol; anything else stays in the entry that uses it.",
       framework:
-        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (@puppy/react, @puppy/vue, @puppy/svelte).",
+        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (puppy/react, puppy/vue, puppy/svelte).",
       relativeEscape:
         "{{specifier}} reaches into another entry's files. Import {{entry}} instead, so only its public surface is used.",
       selfImport:
@@ -487,11 +486,7 @@ const knownZone = defineRule({
         context.report({
           data: {
             entries: zones
-              .flatMap((zone) =>
-                isWithin(zone.directory, puppySource)
-                  ? [zone.directory.slice(puppySource.length + 1)]
-                  : []
-              )
+              .map((zone) => zone.directory.slice(puppySource.length + 1))
               .join(", "),
           },
           messageId: "unzoned",

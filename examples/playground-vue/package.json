@@ -8,7 +8,6 @@
     "typecheck": "nuxt prepare && tsc --noEmit -p .nuxt/tsconfig.app.json && tsc --noEmit -p .nuxt/tsconfig.server.json && tsc --noEmit -p .nuxt/tsconfig.shared.json && tsc --noEmit -p .nuxt/tsconfig.node.json"
   },
   "dependencies": {
-    "@puppy/vue": "workspace:*",
     "nuxt": "catalog:",
     "puppy": "workspace:*",
     "vue": "catalog:"

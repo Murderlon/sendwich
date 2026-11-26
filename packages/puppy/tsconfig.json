@@ -9,7 +9,14 @@
     "node_modules",
     "src/dom",
     "src/image",
+    "src/react",
+    "src/svelte",
+    "src/vue",
     "test/dom",
-    "test/image"
+    "test/image",
+    "test/svelte/*.test.ts",
+    "test/svelte/upload.ts",
+    "test/vue/*.test.ts",
+    "test/vue/fixtures.ts"
   ]
 }

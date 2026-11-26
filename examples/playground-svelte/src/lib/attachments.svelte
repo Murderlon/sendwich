@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { useDropzone, useUploader } from "@puppy/svelte"
+  import { useDropzone, useUploader } from "puppy/svelte"
   import { resizeImage } from "puppy/image"
   import { attachments } from "#lib/upload.js"
 

@@ -205,19 +205,19 @@ const fixtures: readonly Fixture[] = [
     source: "export const title = () => document.title;\n",
   },
   {
-    file: "packages/react/src/react-ok.ts",
+    file: "packages/puppy/src/react/react-ok.ts",
     findings: [],
     source:
       'import { useSyncExternalStore } from "react";\nimport { httpUpload } from "puppy/client";\nexport { httpUpload, useSyncExternalStore };\n',
   },
   {
-    file: "packages/react/src/image-import.ts",
+    file: "packages/puppy/src/react/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { resizeImage } from "puppy/image";\nexport { resizeImage };\n',
   },
   {
-    file: "packages/react/src/vue-import.ts",
+    file: "packages/puppy/src/react/vue-import.ts",
     findings: [["zone-imports", 1]],
     source: 'import { ref } from "vue";\nexport { ref };\n',
   },

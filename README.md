@@ -12,7 +12,7 @@ puppy uploads files from the browser over plain HTTP, to your own backend or str
 | `puppy/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them |
 | `puppy/dom` | `dropzone`, `fileInput` and `paste` for vanilla pages |
 | `puppy/image` | `resizeImage`, a transform that resizes and compresses before upload |
-| `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `useUploader` and `useDropzone` |
+| `puppy/react`, `puppy/vue`, `puppy/svelte` | `useUploader` and `useDropzone` |
 
 ## Upload some files
 
@@ -344,9 +344,9 @@ A complete file resolves to `{ url }`, the upload's URL on the server. `headers`
 ## A stateful uploader in React
 
 ```tsx
-import { useDropzone, useUploader } from "@puppy/react";
 import { httpUpload } from "puppy/client";
 import { resizeImage } from "puppy/image";
+import { useDropzone, useUploader } from "puppy/react";
 
 const avatar = httpUpload({
   url: "/api/avatar",

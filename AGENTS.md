@@ -18,7 +18,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Zone table
 
-`puppy/<entry>` lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface; a framework binding lives in `packages/<framework>/src/`. `puppy-boundaries` enforces the imports.
+`puppy/<entry>`, each framework binding included, lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface. `puppy-boundaries` enforces the imports.
 
 | Entry | Job | May import |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 | `puppy/server` | `s3Handler`, `verify`, `url` | `#protocol` |
 | `puppy/dom` | Dropzone, file input and paste bindings | `puppy/client` |
 | `puppy/image` | Transforms users pass in; nothing imports it, so apps without images ship no canvas code | `puppy/client`, types only |
-| `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | Bindings over the uploader store | `puppy/client`, `puppy/dom`, their framework |
+| `puppy/react`, `puppy/vue`, `puppy/svelte` | Bindings over the uploader store | `puppy/client`, `puppy/dom`, their framework |
 
 ## Terms
 
