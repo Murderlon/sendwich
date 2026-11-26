@@ -1,4 +1,4 @@
-import { httpUpload, s3Upload } from "puppy/client";
+import { httpUpload, s3Upload } from "sendwich/client";
 
 import type { avatars } from "./avatar-uploads";
 import { avatarRules } from "./rules";

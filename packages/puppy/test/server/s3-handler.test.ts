@@ -8,8 +8,8 @@ import type {
   S3HandlerOptions,
   StandardSchemaV1,
   Uploaded,
-} from "puppy/server";
-import { s3Handler, UploadRefusedError } from "puppy/server";
+} from "sendwich/server";
+import { s3Handler, UploadRefusedError } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import type {
@@ -571,7 +571,7 @@ describe("s3Handler start", () => {
         expect(yield* post(avatars({ authorize }), body)).toStrictEqual({
           json: {
             code: "bad_input",
-            detail: `puppy/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
+            detail: `sendwich/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`,
             message: "The upload was refused. Check the file and try again.",
           },
           status: 400,
@@ -606,7 +606,7 @@ describe("s3Handler start", () => {
             json: {
               code: "bad_input",
               detail:
-                "puppy/server stopped reading the request body past 16777216 bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.",
+                "sendwich/server stopped reading the request body past 16777216 bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.",
               message: "The upload was refused. Check the file and try again.",
             },
             status: 413,
@@ -690,7 +690,7 @@ describe("s3Handler start", () => {
           json: {
             code: "bad_input",
             detail:
-              "puppy/server could not read this request: the body broke off while it was read. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.",
+              "sendwich/server could not read this request: the body broke off while it was read. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.",
             message: "The upload was refused. Check the file and try again.",
           },
           status: 400,
@@ -712,7 +712,7 @@ describe("s3Handler start", () => {
 
       expect(failure).toStrictEqual(
         new TypeError(
-          `puppy s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key of well-formed Unicode without . or .. segments, such as "avatars/<user id>/<random id>".`
+          `sendwich s3Handler: the key function returned ${JSON.stringify(key)} for me.png. Return a non-empty object key of well-formed Unicode without . or .. segments, such as "avatars/<user id>/<random id>".`
         )
       );
     })
@@ -956,7 +956,7 @@ describe("s3Handler open", () => {
 
       expect(failure).toMatchObject({
         detail:
-          "puppy s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
+          "sendwich s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
         message: "The file storage is not available. Try again later.",
       });
     })
@@ -1249,7 +1249,7 @@ describe("s3Handler options", () => {
     {
       make: () => avatars({ name: "" }),
       message:
-        'puppy s3Handler options are not valid: it is empty. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
+        'sendwich s3Handler options are not valid: it is empty. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
       name: "an empty name",
     },
     {
@@ -1260,7 +1260,7 @@ describe("s3Handler options", () => {
           { authorize: () => ({ deny: "No" }), bucket, secret } as never
         ),
       message:
-        'puppy s3Handler options are not valid: name is missing. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
+        'sendwich s3Handler options are not valid: name is missing. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
       name: "no name",
     },
   ])("throws a TypeError for $name", ({ make, message }) => {
@@ -1283,7 +1283,7 @@ describe("s3Handler options", () => {
         yield* thrown(handler, { files: [photo], type: "start" })
       ).toStrictEqual(
         new TypeError(
-          "puppy s3Handler: authorize must return { owner, key }, with the id of the user who uploads as owner and a function that names each file's object as key, or { deny } with the message to show."
+          "sendwich s3Handler: authorize must return { owner, key }, with the id of the user who uploads as owner and a function that names each file's object as key, or { deny } with the message to show."
         )
       );
     })
@@ -1455,7 +1455,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
-            "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
           message: "The file storage is not available. Try again later.",
         });
       })
@@ -1474,7 +1474,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
-            "puppy s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.",
+            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.",
           message: "The file storage is not available. Try again later.",
         });
       })
@@ -1487,7 +1487,7 @@ describe("s3Handler verify", () => {
 
       expect(yield* verified(handler, token, "")).toStrictEqual(
         new TypeError(
-          "puppy s3Handler: verify needs { owner }, a non-empty string that names the user who saves the upload, as authorize returned it."
+          "sendwich s3Handler: verify needs { owner }, a non-empty string that names the user who saves the upload, as authorize returned it."
         )
       );
     })
@@ -2307,7 +2307,7 @@ describe("s3Handler url", () => {
       Effect.gen(function* badLifetime() {
         expect(yield* unreadable("a.png", { expiresIn })).toStrictEqual(
           new TypeError(
-            `puppy s3Handler: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
+            `sendwich s3Handler: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
           )
         );
       })
@@ -2317,7 +2317,7 @@ describe("s3Handler url", () => {
     Effect.gen(function* badKey() {
       expect(yield* unreadable("avatars/../secrets")).toStrictEqual(
         new TypeError(
-          'puppy s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
+          'sendwich s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
         )
       );
     })

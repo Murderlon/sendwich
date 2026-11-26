@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { s3Upload, signWithCredentials } from "puppy/client";
+import { s3Upload, signWithCredentials } from "sendwich/client";
 
 import { run } from "../client/fixtures.js";
 import { assumeRole, sign, signRequest } from "./backend.js";

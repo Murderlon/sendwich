@@ -1,6 +1,6 @@
 # Agent instructions
 
-puppy is a client library for uploading files to the app's own backend or a bucket the app owns; it never receives an upload. `README.md` describes the product.
+sendwich is a client library for uploading files to the app's own backend or a bucket the app owns; it never receives an upload. `README.md` describes the product.
 
 The gate before calling a change ready is `pnpm check && pnpm test && pnpm build`.
 
@@ -8,26 +8,27 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 - Internals are Effect v4: Effect Schema parses every boundary (options, responses, what user callbacks return), fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. The public API is plain JavaScript (Promises, callbacks, framework-native state) and no public export names an Effect type. Bundle budgets are never bought by removing Effect.
 - Types a public export names live in modules that export no Effect value, such as `#protocol/types`, `client/types.ts` or `server/s3-handler.ts`, imported with `import type`. Apps typecheck our `.d.ts` with `skipLibCheck` off, `lib` ES2022 and DOM, and no `@types/node`.
-- Upload behavior (state transitions, restrictions, retries, messages) lives in `puppy/client`, so every binding gets it. A binding only subscribes to the uploader store and returns framework-native state and prop getters.
+- Upload behavior (state transitions, restrictions, retries, messages) lives in `sendwich/client`, so every binding gets it. A binding only subscribes to the uploader store and returns framework-native state and prop getters.
 - Client restrictions are a courtesy that saves a request; the app's backend is the authority.
 - Errors: each failure has a code from the `UploadError` union. Its `message` is for the end user and names no option, URL, status or code; its `detail` is for the developer and says how to fix it. Add a case to `test/client/user-messages.test.ts` with each new error builder.
 - Tests call the code the way a user does and assert the exact result they see. Anything with history (the uploader lifecycle, retries, concurrency) gets a model test over generated command sequences. Plant a bug before trusting a new test.
 - Lint debt only shrinks: every `oxlint-disable-next-line`, `@ts-expect-error` or Effect diagnostic override names its rule and carries `-- <reason>`. When you find a bad pattern, add a lint rule against it before cleaning it up.
 - Borrowed code keeps its upstream license notice: a `LICENSE` beside a vendored directory, or the third-party section of the root `LICENSE` and, when the code ships, the package's `LICENSE`.
+- A change an app developer can see adds a changeset (`pnpm changeset`). The release workflow turns the changesets into the version PR and the changelog.
 - Before writing or reviewing Effect code, read the installed `effect` package's `AGENTS.md`, then the mirrors in `.agent_sources/` (`pnpm vendor:agent-sources`). Check uploadthing's and uppy's source there before inventing an approach they already solved.
 
 ## Zone table
 
-`puppy/<entry>` lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface; a framework binding lives in `packages/<framework>/src/`. `puppy-boundaries` enforces the imports.
+`sendwich/<entry>`, each framework binding included, lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface. `puppy-boundaries` enforces the imports.
 
 | Entry | Job | May import |
 | --- | --- | --- |
 | `#protocol` | Private. What every end must agree on: restriction matching, size parsing, S3 request shapes, part layout, SigV4 | nothing |
-| `puppy/client` | `httpUpload`, `s3Upload`, `tusUpload`, `signWithCredentials`, the uploader store and per-file lifecycle | `#protocol` |
-| `puppy/server` | `s3Handler`, `verify`, `url` | `#protocol` |
-| `puppy/dom` | Dropzone, file input and paste bindings | `puppy/client` |
-| `puppy/image` | Transforms users pass in; nothing imports it, so apps without images ship no canvas code | `puppy/client`, types only |
-| `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | Bindings over the uploader store | `puppy/client`, `puppy/dom`, their framework |
+| `sendwich/client` | `httpUpload`, `s3Upload`, `tusUpload`, `signWithCredentials`, the uploader store and per-file lifecycle | `#protocol` |
+| `sendwich/server` | `s3Handler`, `verify`, `url` | `#protocol` |
+| `sendwich/dom` | Dropzone, file input and paste bindings | `sendwich/client` |
+| `sendwich/image` | Transforms users pass in; nothing imports it, so apps without images ship no canvas code | `sendwich/client`, types only |
+| `sendwich/react`, `sendwich/vue`, `sendwich/svelte` | Bindings over the uploader store | `sendwich/client`, `sendwich/dom`, their framework |
 
 ## Terms
 
@@ -39,5 +40,5 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 ## Sign-off
 
 - **Ask first** (one question, with your recommendation): a change to an existing public export's shape, or to the request `httpUpload` sends.
-- **Owner sign-off**: adding or changing a dependency; loosening `oxlint.config.ts`, the diagnostics in `tsconfig.base.json`, or `lefthook.yml`; adding a zone; publishing.
+- **Owner sign-off**: adding or changing a dependency; loosening `oxlint.config.ts`, the diagnostics in `tsconfig.base.json`, or `lefthook.yml`; adding a zone; publishing, which the release workflow does when the owner merges its version PR.
 - **Never**: a hook bypass such as `--no-verify`, force-pushing, `npm publish`. When a hook fails, fix the failure. Update this file when a convention changes.

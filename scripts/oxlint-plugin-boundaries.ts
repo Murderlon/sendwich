@@ -46,7 +46,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: ["protocol"],
     name: "server",
-    specifier: "puppy/server",
+    specifier: "sendwich/server",
     typeImports: [],
   },
   {
@@ -55,7 +55,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: ["protocol"],
     name: "client",
-    specifier: "puppy/client",
+    specifier: "sendwich/client",
     typeImports: [],
   },
   {
@@ -64,7 +64,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: ["client"],
     name: "dom",
-    specifier: "puppy/dom",
+    specifier: "sendwich/dom",
     typeImports: [],
   },
   {
@@ -73,34 +73,34 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: [],
     name: "image",
-    specifier: "puppy/image",
+    specifier: "sendwich/image",
     typeImports: ["client"],
   },
   {
     browserGlobals: "inside-functions",
-    directory: "packages/react/src",
+    directory: `${puppySource}/react`,
     frameworks: ["react", "react-dom"],
     imports: ["client", "dom"],
     name: "react",
-    specifier: "@puppy/react",
+    specifier: "sendwich/react",
     typeImports: [],
   },
   {
     browserGlobals: "inside-functions",
-    directory: "packages/vue/src",
+    directory: `${puppySource}/vue`,
     frameworks: ["vue"],
     imports: ["client", "dom"],
     name: "vue",
-    specifier: "@puppy/vue",
+    specifier: "sendwich/vue",
     typeImports: [],
   },
   {
     browserGlobals: "inside-functions",
-    directory: "packages/svelte/src",
+    directory: `${puppySource}/svelte`,
     frameworks: ["svelte"],
     imports: ["client", "dom"],
     name: "svelte",
-    specifier: "@puppy/svelte",
+    specifier: "sendwich/svelte",
     typeImports: [],
   },
 ];
@@ -162,10 +162,9 @@ const zoneOfFile = (filename: string) => {
   return workspace === undefined ? undefined : zoneOfPath(workspace);
 };
 
-const isPuppySpecifier = (specifier: string) =>
-  specifier === "puppy" ||
-  specifier.startsWith("puppy/") ||
-  specifier.startsWith("@puppy/") ||
+const isSendwichSpecifier = (specifier: string) =>
+  specifier === "sendwich" ||
+  specifier.startsWith("sendwich/") ||
   specifier.startsWith("#");
 
 const frameworkOf = (specifier: string) =>
@@ -180,7 +179,7 @@ const stringSource = (source: ESTree.Expression) =>
 
 const listOf = (names: readonly ZoneName[]) =>
   names.length === 0
-    ? "nothing else in puppy"
+    ? "nothing else in sendwich"
     : names
         .map((name) => zones.find((zone) => zone.name === name)?.specifier)
         .join(", ");
@@ -240,7 +239,7 @@ const zoneImports = defineRule({
         return;
       }
 
-      if (!isPuppySpecifier(specifier)) {
+      if (!isSendwichSpecifier(specifier)) {
         return;
       }
 
@@ -327,13 +326,13 @@ const zoneImports = defineRule({
   meta: {
     docs: {
       description:
-        "Keep each puppy entry importing only the entries the zone table in AGENTS.md allows.",
+        "Keep each sendwich entry importing only the entries the zone table in AGENTS.md allows.",
     },
     messages: {
       forbidden:
         "{{zone}} cannot import {{target}}. It may import {{allowed}}. Code both the client and the server need belongs in #protocol; anything else stays in the entry that uses it.",
       framework:
-        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (@puppy/react, @puppy/vue, @puppy/svelte).",
+        "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (sendwich/react, sendwich/vue, sendwich/svelte).",
       relativeEscape:
         "{{specifier}} reaches into another entry's files. Import {{entry}} instead, so only its public surface is used.",
       selfImport:
@@ -341,7 +340,7 @@ const zoneImports = defineRule({
       typeOnly:
         "{{zone}} may import {{target}} only with `import type`. Its runtime must not ship to the browser.",
       unknownEntry:
-        "{{specifier}} is not a puppy entry. Public entries are listed in the zone table in AGENTS.md; add an entry there and in this plugin before importing it.",
+        "{{specifier}} is not a sendwich entry. Public entries are listed in the zone table in AGENTS.md; add an entry there and in this plugin before importing it.",
     },
     type: "problem",
   },
@@ -462,7 +461,7 @@ const browserGlobalsRule = defineRule({
     },
     messages: {
       browserOnly:
-        "{{name}} exists only in browsers, and {{zone}} also runs on the server. Browser code belongs in puppy/client, puppy/dom, puppy/image, or a framework binding.",
+        "{{name}} exists only in browsers, and {{zone}} also runs on the server. Browser code belongs in sendwich/client, sendwich/dom, sendwich/image, or a framework binding.",
       moduleScope:
         "{{zone}} must stay importable during SSR. Read {{name}} inside the function that needs it, not while the module loads.",
     },
@@ -487,11 +486,7 @@ const knownZone = defineRule({
         context.report({
           data: {
             entries: zones
-              .flatMap((zone) =>
-                isWithin(zone.directory, puppySource)
-                  ? [zone.directory.slice(puppySource.length + 1)]
-                  : []
-              )
+              .map((zone) => zone.directory.slice(puppySource.length + 1))
               .join(", "),
           },
           messageId: "unzoned",
@@ -507,7 +502,7 @@ const knownZone = defineRule({
     },
     messages: {
       unzoned:
-        "This file belongs to no puppy entry. Move it into one entry directory under packages/puppy/src ({{entries}}), beside the one entry that uses it.",
+        "This file belongs to no sendwich entry. Move it into one entry directory under packages/puppy/src ({{entries}}), beside the one entry that uses it.",
     },
     type: "problem",
   },

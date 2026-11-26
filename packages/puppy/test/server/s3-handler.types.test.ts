@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
-import type { S3RouteResult } from "puppy/client";
-import type { ClaimedFile, S3Handler, VerifiedUpload } from "puppy/server";
-import { s3Handler } from "puppy/server";
+import type { S3RouteResult } from "sendwich/client";
+import type { ClaimedFile, S3Handler, VerifiedUpload } from "sendwich/server";
+import { s3Handler } from "sendwich/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Locals {

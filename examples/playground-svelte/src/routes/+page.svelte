@@ -9,7 +9,7 @@
   let shown = $state(true)
 </script>
 
-<h1>puppy playground</h1>
+<h1>sendwich playground</h1>
 <h2>Avatar</h2>
 <Avatar saved={data.avatar} />
 <h2>Attachments</h2>

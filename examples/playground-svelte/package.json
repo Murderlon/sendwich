@@ -13,8 +13,7 @@
     "typecheck": "svelte-kit sync && tsc --noEmit -p src"
   },
   "dependencies": {
-    "@puppy/svelte": "workspace:*",
-    "puppy": "workspace:*"
+    "sendwich": "workspace:*"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "catalog:",

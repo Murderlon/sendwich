@@ -1,8 +1,8 @@
 "use client";
 
-import { useDropzone, useUploader } from "@puppy/react";
-import type { SavedFileOf } from "puppy/client";
-import { resizeImage } from "puppy/image";
+import type { SavedFileOf } from "sendwich/client";
+import { resizeImage } from "sendwich/image";
+import { useDropzone, useUploader } from "sendwich/react";
 
 import { avatar } from "../lib/upload";
 

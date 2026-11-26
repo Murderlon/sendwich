@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "customConditions": ["@puppy/source"]
+    "customConditions": ["@sendwich/source"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"],
   "exclude": [
@@ -9,7 +9,14 @@
     "node_modules",
     "src/dom",
     "src/image",
+    "src/react",
+    "src/svelte",
+    "src/vue",
     "test/dom",
-    "test/image"
+    "test/image",
+    "test/svelte/*.test.ts",
+    "test/svelte/upload.ts",
+    "test/vue/*.test.ts",
+    "test/vue/fixtures.ts"
   ]
 }

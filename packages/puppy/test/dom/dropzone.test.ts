@@ -1,14 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { httpUpload } from "puppy/client";
+import { httpUpload } from "sendwich/client";
 import {
   createDropzone,
   dropzone,
   fileInput,
   openPicker,
   paste,
-} from "puppy/dom";
+} from "sendwich/dom";
 import { afterEach, vi } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 

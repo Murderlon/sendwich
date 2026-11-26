@@ -1,7 +1,30 @@
 {
-  "name": "puppy",
+  "name": "sendwich",
   "version": "0.0.0",
+  "description": "Headless file uploads from the browser to your own backend, an S3 bucket or a tus server, with bindings for React, Vue and Svelte.",
+  "keywords": [
+    "dropzone",
+    "file-upload",
+    "headless",
+    "multipart",
+    "presigned-url",
+    "react",
+    "s3",
+    "svelte",
+    "tus",
+    "upload",
+    "vue"
+  ],
+  "homepage": "https://github.com/Murderlon/puppy#readme",
+  "bugs": {
+    "url": "https://github.com/Murderlon/puppy/issues"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Murderlon/puppy.git",
+    "directory": "packages/puppy"
+  },
   "files": [
     "dist"
   ],
@@ -9,41 +32,57 @@
   "sideEffects": false,
   "imports": {
     "#protocol": {
-      "@puppy/source": "./src/protocol/index.ts",
+      "@sendwich/source": "./src/protocol/index.ts",
       "types": "./dist/protocol/index.d.ts",
       "default": "./dist/protocol/index.js"
     },
     "#protocol/types": {
-      "@puppy/source": "./src/protocol/types.ts",
+      "@sendwich/source": "./src/protocol/types.ts",
       "types": "./dist/protocol/types.d.ts",
       "default": "./dist/protocol/types.js"
     }
   },
   "exports": {
     "./client": {
-      "@puppy/source": "./src/client/index.ts",
+      "@sendwich/source": "./src/client/index.ts",
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"
     },
     "./dom": {
-      "@puppy/source": "./src/dom/index.ts",
+      "@sendwich/source": "./src/dom/index.ts",
       "types": "./dist/dom/index.d.ts",
       "default": "./dist/dom/index.js"
     },
     "./image": {
-      "@puppy/source": "./src/image/index.ts",
+      "@sendwich/source": "./src/image/index.ts",
       "types": "./dist/image/index.d.ts",
       "default": "./dist/image/index.js"
     },
+    "./react": {
+      "@sendwich/source": "./src/react/index.ts",
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    },
     "./server": {
-      "@puppy/source": "./src/server/index.ts",
+      "@sendwich/source": "./src/server/index.ts",
       "types": "./dist/server/index.d.ts",
       "default": "./dist/server/index.js"
+    },
+    "./svelte": {
+      "@sendwich/source": "./src/svelte/index.ts",
+      "types": "./dist/svelte/index.d.ts",
+      "svelte": "./dist/svelte/index.js",
+      "default": "./dist/svelte/index.js"
+    },
+    "./vue": {
+      "@sendwich/source": "./src/vue/index.ts",
+      "types": "./dist/vue/index.d.ts",
+      "default": "./dist/vue/index.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p src/image && tsc --noEmit -p test/image",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json && tsc -p tsconfig.build.react.json && tsc -p tsconfig.build.svelte.json && tsc -p tsconfig.build.vue.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p src/image && tsc --noEmit -p test/image && tsc --noEmit -p src/react && tsc --noEmit -p test/react && tsc --noEmit -p src/svelte && tsc --noEmit -p test/svelte && tsc --noEmit -p src/vue && tsc --noEmit -p test/vue",
     "test": "vitest run"
   },
   "dependencies": {
@@ -52,9 +91,36 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "fast-check": "catalog:",
     "playwright": "catalog:",
-    "vitest": "catalog:"
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "svelte": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "vue": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "svelte": "^5.40.0",
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

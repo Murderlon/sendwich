@@ -1,5 +1,5 @@
-import { httpUpload, s3Upload } from "puppy/client";
-import type { SavedFileOf } from "puppy/client";
+import { httpUpload, s3Upload } from "sendwich/client";
+import type { SavedFileOf } from "sendwich/client";
 
 import { avatarRules } from "#shared/rules";
 

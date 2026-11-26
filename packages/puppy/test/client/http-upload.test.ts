@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
-import { httpUpload } from "puppy/client";
+import { httpUpload } from "sendwich/client";
 import { vi } from "vitest";
 
 import {
@@ -223,7 +223,7 @@ describe("httpUpload(...).upload", () => {
               {
                 code: "server",
                 detail:
-                  'puppy/client could not get the upload url from the url option of httpUpload: no folder for lost.txt. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
+                  'sendwich/client could not get the upload url from the url option of httpUpload: no folder for lost.txt. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
                 message: "This file could not be uploaded.",
                 retryable: false,
               },
@@ -382,7 +382,7 @@ describe("httpUpload(...).upload", () => {
               error: {
                 code: "server",
                 detail:
-                  "puppy/client could not build request headers from the headers option of httpUpload: the token store is down. Return an object of header names to string values.",
+                  "sendwich/client could not build request headers from the headers option of httpUpload: the token store is down. Return an object of header names to string values.",
                 message: "This file could not be uploaded.",
                 retryable: false,
               },
@@ -580,7 +580,7 @@ describe("a refused standalone upload", () => {
     },
     {
       detail:
-        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so puppy showed its own message. Fix errorMessage, or return undefined to keep puppy's message. It said: over quota",
+        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so sendwich showed its own message. Fix errorMessage, or return undefined to keep sendwich' message. It said: over quota",
       errorMessage: () => {
         throw new Error("the copy deck is missing");
       },
@@ -731,15 +731,15 @@ describe("httpUpload options", () => {
   it.each([
     [
       { accept: ["image"], url: endpoint },
-      'puppy httpUpload options are not valid: "image" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".\n  at ["accept"][0]',
+      'sendwich httpUpload options are not valid: "image" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".\n  at ["accept"][0]',
     ],
     [
       { accept: [], url: endpoint },
-      'puppy httpUpload options are not valid: accept lists no types. Leave accept out to take files of any type.\n  at ["accept"]',
+      'sendwich httpUpload options are not valid: accept lists no types. Leave accept out to take files of any type.\n  at ["accept"]',
     ],
     [
       { body: "raw", fields: () => ({}), url: endpoint },
-      'puppy httpUpload options are not valid: A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.\n  at ["fields"]',
+      'sendwich httpUpload options are not valid: A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.\n  at ["fields"]',
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
@@ -760,7 +760,7 @@ describe("httpUpload options", () => {
       const construct = () => httpUpload(options);
 
       expect(construct).toThrow(TypeError);
-      expect(construct).toThrow(`puppy httpUpload options are not valid: `);
+      expect(construct).toThrow(`sendwich httpUpload options are not valid: `);
       expect(construct).toThrow(`\n  at ${path}`);
     }
   );

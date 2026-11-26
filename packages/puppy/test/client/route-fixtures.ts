@@ -1,5 +1,5 @@
-import type { Authorization } from "puppy/server";
-import { s3Handler } from "puppy/server";
+import type { Authorization } from "sendwich/server";
+import { s3Handler } from "sendwich/server";
 import { vi } from "vitest";
 
 export const app = "https://app.example.com/api/uploads";

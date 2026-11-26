@@ -1,4 +1,4 @@
-import type { StoredObject } from "puppy/server";
+import type { StoredObject } from "sendwich/server";
 
 const avatars = new Map<string, StoredObject>();
 

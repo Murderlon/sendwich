@@ -62,22 +62,22 @@ const decodeOptions = Schema.decodeUnknownResult(
 
 const fieldsProblem = (detail: string) =>
   serverFailure(
-    `puppy/client could not build the form fields from the fields option of httpUpload: ${detail}. Return an object of field names to string values.`
+    `sendwich/client could not build the form fields from the fields option of httpUpload: ${detail}. Return an object of field names to string values.`
   );
 
 const urlProblem = (detail: string) =>
   serverFailure(
-    `puppy/client could not get the upload url from the url option of httpUpload: ${detail}. Return the url to send the file to, such as "/api/photos/" plus the file's name.`
+    `sendwich/client could not get the upload url from the url option of httpUpload: ${detail}. Return the url to send the file to, such as "/api/photos/" plus the file's name.`
   );
 
 const unresolved = (url: string) => () =>
   serverFailure(
-    `puppy/client cannot resolve the url "${url}" of httpUpload. Outside the browser, pass an absolute url such as "https://api.example.com/photos".`
+    `sendwich/client cannot resolve the url "${url}" of httpUpload. Outside the browser, pass an absolute url such as "https://api.example.com/photos".`
   );
 
 const headersProblem = (detail: string) =>
   serverFailure(
-    `puppy/client could not build request headers from the headers option of httpUpload: ${detail}. Return an object of header names to string values.`
+    `sendwich/client could not build request headers from the headers option of httpUpload: ${detail}. Return an object of header names to string values.`
   );
 
 const formOf = (field: string, fields: Fields, file: File) => {
@@ -132,7 +132,7 @@ const refusalWords = (
         threw.pipe(
           Option.map(
             (reason) =>
-              `The errorMessage option threw: ${reason}, so puppy showed its own message. Fix errorMessage, or return undefined to keep puppy's message.`
+              `The errorMessage option threw: ${reason}, so sendwich showed its own message. Fix errorMessage, or return undefined to keep sendwich' message.`
           )
         )
       ),
@@ -151,7 +151,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
     Result.getOrThrowWith(
       (issue) =>
         new TypeError(
-          `puppy httpUpload options are not valid: ${issue.message}`
+          `sendwich httpUpload options are not valid: ${issue.message}`
         )
     )
   );
@@ -163,7 +163,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   const { errorMessage = constUndefined } = options;
 
   const read = (reply: Reply): Result =>
-    // SAFETY: Result is what the caller states its own backend answers, and puppy cannot check that, so the parsed body stands as a Result.
+    // SAFETY: Result is what the caller states its own backend answers, and sendwich cannot check that, so the parsed body stands as a Result.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Result exists only in the caller's type arguments, so no runtime value can show it is unknown
     Option.getOrElse(jsonOf(reply.text), () =>
       reply.text === "" ? null : reply.text

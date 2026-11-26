@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { s3Upload } from "puppy/client";
+import { s3Upload } from "sendwich/client";
 import type {
   CompletedFile,
   NoMeta,
@@ -9,8 +9,8 @@ import type {
   SavedFile,
   SavedFileOf,
   UploadHandle,
-} from "puppy/client";
-import { s3Handler } from "puppy/server";
+} from "sendwich/client";
+import { s3Handler } from "sendwich/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Caption {

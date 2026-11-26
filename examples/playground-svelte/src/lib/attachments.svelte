@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { useDropzone, useUploader } from "@puppy/svelte"
-  import { resizeImage } from "puppy/image"
+  import { useDropzone, useUploader } from "sendwich/svelte"
+  import { resizeImage } from "sendwich/image"
   import { attachments } from "#lib/upload.js"
 
   let { ticketId }: { ticketId: string } = $props()

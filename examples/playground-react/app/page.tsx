@@ -30,7 +30,7 @@ const currentAvatar = async (): Promise<SavedAvatar | null> => {
 
 const Page = async () => (
   <main>
-    <h1>puppy playground</h1>
+    <h1>sendwich playground</h1>
 
     <section aria-labelledby="avatar-title">
       <h2 id="avatar-title">Avatar</h2>

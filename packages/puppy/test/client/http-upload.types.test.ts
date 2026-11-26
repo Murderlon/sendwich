@@ -1,4 +1,4 @@
-import { httpUpload } from "puppy/client";
+import { httpUpload } from "sendwich/client";
 import type {
   BatchUploadResult,
   CompletedFile,
@@ -10,7 +10,7 @@ import type {
   UploadHandle,
   Uploader,
   UploadResult,
-} from "puppy/client";
+} from "sendwich/client";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Photo {

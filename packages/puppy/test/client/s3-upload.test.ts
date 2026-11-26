@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { s3Upload } from "puppy/client";
-import type { S3Request, S3SignedRequest } from "puppy/client";
+import { s3Upload } from "sendwich/client";
+import type { S3Request, S3SignedRequest } from "sendwich/client";
 import { vi } from "vitest";
 
 import { run, textFile, until } from "./fixtures.js";
@@ -382,15 +382,15 @@ describe("a refused S3 upload", () => {
 });
 
 const signProblem = (detail: string) =>
-  `puppy/client could not sign putObject of "notes/a.txt" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for a PUT of the key, and the headers it was signed with.`;
+  `sendwich/client could not sign putObject of "notes/a.txt" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for a PUT of the key, and the headers it was signed with.`;
 
 const refusedMessage = "The upload was refused. Check the file and try again.";
 
 const keyProblem = (detail: string) =>
-  `puppy/client could not name the S3 object for a.txt with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/a.txt".`;
+  `sendwich/client could not name the S3 object for a.txt with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/a.txt".`;
 
 const credentialedUrlProblem: unknown = expect.stringMatching(
-  /^puppy\/client cannot send a request to https:\/\/photos\.example\.com\/notes\/a\.txt: .+\. Check that the url has no user name or password and that every header name and value is valid\.$/u
+  /^sendwich\/client cannot send a request to https:\/\/photos\.example\.com\/notes\/a\.txt: .+\. Check that the url has no user name or password and that every header name and value is valid\.$/u
 );
 
 describe("s3Upload's callbacks", () => {
@@ -430,7 +430,7 @@ describe("s3Upload's callbacks", () => {
                 code: "forbidden",
                 data: { deny: "Your plan stores at most one note." },
                 detail:
-                  'The sign option of s3Upload denied putObject of "notes/b.txt": it returned { deny }, so puppy/client showed its text. Return { url, headers } to let the file upload.',
+                  'The sign option of s3Upload denied putObject of "notes/b.txt": it returned { deny }, so sendwich/client showed its text. Return { url, headers } to let the file upload.',
                 message: "Your plan stores at most one note.",
                 retryable: false,
               },
@@ -655,31 +655,31 @@ describe("s3Upload options", () => {
   it.each([
     [
       {},
-      "puppy s3Upload options are not valid: pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself",
+      "sendwich s3Upload options are not valid: pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself",
     ],
     [
       { endpoint: "/api/uploads", sign: presigned },
-      "puppy s3Upload options are not valid: pass endpoint or sign, not both",
+      "sendwich s3Upload options are not valid: pass endpoint or sign, not both",
     ],
     [
       { endpoint: "/api/uploads", key: () => "a" },
-      "puppy s3Upload options are not valid: leave key out with endpoint, because the authorize function of the s3Handler route names each object",
+      "sendwich s3Upload options are not valid: leave key out with endpoint, because the authorize function of the s3Handler route names each object",
     ],
     [
       { headers: { authorization: "Bearer t" }, sign: presigned },
-      "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
+      "sendwich s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
     ],
     [
       { credentials: "include", sign: presigned },
-      "puppy s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
+      "sendwich s3Upload options are not valid: leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request",
     ],
     [
       { key: "photos", sign: presigned },
-      'puppy s3Upload options are not valid: Expected a function\n  at ["key"]',
+      'sendwich s3Upload options are not valid: Expected a function\n  at ["key"]',
     ],
     [
       { multipart: "auto", sign: presigned },
-      'puppy s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]',
+      'sendwich s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]',
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
@@ -697,7 +697,7 @@ describe("s3Upload options", () => {
     expect(construct).toThrow(TypeError);
     expect(construct).toThrow(
       new RegExp(
-        `^puppy s3Upload options are not valid: .+\\n  at \\["${name}"\\]$`,
+        `^sendwich s3Upload options are not valid: .+\\n  at \\["${name}"\\]$`,
         "u"
       )
     );

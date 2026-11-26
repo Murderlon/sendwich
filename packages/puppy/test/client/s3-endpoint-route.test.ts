@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import { s3Upload } from "puppy/client";
-import { s3Handler } from "puppy/server";
+import { s3Upload } from "sendwich/client";
+import { s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import { advance, fakeTime, poll, run, textFile, until } from "./fixtures.js";
@@ -543,19 +543,19 @@ describe("s3Upload with endpoint, authenticated", () => {
   it.effect.each([
     {
       detail:
-        "puppy/client could not build the route's request headers from the headers option of s3Upload: it did not return an object of string values. Return an object of header names to string values.",
+        "sendwich/client could not build the route's request headers from the headers option of s3Upload: it did not return an object of string values. Return an object of header names to string values.",
       headers: () => Promise.resolve({ authorization: 42 }),
       name: "a value that is not a record of strings",
     },
     {
       detail:
-        "puppy/client could not build the route's request headers from the headers option of s3Upload: the session expired. Return an object of header names to string values.",
+        "sendwich/client could not build the route's request headers from the headers option of s3Upload: the session expired. Return an object of header names to string values.",
       headers: () => Promise.reject(new Error("the session expired")),
       name: "a rejection",
     },
     {
       detail:
-        "puppy/client could not build the route's request headers from the headers option of s3Upload: a header name or value is not valid in an HTTP request. Return an object of header names to string values.",
+        "sendwich/client could not build the route's request headers from the headers option of s3Upload: a header name or value is not valid in an HTTP request. Return an object of header names to string values.",
       headers: { "bad header": "x" },
       name: "a header name HTTP refuses",
     },
@@ -614,7 +614,7 @@ describe("s3Upload with endpoint, paths and meta", () => {
         const error = {
           code: "server",
           detail:
-            "puppy/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
+            "sendwich/client could not send the meta of trip/a.txt to the s3Handler route as JSON: Do not know how to serialize a BigInt. Set meta to values JSON carries, such as strings, numbers, booleans, arrays and plain objects.",
           message: unretriedMessage,
           retryable: false,
         };

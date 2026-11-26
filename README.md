@@ -1,23 +1,23 @@
-# puppy
+# sendwich
 
-puppy uploads files from the browser over plain HTTP, to your own backend or straight to an S3 bucket. The backend can be written in any language. puppy handles the client side: restrictions, previews, transforms, progress, retries, pause and cancel, plus headless bindings for React, Vue and Svelte. What the backend does with the file is up to it.
+sendwich uploads files from the browser over plain HTTP, to your own backend or straight to an S3 bucket. The backend can be written in any language. sendwich handles the client side: restrictions, previews, transforms, progress, retries, pause and cancel, plus headless bindings for React, Vue and Svelte. What the backend does with the file is up to it.
 
-`s3Upload` sends files straight to S3-compatible storage through URLs presigned for each request. In a TypeScript backend, `s3Handler` from `puppy/server` is the route that authorizes the upload and presigns it. A backend in another language presigns with its own S3 SDK. `tusUpload` sends files to a tus server, and resumes them after a pause, a cancel or a page reload.
+`s3Upload` sends files straight to S3-compatible storage through URLs presigned for each request. In a TypeScript backend, `s3Handler` from `sendwich/server` is the route that authorizes the upload and presigns it. A backend in another language presigns with its own S3 SDK. `tusUpload` sends files to a tus server, and resumes them after a pause, a cancel or a page reload.
 
-## Packages
+## Entries
 
 | Import | What it gives you |
 | --- | --- |
-| `puppy/client` | `httpUpload`, `s3Upload` and `tusUpload`, each with the one-shot upload and the stateful uploader |
-| `puppy/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them |
-| `puppy/dom` | `dropzone`, `fileInput` and `paste` for vanilla pages |
-| `puppy/image` | `resizeImage`, a transform that resizes and compresses before upload |
-| `@puppy/react`, `@puppy/vue`, `@puppy/svelte` | `useUploader` and `useDropzone` |
+| `sendwich/client` | `httpUpload`, `s3Upload` and `tusUpload`, each with the one-shot upload and the stateful uploader |
+| `sendwich/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them |
+| `sendwich/dom` | `dropzone`, `fileInput` and `paste` for vanilla pages |
+| `sendwich/image` | `resizeImage`, a transform that resizes and compresses before upload |
+| `sendwich/react`, `sendwich/vue`, `sendwich/svelte` | `useUploader` and `useDropzone` |
 
 ## Upload some files
 
 ```ts
-import { httpUpload } from "puppy/client";
+import { httpUpload } from "sendwich/client";
 
 const photos = httpUpload<{ id: string }>({
   url: "https://api.example.com/photos",
@@ -35,17 +35,17 @@ const { completed, failed, rejections } = await photos.upload(input.files);
 
 Each file is one request. The default is a multipart `POST` with the file in the `file` field. `body: "raw"` sends the file alone as the body, `method` picks `PUT` or `PATCH`, and `fields` adds form fields per file. `url` is a string, or a function of the file's context that returns its URL, such as ``({ file }) => `/api/files/${encodeURIComponent(file.name)}` ``. `url`, `fields` and `headers` may return a promise, and run before every attempt. When one of them throws, that file fails with a `server` error. `idempotencyKey` stays the same for one file across retries, so the backend can recognize a repeat.
 
-A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. puppy does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
+A complete file's `result` is what the backend answered: the parsed JSON body, the text when the body is not JSON, or `null` when it is empty. `httpUpload<{ id: string }>` states its type. sendwich does not check that type at runtime, so parse `result` where you use it if the backend may answer something else.
 
-`httpUpload<Result, Meta, Input>` takes the result, meta and input types in that order. To type the input of a handle whose files take no meta, pass `NoMeta` from `puppy/client` as the meta type, as in `httpUpload<{ id: string }, NoMeta, { albumId: string }>`.
+`httpUpload<Result, Meta, Input>` takes the result, meta and input types in that order. To type the input of a handle whose files take no meta, pass `NoMeta` from `sendwich/client` as the meta type, as in `httpUpload<{ id: string }, NoMeta, { albumId: string }>`.
 
 `upload` resolves with every file it took in exactly one of `completed`, `failed` and `canceled`, and lists the files it refused before sending in `rejections`. Each entry of the three lists carries `file`, the `File` you passed, or the `file` of a `{ file, relativePath }`, so a script can match each result to its input. Pass `signal` to stop a batch. An abort cancels the files that still wait or upload, and `upload` resolves. A file whose answer arrived before the abort stays in `completed`, so record it or clean it up. A file the backend stored after the abort, or whose answer had not arrived yet, is in `canceled`, so the backend should expire objects nothing recorded.
 
 A file that matches one already listed, or an earlier one of the same call, on `name`, `size`, `lastModified` and folder path, gets a `duplicate` rejection: "photo.png is already in the list." A canceled file does not count as listed. With `maxFiles: 1` an accepted pick replaces the listed file, so picking the same file again, for example after it failed, replaces it, and only a match within the same call counts. A pick that is refused leaves the listed file in place. The check runs before `onBeforeAdd`, again when the hook resolves, and before any transform. `messages` rewords any rejection, keyed by its `reason`: `type`, `size`, `count` or `duplicate`.
 
-`maxSize` is a byte count, such as `8000000`, or a size such as `"8MB"`, `"1.5GiB"` or `"512KiB"`. A size is a number in plain digits, then one of `B`, `KB`, `MB`, `GB`, `KiB`, `MiB` and `GiB` with no space between. Its decimal part may start with at most two zeros, and it must come to a whole number of bytes. `"8 MB"` fails to typecheck, and so does a size built in a template such as `` `${n}MB` ``, so pass a computed size as a byte count, such as `n * 1_000_000`. A `type/*` wildcard in `accept` never matches a type browsers run script in, so `image/*` refuses an SVG. [What the route enforces](#what-the-route-enforces) lists those types. `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. puppy sets no limits unless you declare them.
+`maxSize` is a byte count, such as `8000000`, or a size such as `"8MB"`, `"1.5GiB"` or `"512KiB"`. A size is a number in plain digits, then one of `B`, `KB`, `MB`, `GB`, `KiB`, `MiB` and `GiB` with no space between. Its decimal part may start with at most two zeros, and it must come to a whole number of bytes. `"8 MB"` fails to typecheck, and so does a size built in a template such as `` `${n}MB` ``, so pass a computed size as a byte count, such as `n * 1_000_000`. A `type/*` wildcard in `accept` never matches a type browsers run script in, so `image/*` refuses an SVG. [What the route enforces](#what-the-route-enforces) lists those types. `accept`, `maxSize` and `maxFiles` are checked in the browser before anything is sent. They save a request but do not protect anything: the backend must check them again. sendwich sets no limits unless you declare them.
 
-puppy has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.
+sendwich has no server piece for `httpUpload`. The receiver is your backend, in any language, and it authenticates the request itself. When that backend is not the app that served the page, send the user's token from `headers`, as above.
 
 ## Upload to S3
 
@@ -64,7 +64,7 @@ export const avatarRules = {
 Build the handler in a module of its own, so the route can mount it and the client can import its type:
 
 ```ts
-import { s3Handler } from "puppy/server";
+import { s3Handler } from "sendwich/server";
 
 export const avatars = s3Handler({
   ...avatarRules,
@@ -77,7 +77,7 @@ export const avatars = s3Handler({
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
     },
   },
-  secret: process.env.PUPPY_SECRET,
+  secret: process.env.SENDWICH_SECRET,
   authorize: async ({ files, input, request }) => {
     const user = await currentUser();
     if (!user) return { deny: "Sign in to upload an avatar." };
@@ -106,7 +106,7 @@ The route is a fetch handler, `(request, context) => Promise<Response>`, so Next
 Point `s3Upload` at it, and pass the handler's type. A type-only import ships no server code to the browser:
 
 ```ts
-import { s3Upload } from "puppy/client";
+import { s3Upload } from "sendwich/client";
 
 import type { avatars } from "./avatar-uploads";
 
@@ -226,7 +226,7 @@ const uploader = useUploader(attachments, {
 
 `token: null` marks a file the record already holds. A file the browser uploads always resolves with a string token.
 
-`SavedFileOf<typeof attachments>` is the type of such an object, with the result and meta types of the handle. `uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. puppy sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
+`SavedFileOf<typeof attachments>` is the type of such an object, with the result and meta types of the handle. `uploader.add` takes the same objects, for files that arrive after the uploader exists. A saved file enters as `complete`. sendwich sends no request for it, skips `accept`, `maxSize`, `onBeforeAdd`, `transform` and the preview, and does not call `onFileComplete`. It takes a `maxFiles` slot, so with `maxFiles: 1` a new file replaces it. Its bytes do not count in `progress`. A `relativePath` that is not a path inside a folder becomes `null`, as it does for `{ file, relativePath }`. When the uploader already holds a file with the same `id`, `add` changes nothing, so a refetch or a React StrictMode effect can add it again.
 
 On submit, send each complete file's `id` and `result.token`. The backend calls `verify` on the files whose token is not null. It keeps a file whose token is null only when the record already has its `id`. `remove(id)` drops a saved file from the uploader only. The backend deletes the stored object when it saves the form without that `id`.
 
@@ -247,7 +247,7 @@ The route's credentials need `s3:PutObject` to write. `onUploaded`, `verify` and
 Without `s3Handler`, give `s3Upload` a `sign` function, and presign each request in your own backend, in any language:
 
 ```ts
-import { type S3SignedRequest, s3Upload } from "puppy/client";
+import { type S3SignedRequest, s3Upload } from "sendwich/client";
 
 const videos = s3Upload({
   accept: ["video/*"],
@@ -266,13 +266,13 @@ const videos = s3Upload({
 const { completed } = await videos.upload(input.files);
 ```
 
-`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and puppy sends them with the request. To refuse, return `{ deny }` with the text to show: the file fails as `forbidden`, is not retried, and its `message` is that text. `key` names the object from `{ file, relativePath, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. `s3Upload` names every file of a batch before any file uploads. When `key` names two files of one batch the same key, or throws, or returns a key a URL cannot carry, the batch fails before any request. A duplicate fails with `bad_input`, as it does when an `s3Handler` route refuses one: `detail` names both files and the key, and `data` is `{ code, detail, message }`.
+`s3Upload` calls `sign` once for each S3 request, with an `S3Request` tagged on `operation`: `putObject`, `createMultipartUpload`, `uploadPart`, `completeMultipartUpload` or `abortMultipartUpload`. Each request carries the `key`, plus `contentType`, `uploadId` and `partNumber` where the operation needs them. The backend checks that the user may write `key`, presigns the operation with its S3 SDK, and returns `{ url, headers? }`. `headers` holds the headers it signed, and sendwich sends them with the request. To refuse, return `{ deny }` with the text to show: the file fails as `forbidden`, is not retried, and its `message` is that text. `key` names the object from `{ file, relativePath, input, meta }`. The default is `${uuid}/${file.name}`, and a file keeps its key across retries. `s3Upload` names every file of a batch before any file uploads. When `key` names two files of one batch the same key, or throws, or returns a key a URL cannot carry, the batch fails before any request. A duplicate fails with `bad_input`, as it does when an `s3Handler` route refuses one: `detail` names both files and the key, and `data` is `{ code, detail, message }`.
 
 ### Uploads, parts and retries
 
 `s3Upload` returns the same handle as `httpUpload`. Each complete file resolves to `{ key }` with `sign`. With `endpoint` it resolves to what `onUploaded` returned, or to `{ key, token }` on a route without the hook. `s3Upload({ endpoint })` with no route type types the result as `unknown`, because it cannot know which one the route answers. Files above 100 MiB use a multipart upload. Set `multipart` to `true`, `false` or `(file) => boolean` to choose per file. Each part is a two-hundredth of the file, at least 5 MiB and at most 5 GiB, so a file up to 1 TiB uploads in at most 200 parts. The parts upload one after another. `accept`, `maxSize`, `maxFiles`, `messages` and `timeout` work as in `httpUpload`.
 
-`s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. A file whose bytes S3 already stored retries only the confirm request. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. puppy does not support uploads with a POST policy, or resuming after a page reload.
+`s3Upload` makes 3 attempts by default. A failed file keeps its multipart upload open, and its grant, so `retry` resumes from the first part it did not send. A file whose bytes S3 already stored retries only the confirm request. When the route refuses a grant, for example because it expired, `retry` starts the file over with a new one. `cancel`, `remove`, `reset` and `destroy` abort the open upload. sendwich does not support uploads with a POST policy, or resuming after a page reload.
 
 ### Sign in the browser
 
@@ -283,7 +283,7 @@ import {
   type S3Credentials,
   s3Upload,
   signWithCredentials,
-} from "puppy/client";
+} from "sendwich/client";
 
 const videos = s3Upload({
   sign: signWithCredentials({
@@ -297,7 +297,7 @@ const videos = s3Upload({
 });
 ```
 
-`credentials` returns `{ accessKeyId, secretAccessKey, sessionToken?, expiration? }`, with `expiration` as an ISO 8601 date. puppy reuses them until 5 minutes before `expiration`, then calls `credentials` again. Without `expiration`, puppy treats the credentials as static: it calls `credentials` once and never refreshes them.
+`credentials` returns `{ accessKeyId, secretAccessKey, sessionToken?, expiration? }`, with `expiration` as an ISO 8601 date. sendwich reuses them until 5 minutes before `expiration`, then calls `credentials` again. Without `expiration`, sendwich treats the credentials as static: it calls `credentials` once and never refreshes them.
 
 ### Configure the bucket
 
@@ -323,7 +323,7 @@ Add a lifecycle rule with `AbortIncompleteMultipartUpload` to the bucket. The br
 `tusUpload` sends each file to a [tus](https://tus.io) server through tus-js-client. It runs in the browser only.
 
 ```ts
-import { tusUpload } from "puppy/client";
+import { tusUpload } from "sendwich/client";
 
 const videos = tusUpload({
   endpoint: "https://tus.example.com/files/",
@@ -339,14 +339,14 @@ A complete file resolves to `{ url }`, the upload's URL on the server. `headers`
 
 - `pause(id)` stops the file's request and frees its `concurrency` slot. `resume(id)` continues at the server's offset.
 - `cancel(id)` keeps the partial upload on the server, and `retry(id)` continues it. The server's expiration removes the uploads nobody continues.
-- After a page reload, the same file picked again continues its upload. puppy matches it by name, type, size, last-modified time, folder path, endpoint and a SHA-256 of its first and last 64 KiB, then by equal metadata, so a file whose metadata changed starts a new upload. The upload's URL is stored in `localStorage`, and the entry is removed when the upload succeeds or when the server no longer knows the upload. A page served over plain HTTP from another host than `localhost` has no `crypto.subtle`, so its uploads store nothing and do not resume. When `localStorage` is full or blocked, the upload still completes, and does not resume.
+- After a page reload, the same file picked again continues its upload. sendwich matches it by name, type, size, last-modified time, folder path, endpoint and a SHA-256 of its first and last 64 KiB, then by equal metadata, so a file whose metadata changed starts a new upload. The upload's URL is stored in `localStorage`, and the entry is removed when the upload succeeds or when the server no longer knows the upload. A page served over plain HTTP from another host than `localhost` has no `crypto.subtle`, so its uploads store nothing and do not resume. When `localStorage` is full or blocked, the upload still completes, and does not resume.
 
 ## A stateful uploader in React
 
 ```tsx
-import { useDropzone, useUploader } from "@puppy/react";
-import { httpUpload } from "puppy/client";
-import { resizeImage } from "puppy/image";
+import { httpUpload } from "sendwich/client";
+import { resizeImage } from "sendwich/image";
+import { useDropzone, useUploader } from "sendwich/react";
 
 const avatar = httpUpload({
   url: "/api/avatar",
@@ -391,7 +391,7 @@ Every binding reads `input` at each batch, `meta`, `onBeforeAdd`, `onBeforeUploa
 
 In Vue and Svelte, keep the returned objects whole. `uploader.files` and `dz.rootProps` stay current, but a destructured value is a copy that stops updating. In Vue, `toRefs(uploader)` gives refs you can destructure. React renders again on each change, so destructuring works there.
 
-With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `puppy/dom`, and call the function it returns to stop.
+With `paste: true`, the zone adds files pasted inside it: after a click in the zone, or while a text field inside it has focus. A paste that another handler already took, with `preventDefault()`, adds nothing. To take a file pasted anywhere on the page, call `paste(document, uploader)` from `sendwich/dom`, and call the function it returns to stop.
 
 `transform` runs on each added file before it uploads, as `resizeImage` does above. The handle's `accept` and `maxSize` check the file the transform returns. To check the picked file before its transform runs, pass `source: { accept, maxSize }` to the uploader, such as `source: { accept: ["image/*"], maxSize: "40MB" }`. A picked file that breaks `source` gets a `type` or `size` rejection and is never decoded. The file picker offers `source.accept` when it is set. Without `source.accept`, the picked file must match the handle's `accept`, so set `source.accept` when the transform changes the format. A handle with `accept: ["image/webp"]` and a transform to WebP refuses every PNG until `source.accept` takes it. Without a transform, a file must pass both `source` and the handle's restrictions.
 
@@ -430,7 +430,7 @@ After a cancel of every file, `status` is `idle`, so the form cannot submit with
 
 ### Keep uploads running across pages
 
-The component that calls `useUploader` owns the uploader. When it unmounts, puppy cancels the open files, tells the listeners once, and resolves every pending `upload()` with the files in `canceled`, the result `cancel()` gives. A `finally` or a global spinner that awaited it always settles.
+The component that calls `useUploader` owns the uploader. When it unmounts, sendwich cancels the open files, tells the listeners once, and resolves every pending `upload()` with the files in `canceled`, the result `cancel()` gives. A `finally` or a global spinner that awaited it always settles.
 
 To keep an upload running when a modal closes or the route changes, call `useUploader` in a component that stays mounted: the page that owns the modal, or a layout. Pass the uploader down with your framework's context, and call `useDropzone` where the zone is. Layouts in Next.js, Nuxt and SvelteKit stay mounted across navigation. Do not create an uploader at module scope in a server-rendered app, because the server would share it between requests.
 
@@ -494,7 +494,7 @@ Then `setUploads(useAttachments())` in `+layout.svelte`, and `const dz = useDrop
 
 ## Errors
 
-A failed file carries `error: { code, message, detail, retryable }`. When the backend refuses a whole batch, or puppy cannot build its requests, each file of the batch fails with the batch's error. `message` is safe to show the person who uploads: it names no option, URL or status. puppy writes it, unless the app did. `errorMessage` on `httpUpload` returns the text to show for a refused response, a `deny` from `authorize` is the message of an `s3Handler` refusal, and a `deny` from `sign` is the message of a refused S3 request. When `errorMessage` throws, puppy shows its own message, and `detail` says that `errorMessage` threw and why. `detail` is for you: it names the endpoint, what it answered and how to fix it. Log it, and do not show it. The `message` or `error` field of a JSON body your backend answers goes in `detail` too. To show it, return it from `errorMessage`. The backend's status code picks the code:
+A failed file carries `error: { code, message, detail, retryable }`. When the backend refuses a whole batch, or sendwich cannot build its requests, each file of the batch fails with the batch's error. `message` is safe to show the person who uploads: it names no option, URL or status. sendwich writes it, unless the app did. `errorMessage` on `httpUpload` returns the text to show for a refused response, a `deny` from `authorize` is the message of an `s3Handler` refusal, and a `deny` from `sign` is the message of a refused S3 request. When `errorMessage` throws, sendwich shows its own message, and `detail` says that `errorMessage` threw and why. `detail` is for you: it names the endpoint, what it answered and how to fix it. Log it, and do not show it. The `message` or `error` field of a JSON body your backend answers goes in `detail` too. To show it, return it from `errorMessage`. The backend's status code picks the code:
 
 | Status   | `code`                                           | Retried |
 | -------- | ------------------------------------------------ | ------- |
@@ -512,7 +512,7 @@ A lost connection is `network`, and a transform that throws is `transform`. A `s
 
 `retry: { attempts }` counts every attempt, the first one included, and retries the codes marked yes with exponential backoff from one second. A file that waits out its backoff reads `uploading` with the `progress` it reached, but gives up its upload slot, so another file can start meanwhile and more than `concurrency` files can read `uploading`. When it is sent again, its `progress` moves to the bytes the new attempt reports: the bytes the server holds for `tusUpload` and a multipart `s3Upload`, and 0 for `httpUpload` and a single-part `s3Upload`, which send the whole file again. The request that starts a batch, such as the start request to an `s3Handler` route, retries the same way. `httpUpload` makes 1 attempt by default, so it never retries. A repeated `POST` can create a second record on a backend that ignores the `idempotency-key` header, so retry `httpUpload` only when your backend deduplicates. `s3Upload` makes 3 attempts by default, because S3 stores the object at its key, so a repeated request overwrites rather than duplicates. Set `retry` on the uploader, or pass it to `upload(files, { retry })`. Both also take `concurrency`, the number of files that upload at once, which is 3 by default.
 
-## Working on puppy
+## Working on sendwich
 
 Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. The playgrounds in `examples/` each pair a binding with a minimal receiver in the same framework. In the Next, SvelteKit and Nuxt playgrounds, the avatar goes to S3 through an `s3Handler` route, so start the bucket first:
 
@@ -525,5 +525,5 @@ It serves a private `playground` bucket on port 9010. Each avatar route records 
 The `s3Upload` tests start MinIO on port 9002 with Docker Compose. `pnpm test` skips them unless you set `PUPPY_MINIO=1`. CI runs them in their own step, after the other tests:
 
 ```sh
-PUPPY_MINIO=1 pnpm --filter puppy exec vitest run test/s3
+PUPPY_MINIO=1 pnpm --filter sendwich exec vitest run test/s3
 ```

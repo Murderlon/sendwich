@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { s3Upload, signWithCredentials } from "puppy/client";
-import { s3Handler } from "puppy/server";
+import { s3Upload, signWithCredentials } from "sendwich/client";
+import { s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
@@ -146,7 +146,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           });
 
           const platformFetch = globalThis.fetch;
-          const app = "https://app.puppy.test/api/uploads";
+          const app = "https://app.sendwich.test/api/uploads";
 
           vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
             const request = new Request(input, init);

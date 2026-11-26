@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { s3Upload } from "puppy/client";
-import { s3Handler } from "puppy/server";
+import { s3Upload } from "sendwich/client";
+import { s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import { run } from "../client/fixtures.js";

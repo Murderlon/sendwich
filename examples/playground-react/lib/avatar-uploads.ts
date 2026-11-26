@@ -1,4 +1,4 @@
-import { s3Handler } from "puppy/server";
+import { s3Handler } from "sendwich/server";
 
 import { avatarRules } from "./rules";
 import { bucket, secret } from "./s3";

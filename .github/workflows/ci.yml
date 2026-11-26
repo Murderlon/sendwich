@@ -25,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Install the Chromium the browser tests drive
-        run: pnpm --filter puppy exec playwright install --with-deps chromium
+        run: pnpm --filter sendwich exec playwright install --with-deps chromium
       - name: Check
         run: pnpm check
       - name: Test and build
@@ -33,4 +33,4 @@ jobs:
       - name: Test s3Upload against MinIO
         env:
           PUPPY_MINIO: "1"
-        run: pnpm --filter puppy exec vitest run test/s3
+        run: pnpm --filter sendwich exec vitest run test/s3

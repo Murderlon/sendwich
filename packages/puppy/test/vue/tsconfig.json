@@ -1,0 +1,5 @@
+{
+  "extends": "../../src/vue/tsconfig.json",
+  "include": ["*.ts"],
+  "exclude": ["projects.ts", "server.ts"]
+}

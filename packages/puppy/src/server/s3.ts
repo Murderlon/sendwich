@@ -27,7 +27,7 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
     catch: (cause) =>
       s3Failure(
         cause,
-        `puppy s3Handler could not reach S3 at ${url.origin} to create the multipart upload of ${grant.key}. Check bucket.endpoint.`
+        `sendwich s3Handler could not reach S3 at ${url.origin} to create the multipart upload of ${grant.key}. Check bucket.endpoint.`
       ),
     try: () =>
       // @effect-diagnostics-next-line globalFetchInEffect:off -- the route opens the multipart upload itself, through the platform fetch, so the upload id is bound to the grant
@@ -47,7 +47,7 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
     return yield* Effect.die(
       s3Failure(
         reply.text,
-        `puppy s3Handler could not create the multipart upload of ${grant.key}: S3 answered ${said.join(" ")}. Check bucket.credentials, and that they may write to the bucket.`
+        `sendwich s3Handler could not create the multipart upload of ${grant.key}: S3 answered ${said.join(" ")}. Check bucket.credentials, and that they may write to the bucket.`
       )
     );
   }
@@ -63,7 +63,7 @@ export const headObject = Effect.fnUntraced(function* headObject(
     catch: (cause) =>
       s3Failure(
         cause,
-        `puppy s3Handler could not reach S3 at ${url.origin} to check the object at ${key}. Check bucket.endpoint.`
+        `sendwich s3Handler could not reach S3 at ${url.origin} to check the object at ${key}. Check bucket.endpoint.`
       ),
     try: () =>
       // @effect-diagnostics-next-line globalFetchInEffect:off -- verify reads the stored size and type from S3 itself, through the platform fetch, rather than from what the browser reports
@@ -78,7 +78,7 @@ export const headObject = Effect.fnUntraced(function* headObject(
     return yield* Effect.die(
       s3Failure(
         reply.status,
-        `puppy s3Handler could not check the object at ${key}: S3 answered ${reply.status}. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.`
+        `sendwich s3Handler could not check the object at ${key}: S3 answered ${reply.status}. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.`
       )
     );
   }
@@ -89,7 +89,7 @@ export const headObject = Effect.fnUntraced(function* headObject(
     return yield* Effect.die(
       s3Failure(
         reply.headers,
-        `puppy s3Handler could not check the object at ${key}: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.`
+        `sendwich s3Handler could not check the object at ${key}: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.`
       )
     );
   }

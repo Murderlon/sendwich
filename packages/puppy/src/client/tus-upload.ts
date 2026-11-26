@@ -72,22 +72,22 @@ const decodeOptions = Schema.decodeUnknownResult(
 
 const headersProblem = (detail: string) =>
   serverFailure(
-    `puppy/client could not build request headers from the headers option of tusUpload: ${detail}. Return an object of header names to string values.`
+    `sendwich/client could not build request headers from the headers option of tusUpload: ${detail}. Return an object of header names to string values.`
   );
 
 const metadataProblem = (detail: string) =>
   serverFailure(
-    `puppy/client could not build the upload metadata from the metadata option of tusUpload: ${detail}. Return an object of metadata keys to string values.`
+    `sendwich/client could not build the upload metadata from the metadata option of tusUpload: ${detail}. Return an object of metadata keys to string values.`
   );
 
 const reservedHeaders = (names: readonly string[]) =>
   serverFailure(
-    `puppy/client cannot send the headers ${names.join(", ")} from the headers option of tusUpload, because tus-js-client sets them on each request. Remove them from headers.`
+    `sendwich/client cannot send the headers ${names.join(", ")} from the headers option of tusUpload, because tus-js-client sets them on each request. Remove them from headers.`
   );
 
 const unresolved = (endpoint: string) => () =>
   serverFailure(
-    `puppy/client cannot resolve the endpoint "${endpoint}" of tusUpload. Pass an absolute url such as "https://tus.example.com/files/".`
+    `sendwich/client cannot resolve the endpoint "${endpoint}" of tusUpload. Pass an absolute url such as "https://tus.example.com/files/".`
   );
 
 const sampledBytes = 65_536;
@@ -139,7 +139,7 @@ const refusalWords = (said: (sentence: string) => string): RefusalWords => ({
 const failureOf = (error: Error, place: string): UploadFailure => {
   if (!(error instanceof DetailedError)) {
     return serverFailure(
-      `puppy/client could not upload to the tus endpoint ${place}. tus-js-client said: ${error.message}. tusUpload runs in the browser, so call it from page code.`
+      `sendwich/client could not upload to the tus endpoint ${place}. tus-js-client said: ${error.message}. tusUpload runs in the browser, so call it from page code.`
     );
   }
 
@@ -173,7 +173,9 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
   const parsed = decodeOptions(options).pipe(
     Result.getOrThrowWith(
       (issue) =>
-        new TypeError(`puppy tusUpload options are not valid: ${issue.message}`)
+        new TypeError(
+          `sendwich tusUpload options are not valid: ${issue.message}`
+        )
     )
   );
 
@@ -239,7 +241,7 @@ export const tusUpload = <Meta = NoMeta, Input = undefined>(
             const content = yield* contentOf(file);
 
             const fingerprint = JSON.stringify([
-              "puppy",
+              "sendwich",
               endpoint.href,
               file.name,
               file.type,

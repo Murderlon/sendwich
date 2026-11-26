@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "puppy": "workspace:*"
+    "sendwich": "workspace:*"
   },
   "devDependencies": {
     "vite": "catalog:"

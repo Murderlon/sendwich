@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
-import type { S3Object, S3Route, UploadHandle } from "puppy/client";
-import { s3Upload } from "puppy/client";
+import type { S3Object, S3Route, UploadHandle } from "sendwich/client";
+import { s3Upload } from "sendwich/client";
 import { vi } from "vitest";
 
 import type { RefusalBody, SignRequest } from "../../src/protocol/endpoint.js";

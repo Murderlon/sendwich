@@ -10,4 +10,4 @@ export const bucket = {
 };
 
 export const secret =
-  env.PUPPY_SECRET ?? "playground secret, set PUPPY_SECRET in production";
+  env.SENDWICH_SECRET ?? "playground secret, set SENDWICH_SECRET in production";

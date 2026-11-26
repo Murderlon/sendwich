@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 
-import { httpUpload } from "puppy/client";
+import { httpUpload } from "sendwich/client";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,

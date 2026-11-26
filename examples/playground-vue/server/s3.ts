@@ -8,5 +8,5 @@ export const bucket = {
 };
 
 export const secret =
-  process.env.PUPPY_SECRET ??
-  "playground secret, set PUPPY_SECRET in production";
+  process.env.SENDWICH_SECRET ??
+  "playground secret, set SENDWICH_SECRET in production";

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
-import { s3Upload, signWithCredentials } from "puppy/client";
+import { s3Upload, signWithCredentials } from "sendwich/client";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,

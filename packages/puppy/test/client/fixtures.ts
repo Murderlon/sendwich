@@ -7,7 +7,7 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import * as fc from "fast-check";
-import type { S3Request, S3SignedRequest } from "puppy/client";
+import type { S3Request, S3SignedRequest } from "sendwich/client";
 import { expect, vi } from "vitest";
 
 import { requestOf } from "../../src/protocol/s3.js";

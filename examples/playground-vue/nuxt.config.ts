@@ -1,7 +1,7 @@
-const source = { compilerOptions: { customConditions: ["@puppy/source"] } };
+const source = { compilerOptions: { customConditions: ["@sendwich/source"] } };
 
 export default defineNuxtConfig({
-  app: { head: { title: "puppy playground" } },
+  app: { head: { title: "sendwich playground" } },
   compatibilityDate: "2026-10-01",
   devtools: { enabled: false },
   telemetry: false,
@@ -12,6 +12,8 @@ export default defineNuxtConfig({
     tsConfig: source,
   },
   vite: {
-    optimizeDeps: { include: ["@puppy/vue", "puppy/client", "puppy/dom"] },
+    optimizeDeps: {
+      include: ["sendwich/vue", "sendwich/client", "sendwich/dom"],
+    },
   },
 });

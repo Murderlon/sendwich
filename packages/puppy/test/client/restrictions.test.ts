@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { httpUpload } from "puppy/client";
-import type { Size } from "puppy/client";
+import { httpUpload } from "sendwich/client";
+import type { Size } from "sendwich/client";
 import { expectTypeOf } from "vitest";
 
 import { endpoint, fileId, textFile, until } from "./fixtures.js";
@@ -71,7 +71,7 @@ describe("httpUpload's maxSize", () => {
       httpUpload({ maxSize: maxSize as Size, url: endpoint })
     ).toThrow(
       new TypeError(
-        `puppy httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
+        `sendwich httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
       )
     );
   });

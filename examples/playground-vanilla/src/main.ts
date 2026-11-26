@@ -1,7 +1,7 @@
-import { httpUpload } from "puppy/client";
-import type { NoMeta, UploadFile, Uploader } from "puppy/client";
-import { dropzone, fileInput, openPicker } from "puppy/dom";
-import { resizeImage } from "puppy/image";
+import { httpUpload } from "sendwich/client";
+import type { NoMeta, UploadFile, Uploader } from "sendwich/client";
+import { dropzone, fileInput, openPicker } from "sendwich/dom";
+import { resizeImage } from "sendwich/image";
 
 type PlaygroundUploader<Result> = Uploader<Result, NoMeta>;
 

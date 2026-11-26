@@ -55,7 +55,7 @@ export const signWithCredentials = (
     Result.getOrThrowWith(
       (issue) =>
         new TypeError(
-          `puppy signWithCredentials options are not valid: ${issue.message}`
+          `sendwich signWithCredentials options are not valid: ${issue.message}`
         )
     )
   );
