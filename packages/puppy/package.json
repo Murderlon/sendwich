@@ -1,7 +1,30 @@
 {
   "name": "zoomies",
   "version": "0.0.0",
+  "description": "Headless file uploads from the browser to your own backend, an S3 bucket or a tus server, with bindings for React, Vue and Svelte.",
+  "keywords": [
+    "dropzone",
+    "file-upload",
+    "headless",
+    "multipart",
+    "presigned-url",
+    "react",
+    "s3",
+    "svelte",
+    "tus",
+    "upload",
+    "vue"
+  ],
+  "homepage": "https://github.com/Murderlon/puppy#readme",
+  "bugs": {
+    "url": "https://github.com/Murderlon/puppy/issues"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Murderlon/puppy.git",
+    "directory": "packages/puppy"
+  },
   "files": [
     "dist"
   ],
@@ -96,5 +119,8 @@
     "vue": {
       "optional": true
     }
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
