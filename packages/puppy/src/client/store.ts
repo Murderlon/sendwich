@@ -12,8 +12,6 @@ import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { restrictionsOf } from "#protocol";
 
@@ -295,15 +293,17 @@ export const openStore = Effect.fnUntraced(function* openStore<
     resumable: options.strategy.resumable,
   };
 
-  const held = yield* SubscriptionRef.make<Held<Done, Meta>>({
+  const held = yield* Ref.make<Held<Done, Meta>>({
     snapshot: snapshotOf(start, null, declared),
     state: start,
     works: new Map(),
   });
 
+  const waiters = new Set<(now: Held<Done, Meta>) => void>();
+
   const retries = retrying(options.attempts);
 
-  const current = () => SubscriptionRef.getUnsafe(held);
+  const current = () => Ref.getUnsafe(held);
 
   const { release = () => Effect.void } = options.strategy;
 
@@ -584,7 +584,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
       Effect.gen(function* commitTransition() {
         const now = yield* Clock.currentTimeMillis;
 
-        const [before, after] = yield* SubscriptionRef.modify(
+        const [before, after] = yield* Ref.modify(
           held,
           (
             was
@@ -614,6 +614,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
         if (after === before) {
           return after.state;
+        }
+
+        for (const wake of waiters) {
+          wake(after);
         }
 
         revoke(droppedBy(before.state, after.state));
@@ -773,19 +777,32 @@ export const openStore = Effect.fnUntraced(function* openStore<
       );
     });
 
+  const untilSettled = Effect.callback<Held<Done, Meta>>((finish) => {
+    let waited = false;
+
+    const wake = (now: Held<Done, Meta>) => {
+      waited ||= !now.state.awaiting;
+
+      if (
+        waited &&
+        now.snapshot.status !== "uploading" &&
+        now.snapshot.status !== "paused"
+      ) {
+        waiters.delete(wake);
+        finish(Effect.succeed(now));
+      }
+    };
+
+    waiters.add(wake);
+    wake(current());
+
+    return Effect.sync(() => {
+      waiters.delete(wake);
+    });
+  });
+
   const upload = commit(requestUpload).pipe(
-    Effect.andThen(
-      SubscriptionRef.changes(held).pipe(
-        Stream.dropWhile(({ state }) => state.awaiting),
-        Stream.filter(
-          ({ snapshot }) =>
-            snapshot.status !== "uploading" && snapshot.status !== "paused"
-        ),
-        Stream.runHead,
-        Effect.flatMap(Effect.fromOption),
-        Effect.orDie
-      )
-    ),
+    Effect.andThen(untilSettled),
     Effect.map(({ snapshot }) => outcomeOf(snapshot))
   );
 
