@@ -1,7 +1,0 @@
-import vue from "@vitejs/plugin-vue";
-import { defineConfig } from "vite";
-
-export default defineConfig({
-  plugins: [vue()],
-  preview: { proxy: { "/api": { target: process.env.PUPPY_SERVER } } },
-});

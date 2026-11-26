@@ -13,7 +13,6 @@ The user is an app developer who installs the tarball and calls zoomies from app
 | `s3Upload`, `signWithCredentials`, `s3Handler` | [s3.md](s3.md) |
 | `zoomies/dom`, `zoomies/image` | [browser.md](browser.md) |
 | a binding, a playground, the S3 avatars | [playgrounds.md](playgrounds.md) |
-| the package manifest, the export map, a binding | [apps.md](apps.md) |
 
 ## Setup
 

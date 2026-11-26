@@ -9,6 +9,12 @@ mkdir -p "$dir/pkg" "$dir/consumer"
 cd "$dir/consumer"
 printf '%s\n' '{"private":true,"type":"module"}' > package.json
 pnpm add "$dir"/pkg/zoomies-*.tgz >/dev/null
+listing="$(pnpm list --depth Infinity --parseable)"
+frameworks="$(grep -E '/(react|react-dom|vue|svelte)$' <<<"$listing" || true)"
+if [ -n "$frameworks" ]; then
+  printf 'zoomies installed a framework into a server-only app:\n%s\n' "$frameworks" >&2
+  exit 1
+fi
 for template in "$root/.claude/skills/verify/consumer/"*.mts.tmpl; do
   cp "$template" "$(basename "$template" .tmpl)"
 done
