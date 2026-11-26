@@ -263,6 +263,8 @@ catalogs:
       specifier: 3.5.44
       version: 3.5.44
 
+pnpmfileChecksum: sha256-IOg+Up769xj8/T/PJU0p13KzsOFJtlZ1XnSi5HfDaaY=
+
 importers:
 
   .:
