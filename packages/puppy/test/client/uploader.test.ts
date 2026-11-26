@@ -4,7 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
 import { httpUpload } from "puppy/client";
-import type { FailedFile, Uploader, UploaderOptions } from "puppy/client";
+import type {
+  FailedFile,
+  NoMeta,
+  Uploader,
+  UploaderOptions,
+} from "puppy/client";
 import { vi } from "vitest";
 
 import {
@@ -1929,6 +1934,170 @@ describe("httpUpload(...).uploader", () => {
           { canceled: [], completed: [], failed: [], rejections: [] },
           ["idle"],
           [broke],
+        ]);
+      })
+  );
+
+  it.effect.each([
+    ["pause", "approves"],
+    ["pause", "refuses"],
+    ["cancel", "approves"],
+    ["cancel", "refuses"],
+  ] as const)(
+    "sends a file queued again with %s while an earlier onBeforeUpload is pending only with the later batch's input, after its hook %s",
+    ([command, verdict]) =>
+      Effect.gen(function* requeueDuringApproval() {
+        receiver();
+
+        let ticket = "A";
+        const sentWith: string[] = [];
+
+        const hooks: {
+          readonly files: readonly string[];
+          readonly input: string;
+          readonly decide: (refused: boolean) => void;
+        }[] = [];
+
+        const uploader = httpUpload<unknown, NoMeta, string>({
+          url: ({ file, input }) => {
+            sentWith.push(`${file.name} ${input}`);
+
+            return endpoint;
+          },
+        }).uploader({
+          input: () => ticket,
+          onBeforeUpload: ({ files, input }) => {
+            const decision = gate<false | undefined>();
+
+            hooks.push({
+              decide: (refused) => {
+                decision.open(refused ? false : undefined);
+              },
+              files: files.map(({ name }) => name),
+              input,
+            });
+
+            return decision.promise;
+          },
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        void uploader.upload();
+        yield* poll(() => hooks.length === 1);
+
+        const id = uploader.getSnapshot().files[1]?.id ?? "";
+
+        uploader[command](id);
+        ticket = "B";
+
+        if (command === "pause") {
+          uploader.resume(id);
+        } else {
+          uploader.retry(id);
+        }
+
+        yield* poll(() => hooks.length === 2);
+        hooks[0]?.decide(false);
+        yield* quiet;
+        hooks[1]?.decide(verdict === "refuses");
+        yield* quiet;
+
+        expect({
+          files: named(uploader.getSnapshot().files),
+          hooks: hooks.map(({ files, input }) => ({ files, input })),
+          sentWith,
+        }).toStrictEqual({
+          files: [
+            { name: "a.png", status: "complete" },
+            {
+              name: "b.png",
+              status: verdict === "refuses" ? "idle" : "complete",
+            },
+          ],
+          hooks: [
+            { files: ["a.png", "b.png"], input: "A" },
+            { files: ["b.png"], input: "B" },
+          ],
+          sentWith:
+            verdict === "refuses" ? ["a.png A"] : ["a.png A", "b.png B"],
+        });
+      })
+  );
+
+  it.effect(
+    "sends the file a listener picks to replace a maxFiles 1 file as its transform finishes, from the upload() that was waiting",
+    () =>
+      Effect.gen(function* replaceAsTransformEnds() {
+        const backend = receiver();
+        const transformed = gate<File>();
+        let replaced = false;
+
+        const uploader = httpUpload({ maxFiles: 1, url: endpoint }).uploader({
+          transform: (file) =>
+            file.name === "a.png" ? transformed.promise : file,
+        });
+
+        uploader.subscribe(({ files: [file] }) => {
+          if (file?.name === "a.png" && file.status === "idle" && !replaced) {
+            replaced = true;
+            uploader.add([pngFile("b.png")]);
+          }
+        });
+
+        uploader.add([pngFile("a.png")]);
+
+        const uploading = yield* Effect.forkChild(run(uploader.upload));
+
+        yield* quiet;
+        transformed.open(pngFile("a.png"));
+
+        const result = yield* Fiber.join(uploading);
+
+        expect([
+          result.completed.map(({ name }) => name),
+          backend.log(),
+        ]).toStrictEqual([["b.png"], ["POST b.png 200"]]);
+      })
+  );
+
+  it.effect(
+    "never starts the transform of a file a listener cancels as the transform before it finishes",
+    () =>
+      Effect.gen(function* cancelNextTransform() {
+        receiver();
+        const transformed = gate<File>();
+        const started: string[] = [];
+
+        const uploader = gallery().uploader({
+          transform: (file) => {
+            started.push(file.name);
+
+            return file.name === "a.png" ? transformed.promise : file;
+          },
+        });
+
+        uploader.subscribe(({ files: [first, second] }) => {
+          if (first?.status === "idle" && second?.status === "preparing") {
+            uploader.cancel(second.id);
+          }
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+        yield* quiet;
+        transformed.open(pngFile("a.png"));
+        yield* quiet;
+
+        expect([
+          started,
+          uploader
+            .getSnapshot()
+            .files.map(({ name, status }) => [name, status]),
+        ]).toStrictEqual([
+          ["a.png"],
+          [
+            ["a.png", "idle"],
+            ["b.png", "canceled"],
+          ],
         ]);
       })
   );

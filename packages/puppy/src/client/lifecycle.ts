@@ -728,11 +728,16 @@ const progressAt = (
   total,
 });
 
-const progressOf = (loaded: number, total: number, elapsed: number) =>
+const progressOf = (
+  loaded: number,
+  total: number,
+  sent: number,
+  elapsed: number
+) =>
   progressAt(
     loaded,
     total,
-    elapsed > 0 ? Math.round((loaded * 1000) / elapsed) : 0
+    elapsed > 0 ? Math.round((sent * 1000) / elapsed) : 0
   );
 
 export const sendPrefix = (id: string) => `send:${id}:`;
@@ -789,7 +794,7 @@ export const pump = <Done, Meta>(
           at: "sending",
           attempts: tracked.phase.attempts + 1,
           plan: tracked.phase.plan,
-          progress: progressOf(0, tracked.view.size, 0),
+          progress: progressOf(0, tracked.view.size, 0, 0),
           run,
           started: now,
         };
@@ -804,9 +809,14 @@ export const dispatch = <Done, Meta>(
   state: State<Done, Meta>
 ): State<Done, Meta> => sentOnRequest(sentWithGroup(state));
 
+export interface Transfer {
+  readonly from: number;
+  readonly loaded: number;
+}
+
 export const progressed = <Done, Meta>(
   state: State<Done, Meta>,
-  loaded: ReadonlyMap<number, number>,
+  transfers: ReadonlyMap<number, Transfer>,
   now: number
 ): State<Done, Meta> =>
   shift(state, ({ phase, view }) => {
@@ -814,13 +824,21 @@ export const progressed = <Done, Meta>(
       return null;
     }
 
-    const sent = loaded.get(phase.run) ?? 0;
+    const { from, loaded } = transfers.get(phase.run) ?? {
+      from: 0,
+      loaded: 0,
+    };
 
-    return sent === phase.progress.loaded
+    return loaded === phase.progress.loaded
       ? null
       : {
           ...phase,
-          progress: progressOf(sent, view.size, now - phase.started),
+          progress: progressOf(
+            loaded,
+            view.size,
+            loaded - from,
+            now - phase.started
+          ),
         };
   });
 

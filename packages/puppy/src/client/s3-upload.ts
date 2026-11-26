@@ -32,7 +32,7 @@ import {
   requestFields,
   restrictionFields,
 } from "./shared.js";
-import type { Batch, PreparedFile, Strategy } from "./strategy.js";
+import type { Batch, PreparedFile, Report, Strategy } from "./strategy.js";
 import { placeOf, transportFor } from "./transport.js";
 import type {
   NoMeta,
@@ -258,7 +258,7 @@ const s3Strategy = <Meta, Input, Token>(
     prepared: PreparedFile<Meta>,
     held: Held<Input, Token>,
     input: Input,
-    onLoaded: (loaded: number) => void
+    report: Report
   ) {
     const { file } = prepared;
     const context = contextOf(prepared, input);
@@ -275,7 +275,7 @@ const s3Strategy = <Meta, Input, Token>(
         },
         context,
         file,
-        onLoaded
+        report.loaded
       );
     }
 
@@ -305,7 +305,7 @@ const s3Strategy = <Meta, Input, Token>(
     const etags = [...started.etags];
     const parts = partsOf(file.size, held.partSize);
 
-    onLoaded(parts[etags.length]?.start ?? file.size);
+    report.resumed(parts[etags.length]?.start ?? file.size);
 
     for (const { end, start } of parts.slice(etags.length)) {
       const partNumber = etags.length + 1;
@@ -317,7 +317,7 @@ const s3Strategy = <Meta, Input, Token>(
         context,
         file.slice(start, end),
         (loaded) => {
-          onLoaded(start + loaded);
+          report.loaded(start + loaded);
         }
       );
 
@@ -334,7 +334,7 @@ const s3Strategy = <Meta, Input, Token>(
         opened: { ...started, etags: [...etags] },
         step: "open",
       });
-      onLoaded(end);
+      report.loaded(end);
     }
 
     return yield* send(
@@ -350,14 +350,15 @@ const s3Strategy = <Meta, Input, Token>(
     prepared: PreparedFile<Meta>,
     held: Held<Input, Token>,
     input: Input,
-    onLoaded: (loaded: number) => void
+    report: Report
   ) {
-    if ((yield* Ref.get(held.stage)).step !== "stored") {
-      yield* store(prepared, held, input, onLoaded);
+    if ((yield* Ref.get(held.stage)).step === "stored") {
+      report.resumed(prepared.file.size);
+    } else {
+      yield* store(prepared, held, input, report);
       yield* Ref.set(held.stage, stored);
+      report.loaded(prepared.file.size);
     }
-
-    onLoaded(prepared.file.size);
 
     return yield* held.confirm(held.forget);
   });
@@ -406,10 +407,10 @@ const s3Strategy = <Meta, Input, Token>(
           [
             prepared.id,
             {
-              run: (onLoaded: (loaded: number) => void) =>
+              run: (report: Report) =>
                 hold(prepared, authority.target(input, prepared)).pipe(
                   Effect.flatMap((held) =>
-                    upload(prepared, held, input, onLoaded)
+                    upload(prepared, held, input, report)
                   )
                 ),
             },

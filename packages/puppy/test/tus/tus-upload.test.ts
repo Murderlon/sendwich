@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
@@ -30,7 +31,9 @@ const refusedDetail: unknown = expect.stringContaining(
 
 const tinyFile = () => new File(["x"], "x.txt");
 
-const endpointFor = (mode: "flaky" | "forbidden" | "ok" | "pause" | "stall") =>
+const endpointFor = (
+  mode: "flaky" | "forbidden" | "hold" | "ok" | "pause" | "stall"
+) =>
   Random.nextInt.pipe(
     Effect.map((scope) => `${inject("tusEndpoint")}/${scope}/${mode}/`)
   );
@@ -67,6 +70,20 @@ const stalledAtFive = (endpoint: string) =>
 
 const abortedAt = (endpoint: string) =>
   seenWhen(endpoint, ({ uploads }) => uploads.every(({ aborted }) => aborted));
+
+const askServer = (endpoint: string, query: "parked" | "release") =>
+  Effect.promise(() =>
+    // @effect-diagnostics-next-line globalFetchInEffect:off -- the test steers the fake tus server through platform fetch
+    fetch(`${endpoint}?${query}`).then((response) => response.text())
+  );
+
+const headParked = (endpoint: string) =>
+  askServer(endpoint, "parked").pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("20 millis"),
+      until: (parked) => parked === "true",
+    })
+  );
 
 const resumedOnce = (endpoint: string, url: string | undefined) => ({
   posts: 1,
@@ -366,6 +383,55 @@ describe("tusUpload in Chromium against a tus server", () => {
         expect(yield* seenAt(endpoint)).toStrictEqual(
           resumedOnce(endpoint, completed[0]?.result.url)
         );
+      }).pipe(Effect.scoped)
+  );
+
+  it.live(
+    "counts only the bytes sent since a resume toward its speed, not the offset the server already held",
+    () =>
+      Effect.gen(function* resumedRate() {
+        const endpoint = yield* endpointFor("hold");
+        const uploader = tusUpload({ chunkSize: 5, endpoint }).uploader();
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.useRealTimers();
+            uploader.destroy();
+          })
+        );
+
+        uploader.add([digits()]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        void uploader.upload();
+        yield* stalledAtFive(endpoint);
+        uploader.pause(id);
+        yield* abortedAt(endpoint);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        uploader.resume(id);
+        yield* headParked(endpoint);
+        vi.setSystemTime((yield* Clock.currentTimeMillis) + 1000);
+        yield* askServer(endpoint, "release");
+
+        const progressOf = () => {
+          const [file] = uploader.getSnapshot().files;
+
+          return file?.status === "uploading" ? file.progress : null;
+        };
+
+        yield* Effect.repeat(Effect.sleep("20 millis"), {
+          until: () => progressOf()?.loaded === 10,
+        });
+
+        expect(progressOf()).toStrictEqual({
+          bytesPerSecond: 5,
+          eta: 0,
+          loaded: 10,
+          percent: 100,
+          total: 10,
+        });
       }).pipe(Effect.scoped)
   );
 

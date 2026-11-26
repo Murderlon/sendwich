@@ -392,6 +392,71 @@ describe("s3Upload multipart", () => {
   );
 
   it.live(
+    "counts only the bytes a retry sends toward its speed, not the parts S3 already holds",
+    () =>
+      Effect.gen(function* retryRate() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+        const uploader = videos().uploader({ retry: { attempts: 2 } });
+
+        const answer = (index: number, status: number, text: string) =>
+          Effect.gen(function* answerRequest() {
+            yield* poll(() => backend.sent.length > index);
+            backend.sent[index]?.reply(
+              status,
+              text,
+              status === 200 ? { etag: `"etag-${index}"` } : {}
+            );
+            yield* quiet;
+          });
+
+        const progressOf = () => {
+          const [file] = uploader.getSnapshot().files;
+
+          return file?.status === "uploading" ? file.progress : file?.status;
+        };
+
+        uploader.add([video()]);
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* answer(0, 200, created("up-1"));
+        yield* answer(1, 200, "");
+        yield* answer(2, 503, s3Error("SlowDown", "Reduce your request rate"));
+        yield* advance(1000);
+        yield* poll(() => backend.sent.length > 3);
+        yield* advance(100);
+
+        const resumed = progressOf();
+
+        backend.sent[3]?.progress(2);
+        yield* advance(100);
+
+        expect([sentLines(backend), resumed, progressOf()]).toStrictEqual([
+          [
+            "POST /videos/big.mp4?uploads 200",
+            "PUT /videos/big.mp4?partNumber=1&uploadId=up-1 200",
+            "PUT /videos/big.mp4?partNumber=2&uploadId=up-1 503",
+            "PUT /videos/big.mp4?partNumber=2&uploadId=up-1 open",
+          ],
+          {
+            bytesPerSecond: 0,
+            eta: null,
+            loaded: 5 * MiB,
+            percent: 99,
+            total: 5 * MiB + 3,
+          },
+          {
+            bytesPerSecond: 10,
+            eta: 0.1,
+            loaded: 5 * MiB + 2,
+            percent: 99,
+            total: 5 * MiB + 3,
+          },
+        ]);
+      })
+  );
+
+  it.live(
     "keeps uploading in parts when a retry finds the upload open, even if the multipart function now answers false",
     () =>
       Effect.gen(function* retryOpenUpload() {

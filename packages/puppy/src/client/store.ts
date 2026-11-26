@@ -24,6 +24,7 @@ import type {
   Snapshot,
   State,
   Tracked,
+  Transfer,
   Transition,
   View,
   Work,
@@ -267,7 +268,7 @@ export const openStore = Effect.fnUntraced(function* openStore<
 >(options: StoreOptions<Done, Meta, Input>) {
   const { restrictions } = options.strategy;
   const listeners = new Set<Listener<Done, Meta>>();
-  const loaded = new Map<number, number>();
+  const transfers = new Map<number, Transfer>();
   const start = initial<Done, Meta>();
   const preview = options.preview ?? false;
 
@@ -427,21 +428,36 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const performing = (commit: Commit<Done, Meta>) => {
     const flushProgress = Effect.sleep("100 millis").pipe(
-      Effect.andThen(commit((state, now) => progressed(state, loaded, now))),
+      Effect.andThen(commit((state, now) => progressed(state, transfers, now))),
       Effect.forever
     );
 
     const send = ({ id, plan, run }: Send<Done>) =>
       settled(releases, id).pipe(
         Effect.andThen(
-          plan.run((bytes) => {
-            loaded.set(run, Math.max(loaded.get(run) ?? 0, bytes));
+          plan.run({
+            loaded: (bytes) => {
+              const { from, loaded } = transfers.get(run) ?? {
+                from: 0,
+                loaded: 0,
+              };
+
+              transfers.set(run, { from, loaded: Math.max(loaded, bytes) });
+            },
+            resumed: (offset) => {
+              const loaded = transfers.get(run)?.loaded ?? 0;
+
+              transfers.set(run, {
+                from: offset,
+                loaded: Math.max(loaded, offset),
+              });
+            },
           })
         ),
         Effect.result,
         Effect.ensuring(
           Effect.sync(() => {
-            loaded.delete(run);
+            transfers.delete(run);
           })
         ),
         Effect.raceFirst(flushProgress),
