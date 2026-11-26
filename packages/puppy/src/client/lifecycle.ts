@@ -41,17 +41,23 @@ export type Phase<Done> =
       readonly sends: boolean;
     }
   | { readonly at: "idle"; readonly sendsWith: number | null }
-  | { readonly at: "authorizing"; readonly batch: number }
+  | {
+      readonly at: "authorizing";
+      readonly batch: number;
+      readonly progress: Progress | null;
+    }
   | {
       readonly at: "ready";
       readonly plan: Plan<Done>;
       readonly attempts: number;
+      readonly progress: Progress | null;
     }
   | {
       readonly at: "backoff";
       readonly plan: Plan<Done>;
       readonly attempts: number;
       readonly due: number;
+      readonly progress: Progress;
     }
   | {
       readonly at: "sending";
@@ -61,7 +67,7 @@ export type Phase<Done> =
       readonly started: number;
       readonly progress: Progress;
     }
-  | { readonly at: "paused"; readonly progress: Progress }
+  | { readonly at: "paused"; readonly progress: Progress | null }
   | { readonly at: "complete"; readonly result: Done }
   | {
       readonly at: "failed";
@@ -341,6 +347,18 @@ const edit = <Done, Meta>(
     : state;
 };
 
+const progressAt = (
+  loaded: number,
+  total: number,
+  bytesPerSecond: number
+): Progress => ({
+  bytesPerSecond,
+  eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
+  loaded,
+  percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
+  total,
+});
+
 const viewOf = <Done, Meta>(
   base: FileBase<Meta>,
   phase: Phase<Done>
@@ -355,7 +373,9 @@ const viewOf = <Done, Meta>(
     case "authorizing":
     case "ready":
     case "backoff": {
-      return { ...base, status: "queued" };
+      return phase.progress === null
+        ? { ...base, status: "queued" }
+        : { ...base, progress: phase.progress, status: "uploading" };
     }
 
     case "sending": {
@@ -363,7 +383,11 @@ const viewOf = <Done, Meta>(
     }
 
     case "paused": {
-      return { ...base, progress: phase.progress, status: "paused" };
+      return {
+        ...base,
+        progress: phase.progress ?? progressAt(0, base.size, 0),
+        status: "paused",
+      };
     }
 
     case "complete": {
@@ -385,6 +409,14 @@ const viewOf = <Done, Meta>(
   }
 };
 
+const sameShown = <Done, Meta>(
+  next: View<Done, Meta>,
+  previous: View<Done, Meta>
+) =>
+  next.status === "uploading"
+    ? previous.status === "uploading" && next.progress === previous.progress
+    : next.status === "queued" && previous.status === "queued";
+
 const at = <Done, Meta>(
   tracked: Tracked<Done, Meta>,
   phase: Phase<Done>
@@ -394,10 +426,7 @@ const at = <Done, Meta>(
   return {
     ...tracked,
     phase,
-    view:
-      view.status === "queued" && tracked.view.status === "queued"
-        ? tracked.view
-        : view,
+    view: sameShown(view, tracked.view) ? tracked.view : view,
   };
 };
 
@@ -642,7 +671,12 @@ const batched = <Done, Meta>(
 
   const next = shift(state, (tracked) =>
     tracked.transformed && matches(tracked)
-      ? { at: "authorizing", batch }
+      ? {
+          at: "authorizing",
+          batch,
+          progress:
+            tracked.phase.at === "paused" ? tracked.phase.progress : null,
+        }
       : null
   );
 
@@ -713,20 +747,15 @@ export const planned = <Done, Meta>(
 
     const plan = plans.get(view.id);
 
-    return plan === undefined ? resting : { at: "ready", attempts: 0, plan };
+    return plan === undefined
+      ? resting
+      : { at: "ready", attempts: 0, plan, progress: phase.progress };
   });
 
-const progressAt = (
-  loaded: number,
-  total: number,
-  bytesPerSecond: number
-): Progress => ({
-  bytesPerSecond,
-  eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
-  loaded,
-  percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
-  total,
-});
+const frozen = (progress: Progress): Progress =>
+  progress.bytesPerSecond === 0
+    ? progress
+    : { ...progress, bytesPerSecond: 0, eta: null };
 
 const progressOf = (
   loaded: number,
@@ -755,7 +784,7 @@ const sentWithGroup = <Done, Meta>(
     phase.at === "idle" &&
     phase.sendsWith !== null &&
     !preparing.has(phase.sendsWith)
-      ? { at: "authorizing", batch: phase.sendsWith }
+      ? { at: "authorizing", batch: phase.sendsWith, progress: null }
       : null
   );
 };
@@ -794,7 +823,8 @@ export const pump = <Done, Meta>(
           at: "sending",
           attempts: tracked.phase.attempts + 1,
           plan: tracked.phase.plan,
-          progress: progressOf(0, tracked.view.size, 0, 0),
+          progress:
+            tracked.phase.progress ?? progressOf(0, tracked.view.size, 0, 0),
           run,
           started: now,
         };
@@ -824,19 +854,16 @@ export const progressed = <Done, Meta>(
       return null;
     }
 
-    const { from, loaded } = transfers.get(phase.run) ?? {
-      from: 0,
-      loaded: 0,
-    };
+    const transfer = transfers.get(phase.run);
 
-    return loaded === phase.progress.loaded
+    return transfer === undefined || transfer.loaded === phase.progress.loaded
       ? null
       : {
           ...phase,
           progress: progressOf(
-            loaded,
+            transfer.loaded,
             view.size,
-            loaded - from,
+            transfer.loaded - transfer.from,
             now - phase.started
           ),
         };
@@ -870,6 +897,7 @@ export const fail = <Done, Meta>(
           attempts: phase.attempts,
           due: now + backoffMillis(phase.attempts),
           plan: phase.plan,
+          progress: frozen(phase.progress),
         }
       : { at: "failed", attempts: phase.attempts, error };
   });
@@ -881,7 +909,12 @@ export const backedOff = <Done, Meta>(
 ): State<Done, Meta> =>
   shift(state, ({ phase, view }) =>
     view.id === id && phase.at === "backoff" && phase.due === due
-      ? { at: "ready", attempts: phase.attempts, plan: phase.plan }
+      ? {
+          at: "ready",
+          attempts: phase.attempts,
+          plan: phase.plan,
+          progress: phase.progress,
+        }
       : null
   );
 
@@ -899,9 +932,9 @@ export const pause = <Done, Meta>(
     return {
       at: "paused",
       progress:
-        tracked.phase.at === "sending"
-          ? { ...tracked.phase.progress, bytesPerSecond: 0, eta: null }
-          : progressAt(0, tracked.view.size, 0),
+        tracked.view.status === "uploading"
+          ? frozen(tracked.view.progress)
+          : null,
     };
   });
 };

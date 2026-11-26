@@ -264,6 +264,53 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.live(
+    "reports the speed dropping to 0 while a file waits out its backoff, at the bytes it reached",
+    () =>
+      Effect.gen(function* speedInBackoff() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+        const progress: Progress[] = [];
+
+        yield* Effect.forkChild(
+          run(
+            httpUpload({ url: endpoint }).upload,
+            [pngFile("big.png", new Uint8Array(2000))],
+            {
+              onProgress: (event) => {
+                progress.push(event);
+              },
+              retry: { attempts: 2 },
+            }
+          )
+        );
+
+        yield* poll(() => backend.sent.length === 1);
+        backend.sent[0]?.progress(500);
+        yield* advance(100);
+        backend.sent[0]?.drop();
+        yield* quiet;
+
+        expect(progress).toStrictEqual([
+          {
+            bytesPerSecond: 5000,
+            eta: 0.3,
+            loaded: 500,
+            percent: 25,
+            total: 2000,
+          },
+          {
+            bytesPerSecond: 0,
+            eta: null,
+            loaded: 500,
+            percent: 25,
+            total: 2000,
+          },
+        ]);
+      })
+  );
+
+  it.live(
     "retries a file the endpoint failed once when retry.attempts is 2, after the backoff",
     () =>
       Effect.gen(function* retryOnce() {

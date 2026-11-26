@@ -79,6 +79,13 @@ const named = (
 const photo = (name: string) =>
   new File([png], name, { lastModified: 1, type: "image/png" });
 
+const backingOff = ({
+  files: [file],
+}: ReturnType<Uploader<unknown, unknown>["getSnapshot"]>) =>
+  file?.status === "uploading" &&
+  file.progress.loaded > 0 &&
+  file.progress.bytesPerSecond === 0;
+
 const resendAfterBackoff = (
   failFirst: (
     uploader: Uploader<unknown, unknown>,
@@ -99,6 +106,8 @@ const resendAfterBackoff = (
     const sending = yield* Effect.forkChild(run(uploader.upload));
 
     yield* poll(() => backend.sent.length === 1);
+    backend.sent[0]?.progress(100);
+    yield* advance(100);
     yield* failFirst(uploader, () => {
       backend.sent[0]?.respond(503, { message: "busy" });
     });
@@ -808,7 +817,7 @@ describe("httpUpload(...).uploader", () => {
   });
 
   it.live(
-    "emits progress at most once per 100 ms tick, and starts it over when an automatic retry resends the file after its backoff",
+    "emits progress at most once per 100 ms tick, holds it through the backoff, and starts it over when an automatic retry resends the file",
     () =>
       Effect.gen(function* throttleProgress() {
         yield* fakeTime;
@@ -851,21 +860,30 @@ describe("httpUpload(...).uploader", () => {
         backend.sent[0]?.drop();
         yield* quiet;
 
-        const backingOff = uploader.getSnapshot().files[0]?.status;
+        const [held] = uploader.getSnapshot().files;
+
+        const frozen =
+          held?.status === "uploading" ? held.progress : held?.status;
 
         yield* advance(1000);
         yield* poll(() => backend.sent.length === 2);
-        yield* quiet;
+        yield* advance(100);
         report(1, 0);
         yield* advance(100);
         backend.sent[1]?.progress(2000);
         yield* advance(100);
 
-        expect([unticked, ticked, backingOff, loaded]).toStrictEqual([
+        expect([unticked, ticked, frozen, loaded]).toStrictEqual([
           [0],
           [0, 1000],
-          "queued",
-          [0, 1000, 0, 900, 2000],
+          {
+            bytesPerSecond: 0,
+            eta: null,
+            loaded: 1000,
+            percent: 50,
+            total: 2000,
+          },
+          [0, 1000, 900, 2000],
         ]);
         expect(halfway).toStrictEqual({
           bytesPerSecond: 10_000,
@@ -877,13 +895,77 @@ describe("httpUpload(...).uploader", () => {
       })
   );
 
+  it.effect(
+    "keeps a file queued when it is paused and resumed before its first attempt starts",
+    () =>
+      Effect.gen(function* resumeBeforeFirstAttempt() {
+        const backend = receiver(() => "hold");
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          concurrency: 1,
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+
+        const id = uploader.getSnapshot().files[1]?.id ?? "";
+
+        void uploader.upload();
+        yield* poll(() => backend.sent.length === 1);
+        uploader.pause(id);
+        uploader.resume(id);
+        yield* quiet;
+
+        expect(
+          uploader.getSnapshot().files.map(({ status }) => status)
+        ).toStrictEqual(["uploading", "queued"]);
+      })
+  );
+
+  it.live(
+    "keeps the bytes a file reached when it is paused while it waits out a backoff",
+    () =>
+      Effect.gen(function* pauseInBackoff() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          retry: { attempts: 2 },
+        });
+
+        uploader.add([pngFile("big.png", new Uint8Array(2000))]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* poll(() => backend.sent.length === 1);
+        backend.sent[0]?.progress(500);
+        yield* advance(100);
+        backend.sent[0]?.drop();
+        yield* quiet;
+        uploader.pause(id);
+
+        const [file] = uploader.getSnapshot().files;
+
+        expect(
+          file?.status === "paused" ? file.progress : file?.status
+        ).toStrictEqual({
+          bytesPerSecond: 0,
+          eta: null,
+          loaded: 500,
+          percent: 25,
+          total: 2000,
+        });
+      })
+  );
+
   it.live(
     "resends a file when its retry backoff ends even though the system clock reads a moment earlier than the timer",
     () =>
       resendAfterBackoff((uploader, answer) =>
         Effect.gen(function* backoffAgainstClockStep() {
           answer();
-          yield* until(uploader, ({ files }) => files[0]?.status === "queued");
+          yield* until(uploader, backingOff);
           yield* quiet;
           vi.setSystemTime((yield* Clock.currentTimeMillis) - 1);
         })
@@ -939,8 +1021,8 @@ describe("httpUpload(...).uploader", () => {
           const jumpTo = (yield* Clock.currentTimeMillis) + 5000;
           let slowed = false;
 
-          uploader.subscribe(({ files }) => {
-            if (!slowed && files[0]?.status === "queued") {
+          uploader.subscribe((snapshot) => {
+            if (!slowed && backingOff(snapshot)) {
               slowed = true;
               vi.setSystemTime(jumpTo);
             }
