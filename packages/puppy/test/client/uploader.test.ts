@@ -895,6 +895,32 @@ describe("httpUpload(...).uploader", () => {
       })
   );
 
+  it.effect(
+    "keeps a file queued when it is paused and resumed before its first attempt starts",
+    () =>
+      Effect.gen(function* resumeBeforeFirstAttempt() {
+        const backend = receiver(() => "hold");
+
+        const uploader = httpUpload({ url: endpoint }).uploader({
+          concurrency: 1,
+        });
+
+        uploader.add([pngFile("a.png"), pngFile("b.png")]);
+
+        const id = uploader.getSnapshot().files[1]?.id ?? "";
+
+        void uploader.upload();
+        yield* poll(() => backend.sent.length === 1);
+        uploader.pause(id);
+        uploader.resume(id);
+        yield* quiet;
+
+        expect(
+          uploader.getSnapshot().files.map(({ status }) => status)
+        ).toStrictEqual(["uploading", "queued"]);
+      })
+  );
+
   it.live(
     "keeps the bytes a file reached when it is paused while it waits out a backoff",
     () =>

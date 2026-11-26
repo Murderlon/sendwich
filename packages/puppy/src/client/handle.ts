@@ -89,11 +89,14 @@ const limits = (
 const noMeta = <Meta>(): Partial<Meta> => ({});
 
 const progressReporter = (onProgress: (progress: Progress) => void) => {
-  let reported = 0;
+  let reported = { bytesPerSecond: 0, loaded: 0 };
 
   return ({ progress }: { readonly progress: Progress }) => {
-    if (progress.loaded !== reported) {
-      reported = progress.loaded;
+    if (
+      progress.loaded !== reported.loaded ||
+      progress.bytesPerSecond !== reported.bytesPerSecond
+    ) {
+      reported = progress;
       onProgress(progress);
     }
   };

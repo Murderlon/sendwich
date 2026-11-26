@@ -67,7 +67,7 @@ export type Phase<Done> =
       readonly started: number;
       readonly progress: Progress;
     }
-  | { readonly at: "paused"; readonly progress: Progress }
+  | { readonly at: "paused"; readonly progress: Progress | null }
   | { readonly at: "complete"; readonly result: Done }
   | {
       readonly at: "failed";
@@ -347,6 +347,18 @@ const edit = <Done, Meta>(
     : state;
 };
 
+const progressAt = (
+  loaded: number,
+  total: number,
+  bytesPerSecond: number
+): Progress => ({
+  bytesPerSecond,
+  eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
+  loaded,
+  percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
+  total,
+});
+
 const viewOf = <Done, Meta>(
   base: FileBase<Meta>,
   phase: Phase<Done>
@@ -371,7 +383,11 @@ const viewOf = <Done, Meta>(
     }
 
     case "paused": {
-      return { ...base, progress: phase.progress, status: "paused" };
+      return {
+        ...base,
+        progress: phase.progress ?? progressAt(0, base.size, 0),
+        status: "paused",
+      };
     }
 
     case "complete": {
@@ -736,18 +752,6 @@ export const planned = <Done, Meta>(
       : { at: "ready", attempts: 0, plan, progress: phase.progress };
   });
 
-const progressAt = (
-  loaded: number,
-  total: number,
-  bytesPerSecond: number
-): Progress => ({
-  bytesPerSecond,
-  eta: bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : null,
-  loaded,
-  percent: total === 0 ? 0 : Math.floor((loaded * 100) / total),
-  total,
-});
-
 const frozen = (progress: Progress): Progress =>
   progress.bytesPerSecond === 0
     ? progress
@@ -930,7 +934,7 @@ export const pause = <Done, Meta>(
       progress:
         tracked.view.status === "uploading"
           ? frozen(tracked.view.progress)
-          : progressAt(0, tracked.view.size, 0),
+          : null,
     };
   });
 };

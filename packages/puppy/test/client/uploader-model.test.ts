@@ -325,7 +325,7 @@ const startBatch = (model: Model, names: ReadonlySet<string>): Model => ({
           ...file,
           code: null,
           due: 0,
-          held: file.status === "paused",
+          held: file.status === "paused" && file.held,
           status: "queued",
           tries: 0,
         }
@@ -784,7 +784,6 @@ const paused =
       ? {
           ...file,
           due: 0,
-          held: true,
           retrying: false,
           status: "paused",
           tries: 0,
