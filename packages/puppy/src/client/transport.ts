@@ -91,7 +91,7 @@ export const fetchUpload: Transport = ({
   Effect.try({
     catch: (cause) =>
       serverFailure(
-        `zoomies/client cannot send a request to ${placeOf(url)}: ${messageOf(cause)}. Check that the url has no user name or password and that every header name and value is valid.`
+        `sendwich/client cannot send a request to ${placeOf(url)}: ${messageOf(cause)}. Check that the url has no user name or password and that every header name and value is valid.`
       ),
     try: () => {
       const init: RequestInit = { body, credentials, headers, method };
@@ -164,7 +164,7 @@ const browserXhr = (): Option.Option<XhrConstructor> => {
     Predicate.isFunction(host.XMLHttpRequest)
     ? Option.some(
         // SAFETY: a global XMLHttpRequest constructor implements the XhrLike subset this module calls.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the repo has no DOM lib, so the browser constructor is typed by the subset zoomies uses
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the repo has no DOM lib, so the browser constructor is typed by the subset sendwich uses
         host.XMLHttpRequest as XhrConstructor
       )
     : Option.none();

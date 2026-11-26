@@ -50,7 +50,7 @@ const workerConstructor = (): Option.Option<WorkerConstructor> => {
     Predicate.isFunction(host.Worker)
     ? Option.some(
         // SAFETY: a global Worker constructor implements the WorkerLike subset this module calls.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the client compiles without the DOM lib, so the browser constructor is typed by the subset zoomies uses
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the client compiles without the DOM lib, so the browser constructor is typed by the subset sendwich uses
         host.Worker as WorkerConstructor
       )
     : Option.none();

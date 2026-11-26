@@ -1,6 +1,6 @@
 # Agent instructions
 
-zoomies is a client library for uploading files to the app's own backend or a bucket the app owns; it never receives an upload. `README.md` describes the product.
+sendwich is a client library for uploading files to the app's own backend or a bucket the app owns; it never receives an upload. `README.md` describes the product.
 
 The gate before calling a change ready is `pnpm check && pnpm test && pnpm build`.
 
@@ -8,7 +8,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 - Internals are Effect v4: Effect Schema parses every boundary (options, responses, what user callbacks return), fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. The public API is plain JavaScript (Promises, callbacks, framework-native state) and no public export names an Effect type. Bundle budgets are never bought by removing Effect.
 - Types a public export names live in modules that export no Effect value, such as `#protocol/types`, `client/types.ts` or `server/s3-handler.ts`, imported with `import type`. Apps typecheck our `.d.ts` with `skipLibCheck` off, `lib` ES2022 and DOM, and no `@types/node`.
-- Upload behavior (state transitions, restrictions, retries, messages) lives in `zoomies/client`, so every binding gets it. A binding only subscribes to the uploader store and returns framework-native state and prop getters.
+- Upload behavior (state transitions, restrictions, retries, messages) lives in `sendwich/client`, so every binding gets it. A binding only subscribes to the uploader store and returns framework-native state and prop getters.
 - Client restrictions are a courtesy that saves a request; the app's backend is the authority.
 - Errors: each failure has a code from the `UploadError` union. Its `message` is for the end user and names no option, URL, status or code; its `detail` is for the developer and says how to fix it. Add a case to `test/client/user-messages.test.ts` with each new error builder.
 - Tests call the code the way a user does and assert the exact result they see. Anything with history (the uploader lifecycle, retries, concurrency) gets a model test over generated command sequences. Plant a bug before trusting a new test.
@@ -19,16 +19,16 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Zone table
 
-`zoomies/<entry>`, each framework binding included, lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface. `puppy-boundaries` enforces the imports.
+`sendwich/<entry>`, each framework binding included, lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface. `puppy-boundaries` enforces the imports.
 
 | Entry | Job | May import |
 | --- | --- | --- |
 | `#protocol` | Private. What every end must agree on: restriction matching, size parsing, S3 request shapes, part layout, SigV4 | nothing |
-| `zoomies/client` | `httpUpload`, `s3Upload`, `tusUpload`, `signWithCredentials`, the uploader store and per-file lifecycle | `#protocol` |
-| `zoomies/server` | `s3Handler`, `verify`, `url` | `#protocol` |
-| `zoomies/dom` | Dropzone, file input and paste bindings | `zoomies/client` |
-| `zoomies/image` | Transforms users pass in; nothing imports it, so apps without images ship no canvas code | `zoomies/client`, types only |
-| `zoomies/react`, `zoomies/vue`, `zoomies/svelte` | Bindings over the uploader store | `zoomies/client`, `zoomies/dom`, their framework |
+| `sendwich/client` | `httpUpload`, `s3Upload`, `tusUpload`, `signWithCredentials`, the uploader store and per-file lifecycle | `#protocol` |
+| `sendwich/server` | `s3Handler`, `verify`, `url` | `#protocol` |
+| `sendwich/dom` | Dropzone, file input and paste bindings | `sendwich/client` |
+| `sendwich/image` | Transforms users pass in; nothing imports it, so apps without images ship no canvas code | `sendwich/client`, types only |
+| `sendwich/react`, `sendwich/vue`, `sendwich/svelte` | Bindings over the uploader store | `sendwich/client`, `sendwich/dom`, their framework |
 
 ## Terms
 

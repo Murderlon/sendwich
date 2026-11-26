@@ -42,7 +42,7 @@ export type S3Request =
     };
 
 export interface RouteTypes<Input, Data, Meta = never> {
-  readonly "~zoomies"?: {
+  readonly "~sendwich"?: {
     readonly input: Input;
     readonly data: Data;
     readonly meta: Meta;

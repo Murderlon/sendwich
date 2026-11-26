@@ -1,6 +1,6 @@
 # Browser lane
 
-Run Setup in SKILL.md first. `examples/playground-vanilla` is a Vite page that wires four `httpUpload` uploaders to `zoomies/dom` and imports `dist`. Read `index.html` and `src/main.ts` for each section's ids, accept rules and list markup. Every section uploads on add to the live harness, through a Vite proxy that keeps the page's origin.
+Run Setup in SKILL.md first. `examples/playground-vanilla` is a Vite page that wires four `httpUpload` uploaders to `sendwich/dom` and imports `dist`. Read `index.html` and `src/main.ts` for each section's ids, accept rules and list markup. Every section uploads on add to the live harness, through a Vite proxy that keeps the page's origin.
 
 ```sh
 URL=$("$V/start.sh" "$S" harness "ready on" node "$R/packages/puppy/test/live/server.ts")

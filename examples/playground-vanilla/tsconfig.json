@@ -2,7 +2,7 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "customConditions": ["@zoomies/source"]
+    "customConditions": ["@sendwich/source"]
   },
   "include": ["src/**/*.ts", "vite.config.ts"],
   "exclude": ["dist", "node_modules"]

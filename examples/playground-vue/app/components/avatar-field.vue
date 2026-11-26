@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { resizeImage } from "zoomies/image";
-import { useDropzone, useUploader } from "zoomies/vue";
+import { resizeImage } from "sendwich/image";
+import { useDropzone, useUploader } from "sendwich/vue";
 
 import { avatar as handle } from "~/lib/upload";
 import type { SavedAvatar } from "~/lib/upload";

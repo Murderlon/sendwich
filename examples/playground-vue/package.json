@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "nuxt": "catalog:",
-    "vue": "catalog:",
-    "zoomies": "workspace:*"
+    "sendwich": "workspace:*",
+    "vue": "catalog:"
   }
 }

@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema";
-import { describe, expectTypeOf, it } from "vitest";
-import { s3Upload } from "zoomies/client";
+import { s3Upload } from "sendwich/client";
 import type {
   CompletedFile,
   NoMeta,
@@ -10,8 +9,9 @@ import type {
   SavedFile,
   SavedFileOf,
   UploadHandle,
-} from "zoomies/client";
-import { s3Handler } from "zoomies/server";
+} from "sendwich/client";
+import { s3Handler } from "sendwich/server";
+import { describe, expectTypeOf, it } from "vitest";
 
 interface Caption {
   readonly caption: string;

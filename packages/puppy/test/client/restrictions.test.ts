@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { httpUpload } from "sendwich/client";
+import type { Size } from "sendwich/client";
 import { expectTypeOf } from "vitest";
-import { httpUpload } from "zoomies/client";
-import type { Size } from "zoomies/client";
 
 import { endpoint, fileId, textFile, until } from "./fixtures.js";
 
@@ -71,7 +71,7 @@ describe("httpUpload's maxSize", () => {
       httpUpload({ maxSize: maxSize as Size, url: endpoint })
     ).toThrow(
       new TypeError(
-        `zoomies httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
+        `sendwich httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
       )
     );
   });

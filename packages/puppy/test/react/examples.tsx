@@ -1,5 +1,5 @@
-import { httpUpload } from "zoomies/client";
-import { useDropzone, useUploader } from "zoomies/react";
+import { httpUpload } from "sendwich/client";
+import { useDropzone, useUploader } from "sendwich/react";
 
 interface Uploaded {
   readonly id: string;

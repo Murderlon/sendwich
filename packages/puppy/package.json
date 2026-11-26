@@ -1,5 +1,5 @@
 {
-  "name": "zoomies",
+  "name": "sendwich",
   "version": "0.0.0",
   "description": "Headless file uploads from the browser to your own backend, an S3 bucket or a tus server, with bindings for React, Vue and Svelte.",
   "keywords": [
@@ -32,50 +32,50 @@
   "sideEffects": false,
   "imports": {
     "#protocol": {
-      "@zoomies/source": "./src/protocol/index.ts",
+      "@sendwich/source": "./src/protocol/index.ts",
       "types": "./dist/protocol/index.d.ts",
       "default": "./dist/protocol/index.js"
     },
     "#protocol/types": {
-      "@zoomies/source": "./src/protocol/types.ts",
+      "@sendwich/source": "./src/protocol/types.ts",
       "types": "./dist/protocol/types.d.ts",
       "default": "./dist/protocol/types.js"
     }
   },
   "exports": {
     "./client": {
-      "@zoomies/source": "./src/client/index.ts",
+      "@sendwich/source": "./src/client/index.ts",
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"
     },
     "./dom": {
-      "@zoomies/source": "./src/dom/index.ts",
+      "@sendwich/source": "./src/dom/index.ts",
       "types": "./dist/dom/index.d.ts",
       "default": "./dist/dom/index.js"
     },
     "./image": {
-      "@zoomies/source": "./src/image/index.ts",
+      "@sendwich/source": "./src/image/index.ts",
       "types": "./dist/image/index.d.ts",
       "default": "./dist/image/index.js"
     },
     "./react": {
-      "@zoomies/source": "./src/react/index.ts",
+      "@sendwich/source": "./src/react/index.ts",
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
     },
     "./server": {
-      "@zoomies/source": "./src/server/index.ts",
+      "@sendwich/source": "./src/server/index.ts",
       "types": "./dist/server/index.d.ts",
       "default": "./dist/server/index.js"
     },
     "./svelte": {
-      "@zoomies/source": "./src/svelte/index.ts",
+      "@sendwich/source": "./src/svelte/index.ts",
       "types": "./dist/svelte/index.d.ts",
       "svelte": "./dist/svelte/index.js",
       "default": "./dist/svelte/index.js"
     },
     "./vue": {
-      "@zoomies/source": "./src/vue/index.ts",
+      "@sendwich/source": "./src/vue/index.ts",
       "types": "./dist/vue/index.d.ts",
       "default": "./dist/vue/index.js"
     }

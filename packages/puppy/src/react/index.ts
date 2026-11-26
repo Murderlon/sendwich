@@ -5,8 +5,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { BoundUploader, Uploader } from "zoomies/client";
-import { createDropzone } from "zoomies/dom";
+import type { BoundUploader, Uploader } from "sendwich/client";
+import { createDropzone } from "sendwich/dom";
 import type {
   DropHandlers,
   Dropzone,
@@ -14,7 +14,7 @@ import type {
   DropzoneSnapshot,
   DropzoneUploader,
   PickHandlers,
-} from "zoomies/dom";
+} from "sendwich/dom";
 
 interface UploaderSource<Result, Meta, Options extends readonly unknown[]> {
   readonly uploader: (...options: Options) => Uploader<Result, Meta>;

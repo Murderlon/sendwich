@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { DroppedFile, Uploader } from "zoomies/client";
+import type { DroppedFile, Uploader } from "sendwich/client";
 
 import { droppedFiles } from "./drop.js";
 

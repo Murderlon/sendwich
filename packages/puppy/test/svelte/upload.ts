@@ -1,5 +1,5 @@
-import type { BoundUploader, Uploader } from "zoomies/client";
-import { httpUpload } from "zoomies/client";
+import type { BoundUploader, Uploader } from "sendwich/client";
+import { httpUpload } from "sendwich/client";
 
 export interface FixtureProps {
   readonly ticketId: string;

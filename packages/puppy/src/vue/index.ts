@@ -1,3 +1,13 @@
+import type { BoundUploader, Uploader } from "sendwich/client";
+import type {
+  DropHandlers,
+  Dropzone,
+  DropzoneOptions,
+  DropzoneSnapshot,
+  DropzoneUploader,
+  PickHandlers,
+} from "sendwich/dom";
+import { createDropzone } from "sendwich/dom";
 import type { MaybeRefOrGetter } from "vue";
 import {
   computed,
@@ -10,16 +20,6 @@ import {
   toRef,
   toValue,
 } from "vue";
-import type { BoundUploader, Uploader } from "zoomies/client";
-import type {
-  DropHandlers,
-  Dropzone,
-  DropzoneOptions,
-  DropzoneSnapshot,
-  DropzoneUploader,
-  PickHandlers,
-} from "zoomies/dom";
-import { createDropzone } from "zoomies/dom";
 
 type InputOf<Options> = Options extends { readonly input?: infer Input }
   ? Exclude<Input, (...input: never) => void>

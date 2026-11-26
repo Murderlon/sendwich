@@ -1,7 +1,7 @@
-import { httpUpload } from "zoomies/client";
-import type { NoMeta, UploadFile, Uploader } from "zoomies/client";
-import { dropzone, fileInput, openPicker } from "zoomies/dom";
-import { resizeImage } from "zoomies/image";
+import { httpUpload } from "sendwich/client";
+import type { NoMeta, UploadFile, Uploader } from "sendwich/client";
+import { dropzone, fileInput, openPicker } from "sendwich/dom";
+import { resizeImage } from "sendwich/image";
 
 type PlaygroundUploader<Result> = Uploader<Result, NoMeta>;
 

@@ -218,7 +218,7 @@ const decodeOptions = Schema.decodeUnknownResult(
       Schema.makeFilter(
         (secret: string) =>
           new TextEncoder().encode(secret).length >= minimumSecretBytes ||
-          `it has ${new TextEncoder().encode(secret).length} bytes, and zoomies needs at least ${minimumSecretBytes}. Generate one with \`openssl rand -base64 32\` and pass it from an environment variable such as ZOOMIES_SECRET.`
+          `it has ${new TextEncoder().encode(secret).length} bytes, and sendwich needs at least ${minimumSecretBytes}. Generate one with \`openssl rand -base64 32\` and pass it from an environment variable such as SENDWICH_SECRET.`
       )
     ),
   })
@@ -302,11 +302,11 @@ const badBody = (detail: string) =>
   refuse(
     400,
     "bad_input",
-    `zoomies/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`
+    `sendwich/server could not read this request: ${detail}. Point the endpoint option of s3Upload at this route, and send uploads to it only through s3Upload.`
   );
 
 const misuse = (message: string) =>
-  Effect.die(new TypeError(`zoomies s3Handler: ${message}`));
+  Effect.die(new TypeError(`sendwich s3Handler: ${message}`));
 
 const pathOf = (path: StandardSchemaV1Issue["path"]) =>
   (path ?? []).map((segment) => {
@@ -481,7 +481,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
     Result.getOrThrowWith(
       (issue) =>
         new TypeError(
-          `zoomies s3Handler options are not valid: ${issue.message}`
+          `sendwich s3Handler options are not valid: ${issue.message}`
         )
     )
   );
@@ -868,7 +868,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
                 refuse(
                   413,
                   "bad_input",
-                  `zoomies/server stopped reading the request body past ${maxBodyBytes} bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.`
+                  `sendwich/server stopped reading the request body past ${maxBodyBytes} bytes (16 MiB). s3Upload sends every file of a batch in one request, so only a batch of tens of thousands of files, or thousands with large meta, reaches this. Upload fewer files at once, or keep meta small.`
                 )
               )
             : Effect.succeed([bytes + chunk.byteLength, [chunk]] as const)

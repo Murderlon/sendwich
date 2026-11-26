@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useDropzone, useUploader } from "zoomies/vue";
+import { useDropzone, useUploader } from "sendwich/vue";
 
 import { attachments } from "~/lib/upload";
 

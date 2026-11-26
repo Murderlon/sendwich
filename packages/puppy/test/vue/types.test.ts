@@ -1,7 +1,7 @@
+import type { BoundUploader, UploadHandle } from "sendwich/client";
+import { useUploader } from "sendwich/vue";
 import { describe, expectTypeOf, it } from "vitest";
 import { ref } from "vue";
-import type { BoundUploader, UploadHandle } from "zoomies/client";
-import { useUploader } from "zoomies/vue";
 
 interface Photo {
   readonly id: string;

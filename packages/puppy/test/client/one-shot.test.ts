@@ -3,9 +3,9 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { httpUpload } from "sendwich/client";
+import type { Progress } from "sendwich/client";
 import { vi } from "vitest";
-import { httpUpload } from "zoomies/client";
-import type { Progress } from "zoomies/client";
 
 import {
   advance,
@@ -401,10 +401,10 @@ describe("httpUpload(...).upload", () => {
         });
 
         expect(concurrency).toMatch(
-          /^zoomies upload options are not valid: .+\n {2}at \["concurrency"\]$/su
+          /^sendwich upload options are not valid: .+\n {2}at \["concurrency"\]$/su
         );
         expect(attempts).toMatch(
-          /^zoomies upload options are not valid: .+\n {2}at \["retry"\]\["attempts"\]$/su
+          /^sendwich upload options are not valid: .+\n {2}at \["retry"\]\["attempts"\]$/su
         );
         expect(backend.sent).toStrictEqual([]);
       })

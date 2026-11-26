@@ -2,7 +2,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
-import type { Transform } from "zoomies/client";
+import type { Transform } from "sendwich/client";
 
 export interface ResizeOptions {
   readonly maxWidth?: number;

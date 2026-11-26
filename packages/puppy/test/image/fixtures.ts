@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { httpUpload } from "zoomies/client";
+import { httpUpload } from "sendwich/client";
 
 export const limits = (maxFiles: number, accept: readonly string[]) => ({
   accept,

@@ -1,4 +1,4 @@
-import { s3Handler } from "zoomies/server";
+import { s3Handler } from "sendwich/server";
 
 import { avatarRules } from "#shared/rules";
 

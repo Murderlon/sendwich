@@ -1,4 +1,4 @@
-const sourceCondition = "@zoomies/source";
+const sourceCondition = "@sendwich/source";
 
 /** @typedef {Readonly<Record<string, string>>} Fields */
 /** @typedef {Readonly<Record<string, Fields>>} Entries */

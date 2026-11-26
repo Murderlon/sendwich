@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import "./style.css";
 
-export const metadata: Metadata = { title: "zoomies playground" };
+export const metadata: Metadata = { title: "sendwich playground" };
 
 const RootLayout = ({ children }: { readonly children: ReactNode }) => (
   <html lang="en">

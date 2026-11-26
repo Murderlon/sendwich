@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { tusUpload } from "sendwich/client";
+import type { NoMeta, TusResult, UploadFile } from "sendwich/client";
 import { inject, vi } from "vitest";
-import { tusUpload } from "zoomies/client";
-import type { NoMeta, TusResult, UploadFile } from "zoomies/client";
 
 import { run, until } from "../client/fixtures.js";
 
@@ -293,13 +293,13 @@ describe("tusUpload in Chromium against a tus server", () => {
           [
             [
               "server",
-              "zoomies/client cannot send the headers content-type, upload-offset from the headers option of tusUpload, because tus-js-client sets them on each request. Remove them from headers.",
+              "sendwich/client cannot send the headers content-type, upload-offset from the headers option of tusUpload, because tus-js-client sets them on each request. Remove them from headers.",
             ],
           ],
           ...Array.from({ length: 2 }, () => [
             [
               "server",
-              "zoomies/client could not build the upload metadata from the metadata option of tusUpload: it did not return an object of string values whose keys are not empty and hold no space or comma. Return an object of metadata keys to string values.",
+              "sendwich/client could not build the upload metadata from the metadata option of tusUpload: it did not return an object of string values whose keys are not empty and hold no space or comma. Return an object of metadata keys to string values.",
             ],
           ]),
         ]);

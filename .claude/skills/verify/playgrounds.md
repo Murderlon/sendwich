@@ -1,6 +1,6 @@
 # Framework playgrounds
 
-Run Setup in SKILL.md and `"$V/browser.sh" "$S"`, and read browser.md for `drive.mts`. Each playground resolves `zoomies` and its binding entry to `dist`. Each has its own `api/upload` route, which logs `received ...` and answers without storing the file, so no harness is needed. Read the playground's components for its markup.
+Run Setup in SKILL.md and `"$V/browser.sh" "$S"`, and read browser.md for `drive.mts`. Each playground resolves `sendwich` and its binding entry to `dist`. Each has its own `api/upload` route, which logs `received ...` and answers without storing the file, so no harness is needed. Read the playground's components for its markup.
 
 Each playground's avatar uploads to S3 through an `s3Handler` route at `/api/uploads/avatar`. That route stores into the private `playground` bucket on port 9010. Start the bucket first:
 

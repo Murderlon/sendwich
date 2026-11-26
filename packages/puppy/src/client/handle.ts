@@ -74,7 +74,9 @@ const limits = (
   const { concurrency, preview, retry, source } = decodeLimits(given).pipe(
     Result.getOrThrowWith(
       (issue) =>
-        new TypeError(`zoomies ${call} options are not valid: ${issue.message}`)
+        new TypeError(
+          `sendwich ${call} options are not valid: ${issue.message}`
+        )
     )
   );
 

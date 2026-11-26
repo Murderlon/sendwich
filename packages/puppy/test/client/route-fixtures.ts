@@ -1,6 +1,6 @@
+import type { Authorization } from "sendwich/server";
+import { s3Handler } from "sendwich/server";
 import { vi } from "vitest";
-import type { Authorization } from "zoomies/server";
-import { s3Handler } from "zoomies/server";
 
 export const app = "https://app.example.com/api/uploads";
 

@@ -2,9 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import { resizeImage } from "sendwich/image";
+import type { ResizeOptions } from "sendwich/image";
 import { afterEach, vi } from "vitest";
-import { resizeImage } from "zoomies/image";
-import type { ResizeOptions } from "zoomies/image";
 
 import {
   limits,

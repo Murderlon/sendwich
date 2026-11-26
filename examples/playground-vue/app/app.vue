@@ -12,7 +12,7 @@ onMounted(() => {
 
 <template>
   <main :data-hydrated="hydrated">
-    <h1>zoomies playground</h1>
+    <h1>sendwich playground</h1>
 
     <section aria-labelledby="attachments-title">
       <h2 id="attachments-title">Attachments</h2>

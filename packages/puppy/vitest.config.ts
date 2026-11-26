@@ -66,7 +66,7 @@ export default defineConfig({
   },
   resolve: {
     conditions: [
-      "@zoomies/source",
+      "@sendwich/source",
       "module",
       "browser",
       "development|production",
@@ -75,7 +75,7 @@ export default defineConfig({
   ssr: {
     resolve: {
       conditions: [
-        "@zoomies/source",
+        "@sendwich/source",
         "module",
         "node",
         "development|production",

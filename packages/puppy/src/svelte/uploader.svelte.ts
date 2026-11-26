@@ -1,5 +1,5 @@
+import type { BoundUploader, Uploader } from "sendwich/client";
 import { untrack } from "svelte";
-import type { BoundUploader, Uploader } from "zoomies/client";
 
 type Callable = (...options: never) => void;
 

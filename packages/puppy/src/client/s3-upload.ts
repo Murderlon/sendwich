@@ -166,7 +166,7 @@ const s3Strategy = <Meta, Input, Token>(
       () => multipart(file),
       (detail) =>
         serverFailure(
-          `zoomies/client could not choose how to upload ${file.name} with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`
+          `sendwich/client could not choose how to upload ${file.name} with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`
         ),
       [Schema.Boolean, "it did not return a boolean"]
     );
@@ -437,7 +437,7 @@ export function s3Upload<Meta, Input>(
     Result.getOrThrowWith(
       (issue) =>
         new TypeError(
-          `zoomies s3Upload options are not valid: ${issue.message}`
+          `sendwich s3Upload options are not valid: ${issue.message}`
         )
     )
   );

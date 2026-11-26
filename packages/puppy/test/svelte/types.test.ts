@@ -1,7 +1,7 @@
+import type { BoundUploader, UploadHandle } from "sendwich/client";
+import type { useDropzone } from "sendwich/svelte";
+import { useUploader } from "sendwich/svelte";
 import { describe, expectTypeOf, it } from "vitest";
-import type { BoundUploader, UploadHandle } from "zoomies/client";
-import type { useDropzone } from "zoomies/svelte";
-import { useUploader } from "zoomies/svelte";
 
 interface Photo {
   readonly id: string;

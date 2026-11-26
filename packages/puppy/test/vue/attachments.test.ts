@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import { useDropzone, useUploader } from "sendwich/vue";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 import {
@@ -15,7 +16,6 @@ import {
 } from "vue";
 import type { App } from "vue";
 import { renderToString } from "vue/server-renderer";
-import { useDropzone, useUploader } from "zoomies/vue";
 
 import { attachments, Attachments, png, text, until } from "./fixtures.js";
 

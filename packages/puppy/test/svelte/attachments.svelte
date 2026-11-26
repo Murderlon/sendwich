@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { useDropzone, useUploader } from "zoomies/svelte"
+  import { useDropzone, useUploader } from "sendwich/svelte"
   import { attachments } from "./upload.js"
   import type { AttachmentsUploader, FixtureProps } from "./upload.js"
 

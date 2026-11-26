@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the test runs the TypeScript compiler as an app's build would
 import { spawnSync } from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test writes a throwaway app that installs zoomies
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test writes a throwaway app that installs sendwich
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the test finds the package, its dist and the compiler on disk
@@ -85,7 +85,7 @@ const typecheckApp = (
   const app = path.join(apps, name);
 
   fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
-  fs.symlinkSync(packageDirectory, path.join(app, "node_modules/zoomies"));
+  fs.symlinkSync(packageDirectory, path.join(app, "node_modules/sendwich"));
   fs.writeFileSync(path.join(app, "app.ts"), source);
   fs.writeFileSync(
     path.join(app, "tsconfig.json"),
@@ -126,7 +126,7 @@ const typecheckApp = (
 };
 
 describe("published declarations", () => {
-  it("typecheck in an app with skipLibCheck off, lib ES2022 and DOM, and no @types/node, and load no declarations outside zoomies", () => {
+  it("typecheck in an app with skipLibCheck off, lib ES2022 and DOM, and no @types/node, and load no declarations outside sendwich", () => {
     expect(
       typecheckApp(
         "framework-free-entries",
@@ -134,21 +134,21 @@ describe("published declarations", () => {
           .filter((entry) => !bindings.has(entry))
           .map(
             (entry, index) =>
-              `export * as entry${index} from "zoomies/${entry.slice(2)}";\n`
+              `export * as entry${index} from "sendwich/${entry.slice(2)}";\n`
           )
           .join("")
       )
     ).toStrictEqual({ errors: [], foreign: [], status: 0 });
   });
 
-  it("typecheck the framework bindings in the same app, loading no declarations outside zoomies but their frameworks' types", () => {
+  it("typecheck the framework bindings in the same app, loading no declarations outside sendwich but their frameworks' types", () => {
     expect(
       typecheckApp(
         "bindings",
         [...bindings]
           .map(
             (entry) =>
-              `export * as ${entry.slice(2)} from "zoomies/${entry.slice(2)}";\n`
+              `export * as ${entry.slice(2)} from "sendwich/${entry.slice(2)}";\n`
           )
           .join(""),
         frameworkTypes
@@ -158,7 +158,7 @@ describe("published declarations", () => {
 
   it("report each misuse once, in words that name the mistake", () => {
     const misuses = [
-      'import { s3Upload } from "zoomies/client";',
+      'import { s3Upload } from "sendwich/client";',
       'export const keyed = s3Upload({ endpoint: "/api", key: () => "k" });',
       'export const captioned = s3Upload<{ caption: string }>({ endpoint: "/api" });',
       'export const signed = s3Upload({ headers: { a: "b" }, sign: () => ({ url: "https://b.example.com" }) });',

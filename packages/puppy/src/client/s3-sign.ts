@@ -35,7 +35,7 @@ const signs = signsWith(signer);
 
 const signProblem = (request: S3Request) => (detail: string) =>
   serverFailure(
-    `zoomies/client could not sign ${request.operation} of "${request.key}" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for ${phraseOf(request)}, and the headers it was signed with.`
+    `sendwich/client could not sign ${request.operation} of "${request.key}" with the sign option of s3Upload: ${detail}. Return { url, headers } with the URL presigned for ${phraseOf(request)}, and the headers it was signed with.`
   );
 
 export const signAuthority = <Meta, Input>({
@@ -62,7 +62,7 @@ export const signAuthority = <Meta, Input>({
                 {
                   code: "forbidden",
                   data: answer,
-                  detail: `The sign option of s3Upload denied ${request.operation} of "${request.key}": it returned { deny }, so zoomies/client showed its text. Return { url, headers } to let the file upload.`,
+                  detail: `The sign option of s3Upload denied ${request.operation} of "${request.key}": it returned { deny }, so sendwich/client showed its text. Return { url, headers } to let the file upload.`,
                   retryable: false,
                 },
                 answer.deny
@@ -83,7 +83,7 @@ export const signAuthority = <Meta, Input>({
             () => key(context),
             (detail) =>
               serverFailure(
-                `zoomies/client could not name the S3 object for ${file.name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${file.name}".`
+                `sendwich/client could not name the S3 object for ${file.name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${file.name}".`
               ),
             [
               objectKey,

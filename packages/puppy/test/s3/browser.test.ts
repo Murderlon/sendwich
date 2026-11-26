@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { s3Upload, signWithCredentials } from "sendwich/client";
+import { s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
-import { s3Upload, signWithCredentials } from "zoomies/client";
-import { s3Handler } from "zoomies/server";
 
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 import { gate } from "../client/fixtures.js";
@@ -146,7 +146,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")(
           });
 
           const platformFetch = globalThis.fetch;
-          const app = "https://app.zoomies.test/api/uploads";
+          const app = "https://app.sendwich.test/api/uploads";
 
           vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
             const request = new Request(input, init);

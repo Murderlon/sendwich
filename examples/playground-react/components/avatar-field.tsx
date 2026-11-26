@@ -1,8 +1,8 @@
 "use client";
 
-import type { SavedFileOf } from "zoomies/client";
-import { resizeImage } from "zoomies/image";
-import { useDropzone, useUploader } from "zoomies/react";
+import type { SavedFileOf } from "sendwich/client";
+import { resizeImage } from "sendwich/image";
+import { useDropzone, useUploader } from "sendwich/react";
 
 import { avatar } from "../lib/upload";
 

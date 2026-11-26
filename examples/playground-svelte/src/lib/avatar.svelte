@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { useDropzone, useUploader } from "zoomies/svelte"
-  import { resizeImage } from "zoomies/image"
+  import { useDropzone, useUploader } from "sendwich/svelte"
+  import { resizeImage } from "sendwich/image"
   import { avatar } from "#lib/upload.js"
   import type { SavedAvatar } from "#lib/upload.js"
 

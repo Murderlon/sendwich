@@ -3,14 +3,14 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { constVoid } from "effect/Function";
-import { vi } from "vitest";
-import { httpUpload } from "zoomies/client";
+import { httpUpload } from "sendwich/client";
 import type {
   FailedFile,
   NoMeta,
   Uploader,
   UploaderOptions,
-} from "zoomies/client";
+} from "sendwich/client";
+import { vi } from "vitest";
 
 import {
   advance,
@@ -1518,7 +1518,7 @@ describe("httpUpload(...).uploader", () => {
         const refusal = {
           code: "server",
           detail:
-            "zoomies/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
+            "sendwich/client could not build the form fields from the fields option of httpUpload: the album is gone. Return an object of field names to string values.",
           message: "This file could not be uploaded.",
           retryable: false,
         };

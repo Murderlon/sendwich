@@ -1,5 +1,4 @@
-import { describe, expectTypeOf, it } from "vitest";
-import { httpUpload } from "zoomies/client";
+import { httpUpload } from "sendwich/client";
 import type {
   BatchUploadResult,
   CompletedFile,
@@ -11,7 +10,8 @@ import type {
   UploadHandle,
   Uploader,
   UploadResult,
-} from "zoomies/client";
+} from "sendwich/client";
+import { describe, expectTypeOf, it } from "vitest";
 
 interface Photo {
   readonly id: string;

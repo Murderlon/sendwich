@@ -6,9 +6,9 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
+import type { DropzoneUploader } from "sendwich/dom";
+import { useDropzone, useUploader } from "sendwich/react";
 import { commands, userEvent } from "vitest/browser";
-import type { DropzoneUploader } from "zoomies/dom";
-import { useDropzone, useUploader } from "zoomies/react";
 
 import {
   attachments,

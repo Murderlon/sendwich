@@ -1,16 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { afterEach, vi } from "vitest";
-import { commands, userEvent } from "vitest/browser";
-import { httpUpload } from "zoomies/client";
+import { httpUpload } from "sendwich/client";
 import {
   createDropzone,
   dropzone,
   fileInput,
   openPicker,
   paste,
-} from "zoomies/dom";
+} from "sendwich/dom";
+import { afterEach, vi } from "vitest";
+import { commands, userEvent } from "vitest/browser";
 
 declare module "vitest/browser" {
   interface BrowserCommands {

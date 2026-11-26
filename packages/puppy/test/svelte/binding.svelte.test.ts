@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { useUploader } from "sendwich/svelte";
 import { flushSync, hydrate, mount, unmount } from "svelte";
 import { afterEach } from "vitest";
 import { commands, userEvent } from "vitest/browser";
-import { useUploader } from "zoomies/svelte";
 
 import Attachments from "./attachments.svelte";
 import { attachments } from "./upload.js";
@@ -186,7 +186,7 @@ const mounted = (disabled = false, main = target()) => {
   return { component, props, uploader };
 };
 
-describe("zoomies/svelte", () => {
+describe("sendwich/svelte", () => {
   it.live(
     "renders on the server with no request and hydrates without a warning",
     () =>
