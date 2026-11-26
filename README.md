@@ -4,7 +4,7 @@ zoomies uploads files from the browser over plain HTTP, to your own backend or s
 
 `s3Upload` sends files straight to S3-compatible storage through URLs presigned for each request. In a TypeScript backend, `s3Handler` from `zoomies/server` is the route that authorizes the upload and presigns it. A backend in another language presigns with its own S3 SDK. `tusUpload` sends files to a tus server, and resumes them after a pause, a cancel or a page reload.
 
-## Packages
+## Entries
 
 | Import | What it gives you |
 | --- | --- |
