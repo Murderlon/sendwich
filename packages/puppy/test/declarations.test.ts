@@ -21,6 +21,28 @@ const manifest = Schema.decodeUnknownSync(
 
 const bindings = new Set(["./react", "./svelte", "./vue"]);
 
+const frameworkTypes = [
+  "@babel/parser",
+  "@babel/types",
+  "@types/react",
+  "@vue/compiler-core",
+  "@vue/compiler-dom",
+  "@vue/reactivity",
+  "@vue/runtime-core",
+  "@vue/runtime-dom",
+  "@vue/shared",
+  "csstype",
+  "svelte",
+  "vue",
+];
+
+const packageOf = (file: string) => {
+  const [scope = "", name = ""] =
+    file.split("node_modules/").at(-1)?.split("/") ?? [];
+
+  return scope.startsWith("@") ? `${scope}/${name}` : scope;
+};
+
 const apps = fs.mkdtempSync(path.join(tmpdir(), "puppy-declarations-"));
 
 const modified = (file: string) => fs.statSync(file).mtimeMs;
@@ -55,7 +77,11 @@ afterAll(() => {
   fs.rmSync(apps, { force: true, recursive: true });
 });
 
-const typecheckApp = (name: string, source: string) => {
+const typecheckApp = (
+  name: string,
+  source: string,
+  allowed: readonly string[] = []
+) => {
   const app = path.join(apps, name);
 
   fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
@@ -87,7 +113,8 @@ const typecheckApp = (name: string, source: string) => {
   const ownFile = (file: string) =>
     file.startsWith(path.join(packageDirectory, "dist")) ||
     file === path.join(app, "app.ts") ||
-    path.basename(file).startsWith("lib.");
+    path.basename(file).startsWith("lib.") ||
+    allowed.includes(packageOf(file));
 
   return {
     errors: lines.filter((line) => !path.isAbsolute(line)),
@@ -102,7 +129,7 @@ describe("published declarations", () => {
   it("typecheck in an app with skipLibCheck off, lib ES2022 and DOM, and no @types/node, and load no declarations outside zoomies", () => {
     expect(
       typecheckApp(
-        "every-entry",
+        "framework-free-entries",
         Object.keys(manifest.exports)
           .filter((entry) => !bindings.has(entry))
           .map(
@@ -110,6 +137,21 @@ describe("published declarations", () => {
               `export * as entry${index} from "zoomies/${entry.slice(2)}";\n`
           )
           .join("")
+      )
+    ).toStrictEqual({ errors: [], foreign: [], status: 0 });
+  });
+
+  it("typecheck the framework bindings in the same app, loading no declarations outside zoomies but their frameworks' types", () => {
+    expect(
+      typecheckApp(
+        "bindings",
+        [...bindings]
+          .map(
+            (entry) =>
+              `export * as ${entry.slice(2)} from "zoomies/${entry.slice(2)}";\n`
+          )
+          .join(""),
+        frameworkTypes
       )
     ).toStrictEqual({ errors: [], foreign: [], status: 0 });
   });
