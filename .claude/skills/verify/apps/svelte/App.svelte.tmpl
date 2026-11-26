@@ -1,0 +1,23 @@
+<script>
+  import { httpUpload } from "zoomies/client";
+  import { useDropzone, useUploader } from "zoomies/svelte";
+
+  const uploader = useUploader(httpUpload({ url: "/api/plain" }), () => ({ autoUpload: true }));
+  const dz = useDropzone(uploader);
+</script>
+
+<main>
+  <div id="drop" {...dz.rootProps}>
+    <input {...dz.inputProps} />
+    {dz.isDragging ? "Release to add" : "Drop files or press Enter to browse"}
+  </div>
+  <ul id="files">
+    {#each uploader.files as file (file.id)}
+      <li data-state={file.status}>
+        {file.name}
+        {#if file.status === "complete"}{JSON.stringify(file.result)}{/if}
+        {#if file.status === "failed"}<span role="alert">{file.error.message}</span>{/if}
+      </li>
+    {/each}
+  </ul>
+</main>
