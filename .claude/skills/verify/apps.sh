@@ -19,7 +19,8 @@ fresh() {
 
 fresh node-server
 pnpm add "$tarball" >/dev/null
-installed="$(pnpm list --depth Infinity --parseable | grep -E '/(react|react-dom|vue|svelte)$' || true)"
+listing="$(pnpm list --depth Infinity --parseable)"
+installed="$(grep -E '/(react|react-dom|vue|svelte)$' <<<"$listing" || true)"
 if [ -n "$installed" ]; then
   printf 'node-server installed a framework:\n%s\n' "$installed" >&2
   exit 1
