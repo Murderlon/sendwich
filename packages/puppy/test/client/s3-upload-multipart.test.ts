@@ -121,6 +121,34 @@ const sentLines = (backend: ReturnType<typeof receiver>) =>
       `${entry.method} ${entry.url.slice(s3Bucket.length).replace(/&?X-Amz-Signature=s/u, "")} ${entry.state()}`
   );
 
+const traced = (
+  uploader: ReturnType<ReturnType<typeof videos>["uploader"]>
+) => {
+  const seen: string[] = [];
+  const snapshots: string[] = [];
+
+  uploader.subscribe((snapshot) => {
+    const {
+      files: [file],
+      progress,
+    } = snapshot;
+
+    const line = `${file?.status ?? "none"} ${file?.status === "uploading" ? file.progress.loaded : "-"} ${progress.loaded}`;
+
+    if (seen.at(-1) !== line) {
+      seen.push(line);
+    }
+
+    snapshots.push(JSON.stringify(snapshot));
+  });
+
+  return {
+    repeats: () =>
+      snapshots.filter((snapshot, at) => snapshot === snapshots[at - 1]).length,
+    seen,
+  };
+};
+
 const restarted = [
   "POST /videos/big.mp4?uploads 200",
   "PUT /videos/big.mp4?partNumber=1&uploadId=up-1 aborted",
@@ -452,6 +480,112 @@ describe("s3Upload multipart", () => {
             percent: 99,
             total: 5 * MiB + 3,
           },
+        ]);
+      })
+  );
+
+  it.live(
+    "keeps a file uploading at the bytes S3 holds through its backoff and the retry, so neither its bar nor the overall one drops",
+    () =>
+      Effect.gen(function* retryKeepsProgress() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+        const uploader = videos().uploader({ retry: { attempts: 2 } });
+        const { repeats, seen } = traced(uploader);
+
+        uploader.add([video()]);
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* poll(() => backend.sent.length === 1);
+        backend.sent[0]?.reply(200, created("up-1"), {});
+        yield* poll(() => backend.sent.length === 2);
+        backend.sent[1]?.reply(200, "", { etag: '"etag-1"' });
+        yield* poll(() => backend.sent.length === 3);
+        yield* advance(100);
+        backend.sent[2]?.progress(1);
+        yield* advance(100);
+        backend.sent[2]?.reply(
+          503,
+          s3Error("SlowDown", "Reduce your request rate"),
+          {}
+        );
+        yield* quiet;
+        yield* advance(1000);
+        yield* poll(() => backend.sent.length === 4);
+        yield* advance(100);
+        backend.sent[3]?.progress(2);
+        yield* advance(100);
+
+        expect(repeats()).toBe(0);
+        expect(seen).toStrictEqual([
+          "idle - 0",
+          "queued - 0",
+          "uploading 0 0",
+          `uploading ${5 * MiB} ${5 * MiB}`,
+          `uploading ${5 * MiB + 1} ${5 * MiB + 1}`,
+          `uploading ${5 * MiB} ${5 * MiB}`,
+          `uploading ${5 * MiB + 2} ${5 * MiB + 2}`,
+        ]);
+      })
+  );
+
+  it.live(
+    "keeps a resumed file uploading at the bytes it reached while onBeforeUpload runs, and goes on from the parts S3 holds",
+    () =>
+      Effect.gen(function* resumeKeepsProgress() {
+        yield* fakeTime;
+
+        const backend = receiver(() => "hold");
+        const opened = gate<null>();
+        let asked = 0;
+
+        const uploader = videos().uploader({
+          onBeforeUpload: () => {
+            asked += 1;
+
+            return asked === 1
+              ? undefined
+              : opened.promise.then((): undefined => {});
+          },
+        });
+
+        const { repeats, seen } = traced(uploader);
+
+        uploader.add([video()]);
+
+        const id = uploader.getSnapshot().files[0]?.id ?? "";
+
+        yield* Effect.forkChild(run(uploader.upload));
+        yield* poll(() => backend.sent.length === 1);
+        backend.sent[0]?.reply(200, created("up-1"), {});
+        yield* poll(() => backend.sent.length === 2);
+        backend.sent[1]?.reply(200, "", { etag: '"etag-1"' });
+        yield* poll(() => backend.sent.length === 3);
+        yield* advance(100);
+        uploader.pause(id);
+        uploader.resume(id);
+        yield* poll(() => asked === 2);
+
+        const waiting = seen.at(-1);
+
+        opened.open(null);
+        yield* poll(() => backend.sent.length === 4);
+        yield* advance(100);
+        backend.sent[3]?.progress(2);
+        yield* advance(100);
+
+        expect(repeats()).toBe(0);
+        expect([waiting, seen]).toStrictEqual([
+          `uploading ${5 * MiB} ${5 * MiB}`,
+          [
+            "idle - 0",
+            "queued - 0",
+            "uploading 0 0",
+            `uploading ${5 * MiB} ${5 * MiB}`,
+            `paused - ${5 * MiB}`,
+            `uploading ${5 * MiB} ${5 * MiB}`,
+            `uploading ${5 * MiB + 2} ${5 * MiB + 2}`,
+          ],
         ]);
       })
   );

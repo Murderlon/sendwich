@@ -121,6 +121,7 @@ interface ModelFile {
   readonly failure: number;
   readonly transformed: boolean;
   readonly retrying: boolean;
+  readonly held: boolean;
 }
 
 interface OpenHook {
@@ -292,7 +293,7 @@ const pump = (files: readonly ModelFile[]): readonly ModelFile[] => {
 
     free -= 1;
 
-    return { ...file, status: "uploading", tries: file.tries + 1 };
+    return { ...file, held: true, status: "uploading", tries: file.tries + 1 };
   });
 };
 
@@ -320,7 +321,14 @@ const startBatch = (model: Model, names: ReadonlySet<string>): Model => ({
   ...model,
   files: model.files.map((file) =>
     names.has(file.name)
-      ? { ...file, code: null, due: 0, status: "queued", tries: 0 }
+      ? {
+          ...file,
+          code: null,
+          due: 0,
+          held: file.status === "paused",
+          status: "queued",
+          tries: 0,
+        }
       : file
   ),
 });
@@ -430,6 +438,7 @@ const added = (
         code: null,
         due: 0,
         failure: 0,
+        held: false,
         kind,
         name: as,
         picked: name,
@@ -614,6 +623,7 @@ const restored = (
         code: null,
         due: 0,
         failure: 0,
+        held: false,
         kind: "saved",
         name,
         picked: name,
@@ -653,6 +663,7 @@ const transformed = (model: Model, preparing: Preparing | undefined): Model => {
   return target.kind === "ok"
     ? change(model, target.name, (file) => ({
         ...file,
+        held: false,
         retrying: false,
         status: file.retrying ? "queued" : "idle",
         transformed: true,
@@ -683,6 +694,9 @@ const view = (snapshot: Snapshot) => ({
   status: snapshot.status,
 });
 
+const shown = ({ held, status }: ModelFile): Status =>
+  status === "queued" && held ? "uploading" : status;
+
 const expected = (model: Model) => ({
   failed: model.files.flatMap((file) =>
     file.status === "failed" ? [file.name] : []
@@ -691,7 +705,7 @@ const expected = (model: Model) => ({
     attempts: file.status === "failed" ? file.tries : null,
     code: file.status === "failed" ? file.code : null,
     name: file.name,
-    status: file.status,
+    status: shown(file),
   })),
   rejections: model.rejections,
   resumable: false,
@@ -767,7 +781,14 @@ const paused =
   (model: Model) =>
   (file: ModelFile): ModelFile =>
     underway(model, file, pausable)
-      ? { ...file, due: 0, retrying: false, status: "paused", tries: 0 }
+      ? {
+          ...file,
+          due: 0,
+          held: true,
+          retrying: false,
+          status: "paused",
+          tries: 0,
+        }
       : file;
 
 const resumed = (model: Model, files: readonly (ModelFile | undefined)[]) =>
