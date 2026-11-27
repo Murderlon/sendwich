@@ -98,7 +98,9 @@ const photos = httpUpload<{ id: string }>({
 
 const { completed, failed, rejections } = await photos.upload(input.files);
 
-completed[0].result.id; // whatever your API answered, typed
+for (const { file, result } of completed) {
+  console.log(file.name, result.id); // whatever your API answered, typed
+}
 ```
 
 Or render a dropzone with progress and retry, here in React:
@@ -179,7 +181,10 @@ const dz = useDropzone(uploader);
 </script>
 
 <template>
-  <div v-bind="dz.rootProps"><input v-bind="dz.inputProps" /></div>
+  <div v-bind="dz.rootProps">
+    <input v-bind="dz.inputProps" />
+    {{ dz.isDragging ? "Drop it!" : "Drop photos, or click" }}
+  </div>
 </template>
 ```
 
@@ -189,7 +194,10 @@ const dz = useDropzone(uploader);
   const dz = useDropzone(uploader);
 </script>
 
-<div {...dz.rootProps}><input {...dz.inputProps} /></div>
+<div {...dz.rootProps}>
+  <input {...dz.inputProps} />
+  {dz.isDragging ? "Drop it!" : "Drop photos, or click"}
+</div>
 ```
 
 ```ts
@@ -304,8 +312,8 @@ Saved files show up as `complete` on the first render, server render included, a
 **Input** is per batch. **Meta** is per file. Both are parsed on the server with any Standard Schema (Zod, Valibot, Effect…):
 
 ```ts
-// server
-s3Handler({
+// server: album-uploads.ts
+export const albumPhotos = s3Handler({
   input: z.object({ albumId: z.string() }),
   meta: z.object({ caption: z.string().min(1) }),
   authorize: async ({ input, files }) => { /* files[i].meta.caption is typed */ },
@@ -313,6 +321,8 @@ s3Handler({
 });
 
 // client: both are typed from the route
+const photos = s3Upload<typeof albumPhotos>({ endpoint: "/api/uploads/album" });
+
 const uploader = useUploader(photos, {
   input: { albumId },
   meta: (file) => ({ caption: file.name }),
@@ -320,7 +330,7 @@ const uploader = useUploader(photos, {
 uploader.setMeta(file.id, { caption: "Sunset" });
 ```
 
-A bad caption fails the file with `bad_input`, and `error.data.issues` tells you which field.
+One bad caption refuses the whole batch with `bad_input`, and `error.data.issues` names each file and field to fix.
 
 ### Resize images before upload
 
@@ -368,7 +378,7 @@ const videos = tusUpload({
 });
 ```
 
-Close the tab halfway, pick the same file again, and it continues where it stopped.
+Close the tab halfway, pick the same file again, and it continues where it stopped. The browser keeps the upload's URL in `localStorage`, so this needs storage the browser allows.
 
 ### Your backend is not JavaScript
 
@@ -376,11 +386,13 @@ Keep the browser side. Presign each S3 request in your own backend:
 
 ```ts
 const videos = s3Upload({
-  sign: async (request) => {
+  sign: async (request, { signal }) => {
     // request = { operation: "putObject" | "uploadPart" | ..., key, contentType?, uploadId?, partNumber? }
     const res = await fetch("/api/s3/sign", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
+      signal,
     });
     return res.json(); // { url, headers? } or { deny: "message for the user" }
   },
@@ -431,6 +443,7 @@ Reword any refusal with `messages`, or turn your API's error body into text with
 ```ts
 httpUpload({
   url: "/api/photos",
+  maxSize: "8MB",
   messages: { size: ({ file }) => `${file.name} is over 8 MB, sorry!` },
   errorMessage: async (response) => (await response.json()).message,
 });
@@ -451,7 +464,7 @@ httpUpload({
 - **Lifecycle rule.** Add `AbortIncompleteMultipartUpload` to the bucket. Closed tabs leave parts behind, and S3 bills for them.
 - **Make `onUploaded` safe to run twice.** Upsert on `object.key`.
 - **Retry `httpUpload` only if your API deduplicates.** It makes 1 attempt by default, because a repeated `POST` can create a second record. Send `idempotencyKey` from `headers`, then set `retry: { attempts: 3 }`.
-- **Clean up orphans.** A file uploaded and never saved stays in the bucket. Delete what your records do not know about.
+- **Clean up orphans.** A file uploaded and never saved stays in the bucket. Delete objects your records do not know about once they are older than a day, so a form the user has not submitted yet keeps its files.
 
 The route signs each file's exact size and type, and stores types that run script in a browser, such as HTML and SVG, as downloads unless `accept` names them. The [reference](docs/reference.md#what-the-route-enforces) explains what the route enforces, the bucket's CORS rules and the IAM permissions it needs.
 
@@ -484,7 +497,7 @@ Checked against uploadthing `main` and Uppy 6 in November 2026.
 - **Types from your server.** `s3Upload<typeof route>` reads the result, input and meta types from the route. In Uppy you write the response type by hand and hope it matches.
 - **The server side is included.** `s3Handler` authorizes each batch, signs the exact size and type, checks the stored object before `onUploaded`, and gives you `verify` for forms. Uppy leaves that to your app, or to Companion, a separate Node server.
 - **The same rules on both sides.** Share one `accept`/`maxSize`/`maxFiles` object between browser and route. Uppy's restrictions run in the browser only.
-- **No duplicate records.** `httpUpload` sends a stable `idempotencyKey` and does not retry until you opt in. Uppy's `xhr-upload` retries a `POST` 3 times with no idempotency key, so a flaky network can create two records.
+- **No duplicate records.** `httpUpload` does not retry until you opt in, and gives each file a stable `idempotencyKey` to send from `headers`. Uppy's `xhr-upload` retries a `POST` 3 times with no idempotency key, so a flaky network can create two records.
 - **Separate messages for users and developers.** `error.message` is for the user and `error.detail` is for you. Uppy joins both into the one `file.error` string.
 - **Full state in every framework.** `useUploader` returns reactive files and status in React, Vue and Svelte. Uppy's state and event hooks are React only.
 
