@@ -94,6 +94,9 @@ const photos = httpUpload<{ id: string }>({
   accept: ["image/*"],
   maxSize: "8MB",
   maxFiles: 10,
+  // same key on every attempt of a file, so your API can drop a repeat
+  headers: ({ idempotencyKey }) => ({ "idempotency-key": idempotencyKey }),
+  retry: { attempts: 3 },
 });
 
 const { completed, failed, rejections } = await photos.upload(input.files);
