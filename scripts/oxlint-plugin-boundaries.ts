@@ -25,6 +25,7 @@ interface Zone {
   readonly typeImports: readonly ZoneName[];
   readonly browserGlobals: GlobalsPolicy;
   readonly frameworks: readonly string[];
+  readonly schema: boolean;
 }
 
 const puppySource = "packages/sendwich/src";
@@ -36,6 +37,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: [],
     name: "protocol",
+    schema: false,
     specifier: "#protocol",
     subpaths: ["#protocol/types"],
     typeImports: [],
@@ -46,6 +48,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: ["protocol"],
     name: "server",
+    schema: true,
     specifier: "sendwich/server",
     typeImports: [],
   },
@@ -55,6 +58,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: ["protocol"],
     name: "client",
+    schema: false,
     specifier: "sendwich/client",
     typeImports: [],
   },
@@ -64,6 +68,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: ["client"],
     name: "dom",
+    schema: false,
     specifier: "sendwich/dom",
     typeImports: [],
   },
@@ -73,6 +78,7 @@ const zones: readonly Zone[] = [
     frameworks: [],
     imports: [],
     name: "image",
+    schema: false,
     specifier: "sendwich/image",
     typeImports: ["client"],
   },
@@ -82,6 +88,7 @@ const zones: readonly Zone[] = [
     frameworks: ["react", "react-dom"],
     imports: ["client", "dom"],
     name: "react",
+    schema: false,
     specifier: "sendwich/react",
     typeImports: [],
   },
@@ -91,6 +98,7 @@ const zones: readonly Zone[] = [
     frameworks: ["vue"],
     imports: ["client", "dom"],
     name: "vue",
+    schema: false,
     specifier: "sendwich/vue",
     typeImports: [],
   },
@@ -100,6 +108,7 @@ const zones: readonly Zone[] = [
     frameworks: ["svelte"],
     imports: ["client", "dom"],
     name: "svelte",
+    schema: false,
     specifier: "sendwich/svelte",
     typeImports: [],
   },
@@ -172,6 +181,32 @@ const frameworkOf = (specifier: string) =>
     (name) => specifier === name || specifier.startsWith(`${name}/`)
   );
 
+const isSchemaName = (name: string) => name.startsWith("Schema");
+
+const isSchemaModule = (specifier: string) =>
+  specifier.startsWith("effect/") &&
+  isSchemaName(specifier.slice("effect/".length));
+
+const exportedName = (name: ESTree.ModuleExportName) =>
+  name.type === "Identifier" ? name.name : name.value;
+
+const namesSchema = (
+  specifiers: readonly (
+    | ESTree.ImportDeclarationSpecifier
+    | ESTree.ExportSpecifier
+  )[]
+) =>
+  specifiers.some((specifier) => {
+    if (specifier.type === "ExportSpecifier") {
+      return isSchemaName(exportedName(specifier.local));
+    }
+
+    return (
+      specifier.type === "ImportSpecifier" &&
+      isSchemaName(exportedName(specifier.imported))
+    );
+  });
+
 const stringSource = (source: ESTree.Expression) =>
   source.type === "Literal" && source.value !== null
     ? String(source.value)
@@ -196,11 +231,25 @@ const zoneImports = defineRule({
     const check = (
       node: ESTree.Node,
       source: ESTree.Expression,
-      typeOnly: boolean
+      typeOnly: boolean,
+      named = false
     ) => {
       const specifier = stringSource(source);
 
       if (specifier === undefined) {
+        return;
+      }
+
+      if (
+        !zone.schema &&
+        (isSchemaModule(specifier) || (named && specifier === "effect"))
+      ) {
+        context.report({
+          data: { zone: zone.specifier },
+          messageId: "schema",
+          node,
+        });
+
         return;
       }
 
@@ -298,7 +347,8 @@ const zoneImports = defineRule({
               (node.specifiers.length > 0 &&
                 node.specifiers.every(
                   (specifier) => specifier.exportKind === "type"
-                ))
+                )),
+            namesSchema(node.specifiers)
           );
         }
       },
@@ -312,7 +362,8 @@ const zoneImports = defineRule({
                 (specifier) =>
                   specifier.type === "ImportSpecifier" &&
                   specifier.importKind === "type"
-              ))
+              )),
+          namesSchema(node.specifiers)
         );
       },
       ImportExpression(node) {
@@ -335,6 +386,8 @@ const zoneImports = defineRule({
         "{{zone}} is framework-free and cannot import {{framework}}. Framework code belongs in its binding (sendwich/react, sendwich/vue, sendwich/svelte).",
       relativeEscape:
         "{{specifier}} reaches into another entry's files. Import {{entry}} instead, so only its public surface is used.",
+      schema:
+        "{{zone}} ships to the browser, so it cannot import Effect Schema, not even its types. Check the value with a plain function that returns a Result or an Option, using effect/Predicate type guards. Schema belongs only in sendwich/server.",
       selfImport:
         "{{specifier}} is this entry's own public name. Use a relative import inside an entry.",
       typeOnly:

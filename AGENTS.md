@@ -6,7 +6,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Code
 
-- Internals are Effect v4: Effect Schema parses every boundary (options, responses, what user callbacks return), fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. The public API is plain JavaScript (Promises, callbacks, framework-native state) and no public export names an Effect type. Bundle budgets are never bought by removing Effect.
+- Internals are Effect v4: fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. Effect Schema parses every server boundary. The zones that ship to the browser (`#protocol`, the client and every entry that imports it) never import Schema, and lint enforces it: they check with plain functions and `effect/Predicate` type guards the values that would fail silently or far from their cause, such as option values, what user callbacks return and the route reply fields later requests use. The public API is plain JavaScript (Promises, callbacks, framework-native state) and no public export names an Effect type. Bundle budgets are never bought by removing Effect.
 - Types a public export names live in modules that export no Effect value, such as `#protocol/types`, `client/types.ts` or `server/s3-handler.ts`, imported with `import type`. Apps typecheck our `.d.ts` with `skipLibCheck` off, `lib` ES2022 and DOM, and no `@types/node`.
 - Upload behavior (state transitions, restrictions, retries, messages) lives in `sendwich/client`, so every binding gets it. A binding only subscribes to the uploader store and returns framework-native state and prop getters.
 - Client restrictions are a courtesy that saves a request; the app's backend is the authority.

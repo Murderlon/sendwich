@@ -223,6 +223,57 @@ const fixtures: readonly Fixture[] = [
     source: 'import { ref } from "vue";\nexport { ref };\n',
   },
   {
+    file: "packages/sendwich/src/client/schema-import.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import * as Schema from "effect/Schema";\nexport const json = Schema.Json;\n',
+  },
+  {
+    file: "packages/sendwich/src/client/schema-type-import.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import type * as Schema from "effect/Schema";\nexport type Json = Schema.Json;\n',
+  },
+  {
+    file: "packages/sendwich/src/client/schema-barrel-import.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import { Schema } from "effect";\nexport const json = Schema.Json;\n',
+  },
+  {
+    file: "packages/sendwich/src/client/schema-inline-type.ts",
+    findings: [["zone-imports", 1]],
+    source: 'export type Json = import("effect/Schema").Json;\n',
+  },
+  {
+    file: "packages/sendwich/src/protocol/schema-issue-import.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import * as SchemaIssue from "effect/SchemaIssue";\nexport { SchemaIssue };\n',
+  },
+  {
+    file: "packages/sendwich/src/dom/schema-reexport.ts",
+    findings: [["zone-imports", 1]],
+    source: 'export * from "effect/SchemaTransformation";\n',
+  },
+  {
+    file: "packages/sendwich/src/react/schema-named-reexport.ts",
+    findings: [["zone-imports", 1]],
+    source: 'export { Schema } from "effect";\n',
+  },
+  {
+    file: "packages/sendwich/src/client/effect-import.ts",
+    findings: [],
+    source:
+      'import * as Result from "effect/Result";\nimport { Option } from "effect";\nexport { Option, Result };\n',
+  },
+  {
+    file: "packages/sendwich/src/server/schema-import.ts",
+    findings: [],
+    source:
+      'import * as Schema from "effect/Schema";\nexport const json = Schema.Json;\n',
+  },
+  {
     file: "packages/sendwich/test/anything.test.ts",
     findings: [],
     source:
