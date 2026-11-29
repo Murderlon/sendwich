@@ -1,45 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 
-import { acceptList, sizeBytes } from "#protocol";
-
+import { isStringRecord } from "./checks.js";
 import type { UploadFailure } from "./failure.js";
 import { messageOf } from "./failure.js";
 import type { PreparedFile } from "./strategy.js";
 
-export const hook = Schema.declare(Predicate.isFunction, {
-  expected: "a function",
-});
-
-export const atLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
-export const restrictionFields = {
-  accept: Schema.optionalKey(acceptList),
-  maxFiles: Schema.optionalKey(atLeastOne),
-  maxSize: Schema.optionalKey(sizeBytes),
-  timeout: Schema.optionalKey(atLeastOne),
-};
-
-export const requestFields = {
-  credentials: Schema.optionalKey(
-    Schema.Literals(["include", "omit", "same-origin"])
-  ),
-  headers: Schema.optionalKey(
-    Schema.Union([Schema.Record(Schema.String, Schema.String), hook])
-  ),
-};
-
-const decodeBody = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Json)
-);
-
-export const jsonOf = (text: string): Option.Option<Schema.Json> =>
-  text === "" ? Option.none() : decodeBody(text);
-
 export const stringRecord = [
-  Schema.Record(Schema.String, Schema.String),
+  Option.liftPredicate(isStringRecord),
   "it did not return an object of string values",
 ] as const;
 
@@ -72,12 +41,12 @@ export function called<A>(
 export function called<A, B>(
   run: (signal: AbortSignal) => B | Promise<B>,
   problem: Problem,
-  expected: readonly [schema: Schema.Decoder<A>, detail: string]
+  expected: readonly [check: (value: B) => Option.Option<A>, detail: string]
 ): Effect.Effect<A, UploadFailure>;
 export function called<A, B>(
   run: (signal: AbortSignal) => B | Promise<B>,
   problem: Problem,
-  expected?: readonly [schema: Schema.Decoder<A>, detail: string]
+  expected?: readonly [check: (value: B) => Option.Option<A>, detail: string]
 ) {
   const answer = Effect.tryPromise({
     catch: (cause) => problem(messageOf(cause)),
@@ -88,11 +57,11 @@ export function called<A, B>(
     return answer;
   }
 
-  const [schema, detail] = expected;
+  const [check, detail] = expected;
 
   return answer.pipe(
     Effect.flatMap((value) =>
-      Schema.decodeUnknownEffect(schema)(value).pipe(
+      Effect.fromOption(check(value)).pipe(
         Effect.mapError(() => problem(detail))
       )
     )

@@ -1,39 +1,72 @@
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import * as Result from "effect/Result";
 
-const isWellFormed = (text: string) => !/\p{Surrogate}/u.test(text);
+import type { Issue } from "./types.js";
 
-export const wellFormed = (field: string) =>
-  Schema.makeFilter(
-    (text: string) =>
-      isWellFormed(text) ||
-      `${field} ${JSON.stringify(text.slice(0, 80))} holds a lone UTF-16 surrogate, which no URL can carry. Send the ${field} as well-formed Unicode text.`
-  );
+const refused = (message: string): Result.Result<never, Issue> =>
+  Result.fail({ message, path: [] });
 
-export const objectKey = Schema.NonEmptyString.check(
-  wellFormed("key"),
-  Schema.makeFilter((key: string) =>
+export const wellFormed =
+  (field: string) =>
+  (text: string): Result.Result<string, Issue> =>
+    /\p{Surrogate}/u.test(text)
+      ? refused(
+          `${field} ${JSON.stringify(text.slice(0, 80))} holds a lone UTF-16 surrogate, which no URL can carry. Send the ${field} as well-formed Unicode text.`
+        )
+      : Result.succeed(text);
+
+const wellFormedKey = wellFormed("key");
+
+export const objectKey = (key: string): Result.Result<string, Issue> => {
+  if (key === "") {
+    return refused(
+      'key is empty. Use a non-empty object key, such as "photos/cat.jpg".'
+    );
+  }
+
+  return Result.flatMap(wellFormedKey(key), () =>
     key.split("/").every((segment) => segment !== "." && segment !== "..")
-  )
-);
+      ? Result.succeed(key)
+      : refused(
+          `key ${JSON.stringify(key.slice(0, 80))} has a "." or ".." segment, which a URL resolves away. Use a key without "." or ".." segments, such as "photos/cat.jpg".`
+        )
+  );
+};
 
 const maxPathLength = 1024;
 
-export const pathInFolder = Schema.String.check(
-  wellFormed("relativePath"),
-  Schema.isMaxCodePoints(maxPathLength, {
-    message: `relativePath is longer than ${maxPathLength} characters, counting each Unicode code point once. Add the file with a relativePath of at most ${maxPathLength} characters, such as "trip/day-1/photo.jpg".`,
-  }),
-  Schema.makeFilter(
-    (path: string) =>
-      path
-        .split("/")
-        .every(
-          (segment) => segment !== "" && segment !== "." && segment !== ".."
-        ) ||
-      `relativePath ${JSON.stringify(path.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most ${maxPathLength} characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`
-  )
-);
+const wellFormedPath = wellFormed("relativePath");
+
+const codePointsOver = (text: string, limit: number) => {
+  let count = 0;
+
+  for (const _ of text) {
+    count += 1;
+
+    if (count > limit) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const pathInFolder = (path: string): Result.Result<string, Issue> =>
+  Result.flatMap(wellFormedPath(path), () => {
+    if (codePointsOver(path, maxPathLength)) {
+      return refused(
+        `relativePath is longer than ${maxPathLength} characters, counting each Unicode code point once. Add the file with a relativePath of at most ${maxPathLength} characters, such as "trip/day-1/photo.jpg".`
+      );
+    }
+
+    return path
+      .split("/")
+      .every((segment) => segment !== "" && segment !== "." && segment !== "..")
+      ? Result.succeed(path)
+      : refused(
+          `relativePath ${JSON.stringify(path.slice(0, 80))} is not a path inside the dropped folder. Add the file with a relativePath of at most ${maxPathLength} characters such as "trip/day-1/photo.jpg", without a leading "/" and without empty, "." or ".." segments.`
+        );
+  });
 
 interface Labeled {
   readonly name: string;
@@ -63,51 +96,3 @@ export const keyClash = (
 
   return Option.none();
 };
-
-const grant = Schema.NonEmptyString;
-
-const uploadId = Schema.NonEmptyString;
-
-export const startResponse = Schema.Struct({
-  complete: Schema.Boolean,
-  files: Schema.NonEmptyArray(
-    Schema.Struct({
-      grant,
-      key: objectKey,
-      partSize: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-    })
-  ),
-});
-
-export const openResponse = Schema.Struct({
-  grant,
-  uploadId,
-});
-
-export const signResponse = Schema.Struct({
-  headers: Schema.Record(Schema.String, Schema.String),
-  url: Schema.URLFromString,
-});
-
-export const completeResponse = Schema.Struct({
-  data: Schema.optionalKey(Schema.Unknown),
-});
-
-const refusalIssue = Schema.Struct({
-  file: Schema.NullOr(Schema.String),
-  message: Schema.String,
-  path: Schema.Array(Schema.Union([Schema.String, Schema.Number])),
-});
-
-export const refusalBody = Schema.Struct({
-  code: Schema.Literals([
-    "bad_input",
-    "forbidden",
-    "invalid_type",
-    "not_stored",
-    "too_large",
-  ]),
-  detail: Schema.String,
-  issues: Schema.optionalKey(Schema.Array(refusalIssue)),
-  message: Schema.String,
-});

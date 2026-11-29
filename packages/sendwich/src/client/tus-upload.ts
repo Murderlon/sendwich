@@ -3,29 +3,29 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 import { DetailedError, Upload, defaultOptions } from "tus-js-client";
 import type { UrlStorage } from "tus-js-client";
 
 import { restrictionsOf } from "#protocol";
 
+import {
+  count,
+  headersCheck,
+  hook,
+  isStringRecord,
+  jsonOf,
+  nonEmptyText,
+  optional,
+  restrictionChecks,
+  validOptions,
+} from "./checks.js";
 import type { UploadFailure } from "./failure.js";
 import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
 import type { RefusalWords } from "./refusal.js";
 import { credentialsHint, refusalOf } from "./refusal.js";
-import {
-  atLeastOne,
-  called,
-  headerRecord,
-  hook,
-  jsonOf,
-  recordOption,
-  requestFields,
-  restrictionFields,
-} from "./shared.js";
+import { called, headerRecord, recordOption } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import { placeOf, resolveUrl } from "./transport.js";
 import type {
@@ -52,23 +52,37 @@ const tusHeaders = new Set([
 const metadataKey = /^[^\s,]+$/u;
 
 const metadataRecord = [
-  Schema.Record(Schema.String, Schema.String).check(
-    Schema.makeFilter((record) =>
+  Option.liftPredicate(
+    (record: unknown): record is Readonly<Record<string, string>> =>
+      isStringRecord(record) &&
       Object.keys(record).every((key) => metadataKey.test(key))
-    )
   ),
   "it did not return an object of string values whose keys are not empty and hold no space or comma",
 ] as const;
 
-const decodeOptions = Schema.decodeUnknownResult(
-  Schema.Struct({
-    ...Struct.omit(restrictionFields, ["timeout"]),
-    chunkSize: Schema.optionalKey(atLeastOne),
-    endpoint: Schema.NonEmptyString,
-    headers: requestFields.headers,
-    metadata: Schema.optionalKey(hook),
-  })
-);
+const checkOptions = <Meta, Input>(options: TusUploadOptions<Meta, Input>) =>
+  Result.all({
+    ...restrictionChecks(options),
+    chunkSize: optional(
+      options.chunkSize,
+      count(
+        ["chunkSize"],
+        "Pass the bytes each PATCH request sends, such as 5000000."
+      )
+    ),
+    endpoint: nonEmptyText(
+      ["endpoint"],
+      'Pass the URL of the tus server, such as "https://tus.example.com/files/".'
+    )(options.endpoint),
+    headers: headersCheck(options.headers),
+    metadata: optional(
+      options.metadata,
+      hook(
+        ["metadata"],
+        "Pass a function that returns the upload metadata of each file."
+      )
+    ),
+  });
 
 const headersProblem = (detail: string) =>
   serverFailure(
@@ -170,14 +184,7 @@ const failureOf = (error: Error, place: string): UploadFailure => {
 export const tusUpload = <Meta = NoMeta, Input = undefined>(
   options: TusUploadOptions<Meta, Input>
 ): UploadHandle<TusResult, Meta, Input> => {
-  const parsed = decodeOptions(options).pipe(
-    Result.getOrThrowWith(
-      (issue) =>
-        new TypeError(
-          `sendwich tusUpload options are not valid: ${issue.message}`
-        )
-    )
-  );
+  const parsed = validOptions("tusUpload", checkOptions(options));
 
   const { headers, metadata } = options;
 

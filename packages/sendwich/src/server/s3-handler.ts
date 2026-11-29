@@ -10,19 +10,16 @@ import * as Stream from "effect/Stream";
 
 import type { Restrictions } from "#protocol";
 import {
-  acceptList,
   contentTypeOf,
   keyClash,
   labelOf,
   mediaTypeOf,
-  objectKey,
   objectUrl,
   partSizeOf,
   partsOf,
   presign,
   requestOf,
   restrictionsOf,
-  sizeBytes,
   sizeTexts,
 } from "#protocol";
 import type {
@@ -41,10 +38,13 @@ import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
 import { createUpload } from "./s3.js";
 import {
+  acceptSchema,
   completeRequest,
+  keySchema,
   openRequest,
   requestType,
   signRequest,
+  sizeSchema,
   startRequest,
 } from "./schemas.js";
 import type {
@@ -192,7 +192,7 @@ const standardSchema = Schema.declare(
 
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
-    accept: Schema.optionalKey(acceptList),
+    accept: Schema.optionalKey(acceptSchema),
     authorize: Schema.declare(Predicate.isFunction, {
       expected: "a function",
     }),
@@ -208,7 +208,7 @@ const decodeOptions = Schema.decodeUnknownResult(
     maxFiles: Schema.optionalKey(
       Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
     ),
-    maxSize: Schema.optionalKey(sizeBytes),
+    maxSize: Schema.optionalKey(sizeSchema),
     meta: Schema.optionalKey(standardSchema),
     name: Schema.String.check(
       Schema.makeFilter(
@@ -255,7 +255,7 @@ const decodeAuthorization = Schema.decodeUnknownResult(
   ])
 );
 
-const decodeKey = Schema.decodeUnknownResult(objectKey);
+const decodeKey = Schema.decodeUnknownResult(keySchema);
 
 const decodeReadOptions = Schema.decodeUnknownResult(
   Schema.Struct({

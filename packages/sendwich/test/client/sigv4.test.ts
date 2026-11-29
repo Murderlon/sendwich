@@ -235,6 +235,7 @@ it.live(
       for (const answer of [
         { ...credentials, accessKeyId: "" },
         { ...credentials, expiration: "not a date" },
+        { ...credentials, sessionToken: "" },
         { accessKeyId: "key" },
       ]) {
         const sign = signWithCredentials({
@@ -269,20 +270,25 @@ it.live(
 );
 
 it.each([
-  ["endpoint", { ...options, endpoint: "relative/bucket" }],
-  ["region", { ...options, region: "" }],
-  ["credentials", { endpoint: options.endpoint, region: options.region }],
-])("rejects malformed options at construction naming %s", (name, malformed) => {
-  // @ts-expect-error -- JavaScript callers may omit the credentials callback
-  const construct = () => signWithCredentials(malformed);
-
-  expect(construct).toThrow(TypeError);
-  expect(construct).toThrow(
-    new RegExp(
-      `^sendwich signWithCredentials options are not valid: .+\\n  at \\["${name}"\\]$`,
-      "u"
-    )
-  );
+  [
+    { ...options, endpoint: "relative/bucket" },
+    'sendwich signWithCredentials options are not valid: endpoint is not an absolute URL. Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".\n  at ["endpoint"]',
+  ],
+  [
+    { ...options, endpoint: 42 },
+    'sendwich signWithCredentials options are not valid: endpoint is not an absolute URL. Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".\n  at ["endpoint"]',
+  ],
+  [
+    { ...options, region: "" },
+    'sendwich signWithCredentials options are not valid: region is not a non-empty string. Pass the region of the bucket, such as "us-east-1".\n  at ["region"]',
+  ],
+  [
+    { endpoint: options.endpoint, region: options.region },
+    'sendwich signWithCredentials options are not valid: credentials is not a function. Pass a function that returns current S3 credentials, such as ones your backend issues for this bucket.\n  at ["credentials"]',
+  ],
+])("rejects malformed options at construction: %j", (malformed, message) => {
+  // @ts-expect-error -- JavaScript callers may omit the credentials callback or pass a value of another type
+  expect(() => signWithCredentials(malformed)).toThrow(new TypeError(message));
 });
 
 it.live.prop(

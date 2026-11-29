@@ -2740,3 +2740,45 @@ describe("a saved file added to an uploader", () => {
     })
   );
 });
+
+describe("httpUpload(...).uploader options", () => {
+  it.each([
+    [
+      { concurrency: 0 },
+      'sendwich uploader options are not valid: concurrency is not a whole number from 1. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
+    ],
+    [
+      { preview: "yes" },
+      'sendwich uploader options are not valid: preview is not a boolean or an object. Pass true to show a preview of each image, or { size } with its longest side in pixels, such as { size: 200 }.\n  at ["preview"]',
+    ],
+    [
+      { preview: { size: 0 } },
+      'sendwich uploader options are not valid: preview.size is not a whole number from 1. Pass the longest side of each preview in pixels, such as 200.\n  at ["preview"]["size"]',
+    ],
+    [
+      { retry: 3 },
+      'sendwich uploader options are not valid: retry is not an object. Pass { attempts }, such as { attempts: 3 }.\n  at ["retry"]',
+    ],
+    [
+      { retry: { attempts: 0 } },
+      'sendwich uploader options are not valid: retry.attempts is not a whole number from 1. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
+    ],
+    [
+      { source: "image/*" },
+      'sendwich uploader options are not valid: source is not an object. Pass { accept, maxSize } to limit the files a user picks before transform runs, such as { maxSize: "40MB" }.\n  at ["source"]',
+    ],
+    [
+      { source: { accept: [] } },
+      'sendwich uploader options are not valid: accept lists no types. Leave accept out to take files of any type.\n  at ["source"]["accept"]',
+    ],
+    [
+      { source: { maxSize: "40 MB" } },
+      'sendwich uploader options are not valid: "40 MB" is not a size. Write digits and then one of B, KB, MB, GB, KiB, MiB and GiB with no space between, such as "4MB" or "1.5GiB", or a byte count such as 4000000.\n  at ["source"]["maxSize"]',
+    ],
+  ])("throws a TypeError naming the option for %j", (options, message) => {
+    expect(() =>
+      // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
+      httpUpload({ url: "https://api.example.com/photos" }).uploader(options)
+    ).toThrow(new TypeError(message));
+  });
+});

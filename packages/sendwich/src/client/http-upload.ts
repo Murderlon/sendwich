@@ -3,10 +3,24 @@ import { constUndefined } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
 import { restrictionsOf } from "#protocol";
+import type { Json } from "#protocol/types";
 
+import {
+  credentialsCheck,
+  headersCheck,
+  hook,
+  invalidOption,
+  isNonEmptyString,
+  jsonOf,
+  nonEmptyText,
+  oneOf,
+  optional,
+  restrictionChecks,
+  timeoutCheck,
+  validOptions,
+} from "./checks.js";
 import { failure, messageOf, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
 import { defaultMessages } from "./lifecycle.js";
@@ -15,13 +29,9 @@ import { credentialsHint, refusalOf } from "./refusal.js";
 import {
   called,
   headerRecord,
-  hook,
-  jsonOf,
   perFile,
   randomKey,
   recordOption,
-  requestFields,
-  restrictionFields,
 } from "./shared.js";
 import type { Plan, PreparedFile, Strategy } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -37,28 +47,69 @@ type Fields = Readonly<Record<string, string>>;
 
 type Context<Meta, Input> = Omit<HttpUploadContext<Meta, Input>, "signal">;
 
-const decodeOptions = Schema.decodeUnknownResult(
-  Schema.Struct({
-    ...restrictionFields,
-    body: Schema.optionalKey(Schema.Literals(["multipart", "raw"])),
-    ...requestFields,
-    errorMessage: Schema.optionalKey(hook),
-    field: Schema.optionalKey(Schema.NonEmptyString),
-    fields: Schema.optionalKey(hook),
-    method: Schema.optionalKey(Schema.Literals(["PATCH", "POST", "PUT"])),
-    url: Schema.Union([Schema.NonEmptyString, hook]),
-  }).check(
-    Schema.makeFilter(
-      (options) =>
-        options.body !== "raw" ||
-        (options.field === undefined && options.fields === undefined) || {
-          issue:
-            "A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.",
-          path: [options.field === undefined ? "fields" : "field"],
-        }
+const checkOptions = <Meta, Input>(options: HttpUploadOptions<Meta, Input>) =>
+  Result.all({
+    ...restrictionChecks(options),
+    body: optional(
+      options.body,
+      oneOf(
+        ["body"],
+        ["multipart", "raw"],
+        'Pass "multipart" to send the file in a form, or "raw" to send the file alone as the request body.'
+      )
+    ),
+    credentials: credentialsCheck(options.credentials),
+    errorMessage: optional(
+      options.errorMessage,
+      hook(
+        ["errorMessage"],
+        "Pass a function that returns the message to show when the endpoint refuses an upload."
+      )
+    ),
+    field: optional(
+      options.field,
+      nonEmptyText(
+        ["field"],
+        'Pass the name of the form field the endpoint reads the file from, such as "file".'
+      )
+    ),
+    fields: optional(
+      options.fields,
+      hook(
+        ["fields"],
+        "Pass a function that returns the form fields to send with each file."
+      )
+    ),
+    headers: headersCheck(options.headers),
+    method: optional(
+      options.method,
+      oneOf(
+        ["method"],
+        ["PATCH", "POST", "PUT"],
+        'Pass the HTTP method the endpoint takes, such as "PUT".'
+      )
+    ),
+    timeout: timeoutCheck(options.timeout),
+    url:
+      isNonEmptyString(options.url) || Predicate.isFunction(options.url)
+        ? Result.succeed(options.url)
+        : invalidOption(
+            ["url"],
+            "is not a non-empty string or a function",
+            'Pass the endpoint URL, such as "/api/upload", or a function that returns the URL for each file.'
+          ),
+  }).pipe(
+    Result.flatMap((checked) =>
+      checked.body === "raw" &&
+      (checked.field !== undefined || checked.fields !== undefined)
+        ? Result.fail({
+            message:
+              "A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.",
+            path: [checked.field === undefined ? "fields" : "field"],
+          })
+        : Result.succeed(checked)
     )
-  )
-);
+  );
 
 const fieldsProblem = (detail: string) =>
   serverFailure(
@@ -97,7 +148,7 @@ const nullBody = new Set([204, 205, 304]);
 const responseOf = ({ headers, status, text }: Reply) =>
   new Response(nullBody.has(status) ? null : text, { headers, status });
 
-const named = (data: Schema.Json): Option.Option<string> => {
+const named = (data: Json | null): Option.Option<string> => {
   if (
     Predicate.hasProperty(data, "message") &&
     Predicate.isString(data.message)
@@ -117,7 +168,7 @@ interface Wording {
 
 const refusalWords = (
   place: string,
-  data: Schema.Json,
+  data: Json | null,
   { appWorded, threw }: Wording
 ): RefusalWords => ({
   badInput: "Check the fields and the file the endpoint expects.",
@@ -147,14 +198,7 @@ const refusalWords = (
 export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   options: HttpUploadOptions<Meta, Input>
 ): UploadHandle<Result, Meta, Input> => {
-  const parsed = decodeOptions(options).pipe(
-    Result.getOrThrowWith(
-      (issue) =>
-        new TypeError(
-          `sendwich httpUpload options are not valid: ${issue.message}`
-        )
-    )
-  );
+  const parsed = validOptions("httpUpload", checkOptions(options));
 
   const raw = parsed.body === "raw";
   const transport = transportFor();
@@ -213,7 +257,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
   const urlFor = (context: Context<Meta, Input>) =>
     (Predicate.isFunction(urlOption)
       ? called((signal) => urlOption({ ...context, signal }), urlProblem, [
-          Schema.NonEmptyString,
+          Option.liftPredicate(isNonEmptyString),
           "it did not return a non-empty string",
         ])
       : Effect.succeed(urlOption)

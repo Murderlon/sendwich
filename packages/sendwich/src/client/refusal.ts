@@ -1,4 +1,4 @@
-import type * as Schema from "effect/Schema";
+import type { Json } from "#protocol/types";
 
 import type { ErrorFacts } from "./failure.js";
 
@@ -20,7 +20,7 @@ const hinted = (sentence: string, hint: string | undefined) =>
 
 export const refusalOf = (
   status: number,
-  data: Schema.Json,
+  data: Json | null,
   words: RefusalWords
 ): ErrorFacts => {
   const { said } = words;

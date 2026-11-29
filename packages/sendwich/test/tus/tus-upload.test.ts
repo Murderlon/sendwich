@@ -637,3 +637,34 @@ describe("tusUpload in Chromium against a tus server", () => {
       }).pipe(Effect.scoped)
   );
 });
+
+describe("tusUpload options", () => {
+  it.each([
+    [
+      { endpoint: "" },
+      'sendwich tusUpload options are not valid: endpoint is not a non-empty string. Pass the URL of the tus server, such as "https://tus.example.com/files/".\n  at ["endpoint"]',
+    ],
+    [
+      { chunkSize: 0, endpoint: "https://tus.example.com/files/" },
+      'sendwich tusUpload options are not valid: chunkSize is not a whole number from 1. Pass the bytes each PATCH request sends, such as 5000000.\n  at ["chunkSize"]',
+    ],
+    [
+      {
+        endpoint: "https://tus.example.com/files/",
+        metadata: { album: "trip" },
+      },
+      'sendwich tusUpload options are not valid: metadata is not a function. Pass a function that returns the upload metadata of each file.\n  at ["metadata"]',
+    ],
+    [
+      { endpoint: "https://tus.example.com/files/", headers: 1 },
+      'sendwich tusUpload options are not valid: headers is not an object or a function. Pass an object of header names to string values, or a function that returns one.\n  at ["headers"]',
+    ],
+    [
+      { endpoint: "https://tus.example.com/files/", maxSize: "4 MB" },
+      'sendwich tusUpload options are not valid: "4 MB" is not a size. Write digits and then one of B, KB, MB, GB, KiB, MiB and GiB with no space between, such as "4MB" or "1.5GiB", or a byte count such as 4000000.\n  at ["maxSize"]',
+    ],
+  ])("throws a TypeError at construction for %j", (options, message) => {
+    // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
+    expect(() => tusUpload(options)).toThrow(new TypeError(message));
+  });
+});

@@ -400,12 +400,10 @@ describe("httpUpload(...).upload", () => {
           return failure instanceof TypeError ? failure.message : failure;
         });
 
-        expect(concurrency).toMatch(
-          /^sendwich upload options are not valid: .+\n {2}at \["concurrency"\]$/su
-        );
-        expect(attempts).toMatch(
-          /^sendwich upload options are not valid: .+\n {2}at \["retry"\]\["attempts"\]$/su
-        );
+        expect([concurrency, attempts]).toStrictEqual([
+          'sendwich upload options are not valid: concurrency is not a whole number from 1. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
+          'sendwich upload options are not valid: retry.attempts is not a whole number from 1. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
+        ]);
         expect(backend.sent).toStrictEqual([]);
       })
   );

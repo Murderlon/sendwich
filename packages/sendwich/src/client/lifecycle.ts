@@ -1,10 +1,8 @@
 import * as Array from "effect/Array";
 import type * as Effect from "effect/Effect";
 import { absurd } from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
 import type { FileRejection, Restrictions } from "#protocol";
 import { pathInFolder, sizeTexts } from "#protocol";
@@ -165,9 +163,7 @@ export const defaultMessages: Messages = {
     `${file.name} is not an accepted type. Accepted types: ${accept.join(", ")}.`,
 };
 
-const decodePath = Schema.decodeOption(pathInFolder);
-
-const pathOf = (path: string) => Option.getOrNull(decodePath(path));
+const pathOf = (path: string) => Result.getOrNull(pathInFolder(path));
 
 export const addedOf = <Done, Meta>(
   entry: File | DroppedFile | SavedFile<Done, Meta>

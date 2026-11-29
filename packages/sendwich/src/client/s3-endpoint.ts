@@ -3,26 +3,27 @@ import * as Effect from "effect/Effect";
 import { constVoid, pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
-import {
-  completeResponse,
-  labelOf,
-  openResponse,
-  refusalBody,
-  signResponse,
-  startResponse,
-} from "#protocol";
+import { labelOf } from "#protocol";
 import type {
   CompleteRequest,
+  Json,
   OpenRequest,
   RefusalBody,
   SignRequest,
 } from "#protocol/types";
 
+import { jsonOf } from "./checks.js";
 import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, serverFailure } from "./failure.js";
 import type { Authority, SignedOperation, Target } from "./s3-authority.js";
+import {
+  completeResponse,
+  openResponse,
+  refusalBody,
+  signedRequestOf,
+  startResponse,
+} from "./s3-replies.js";
 import { headerRecord, recordOption } from "./shared.js";
 import type { PreparedFile } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -33,26 +34,6 @@ const headersProblem = (detail: string) =>
   serverFailure(
     `sendwich/client could not build the route's request headers from the headers option of s3Upload: ${detail}. Return an object of header names to string values.`
   );
-
-const decodeStart = Schema.decodeUnknownResult(
-  Schema.fromJsonString(startResponse)
-);
-
-const decodeSigned = Schema.decodeUnknownResult(
-  Schema.fromJsonString(signResponse)
-);
-
-const decodeOpen = Schema.decodeUnknownResult(
-  Schema.fromJsonString(openResponse)
-);
-
-const decodeComplete = Schema.decodeUnknownResult(
-  Schema.fromJsonString(completeResponse)
-);
-
-const decodeRefusal = Schema.decodeUnknownOption(
-  Schema.fromJsonString(refusalBody)
-);
 
 const spends = ({ code }: RefusalBody) =>
   code === "forbidden" || code === "not_stored";
@@ -163,9 +144,9 @@ export const endpointAuthority = <Meta, Input>({
     )
   );
 
-  const post = Effect.fnUntraced(function* post<A, E>(
+  const post = Effect.fnUntraced(function* post<A>(
     sent: string,
-    decode: (text: string) => Result.Result<A, E>,
+    check: (json: Json) => Option.Option<A>,
     spent: Effect.Effect<void> = Effect.void
   ) {
     const url = yield* resolveUrl(endpoint, () =>
@@ -185,7 +166,7 @@ export const endpointAuthority = <Meta, Input>({
     });
 
     if (reply.status < 200 || reply.status > 299) {
-      const refusal = decodeRefusal(reply.text);
+      const refusal = Option.flatMap(jsonOf(reply.text), refusalBody);
 
       if (Option.exists(refusal, spends)) {
         yield* spent;
@@ -194,7 +175,9 @@ export const endpointAuthority = <Meta, Input>({
       return yield* endpointRefusal(refusal, reply, placeOf(url));
     }
 
-    return yield* Effect.fromResult(decode(reply.text)).pipe(
+    return yield* Effect.fromOption(
+      Option.flatMap(jsonOf(reply.text), check)
+    ).pipe(
       Effect.mapError(() =>
         serverFailure(
           `The s3Handler route ${placeOf(url)} answered with a body sendwich cannot read. Check that the endpoint option of s3Upload points at an s3Handler route from the same sendwich version.`
@@ -219,7 +202,7 @@ export const endpointAuthority = <Meta, Input>({
         }),
     });
 
-    const answer = yield* post(sent, decodeStart);
+    const answer = yield* post(sent, startResponse);
 
     if (answer.files.length !== claimed.length) {
       return yield* serverFailure(
@@ -237,7 +220,7 @@ export const endpointAuthority = <Meta, Input>({
                   grant,
                   type: "complete",
                 } satisfies CompleteRequest),
-                decodeComplete,
+                completeResponse,
                 forget
               ).pipe(Effect.map(({ data }) => data))
             : Effect.succeed({ key, token: grant } satisfies S3EndpointObject),
@@ -255,7 +238,7 @@ export const endpointAuthority = <Meta, Input>({
           grant: target.token,
           type: "open",
         } satisfies OpenRequest),
-        decodeOpen
+        openResponse
       ).pipe(
         Effect.tapError(({ error }) =>
           error.code === "forbidden" ? forget : Effect.void
@@ -263,7 +246,11 @@ export const endpointAuthority = <Meta, Input>({
         Effect.map(({ grant, uploadId }) => ({ token: grant, uploadId }))
       ),
     sign: (request, grant, { forget }) =>
-      post(JSON.stringify(signMessage(grant, request)), decodeSigned, forget),
+      post(
+        JSON.stringify(signMessage(grant, request)),
+        signedRequestOf,
+        forget
+      ),
     signProblem: (request) => (detail) =>
       serverFailure(
         `sendwich/client could not sign ${request.operation} of "${request.key}" through ${signer}: ${detail}. Check that the endpoint option of s3Upload points at an s3Handler route from the same sendwich version.`

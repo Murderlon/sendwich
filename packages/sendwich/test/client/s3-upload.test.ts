@@ -675,31 +675,253 @@ describe("s3Upload options", () => {
     ],
     [
       { key: "photos", sign: presigned },
-      'sendwich s3Upload options are not valid: Expected a function\n  at ["key"]',
+      'sendwich s3Upload options are not valid: key is not a function. Pass a function that returns each file\'s object key.\n  at ["key"]',
     ],
     [
       { multipart: "auto", sign: presigned },
-      'sendwich s3Upload options are not valid: Expected a boolean or a function\n  at ["multipart"]',
+      'sendwich s3Upload options are not valid: multipart is not a boolean or a function. Pass true to upload each file in parts, false to send each file in one PUT, or a function that decides for each file.\n  at ["multipart"]',
+    ],
+    [
+      { sign: "presigned" },
+      'sendwich s3Upload options are not valid: sign is not a function. Pass a function that presigns each S3 request, such as one from signWithCredentials.\n  at ["sign"]',
+    ],
+    [
+      { endpoint: "" },
+      'sendwich s3Upload options are not valid: endpoint is not a non-empty string. Pass the URL of an s3Handler route, such as "/api/uploads".\n  at ["endpoint"]',
+    ],
+    [
+      { credentials: "always", endpoint: "/api/uploads" },
+      'sendwich s3Upload options are not valid: credentials is not "include", "omit" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.\n  at ["credentials"]',
+    ],
+    [
+      { endpoint: "/api/uploads", headers: "Bearer t" },
+      'sendwich s3Upload options are not valid: headers is not an object or a function. Pass an object of header names to string values, or a function that returns one.\n  at ["headers"]',
+    ],
+    [
+      { maxFiles: 0, sign: presigned },
+      'sendwich s3Upload options are not valid: maxFiles is not a whole number from 1. Pass the most files one upload takes, such as 10.\n  at ["maxFiles"]',
+    ],
+    [
+      { sign: presigned, timeout: -1 },
+      'sendwich s3Upload options are not valid: timeout is not a whole number from 1. Pass the milliseconds a request may go without progress before it fails, such as 30000.\n  at ["timeout"]',
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
     expect(() => s3Upload(options)).toThrow(new TypeError(message));
   });
+});
 
-  it.each([
-    ["credentials", { credentials: "always", endpoint: "/api/uploads" }],
-    ["endpoint", { endpoint: "" }],
-    ["maxFiles", { maxFiles: 0, sign: presigned }],
-  ])("throws a TypeError at construction naming %s", (name, options) => {
-    // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
-    const construct = () => s3Upload(options);
+const app = "https://app.example.com/api/uploads";
 
-    expect(construct).toThrow(TypeError);
-    expect(construct).toThrow(
-      new RegExp(
-        `^sendwich s3Upload options are not valid: .+\\n  at \\["${name}"\\]$`,
-        "u"
-      )
-    );
+const steps = ["complete", "open", "sign", "start"] as const;
+
+const routeAnswers = {
+  complete: { data: { stored: true } },
+  open: { grant: "g2", uploadId: "u1" },
+  sign: { headers: {}, url: `${bucket}/notes/a.txt?X-Amz-Signature=s3cret` },
+  start: {
+    complete: true,
+    files: [{ grant: "g1", key: "notes/a.txt", partSize: 5_242_880 }],
+  },
+};
+
+const stepOf = (body: string) =>
+  steps.find((step) => body.includes(`"type":"${step}"`)) ?? "start";
+
+const route = (type: string, answer: Response) => {
+  vi.stubGlobal("fetch", (request: Request) =>
+    request.url.startsWith(app)
+      ? request.text().then((body) => {
+          const step = stepOf(body);
+
+          return step === type ? answer : Response.json(routeAnswers[step]);
+        })
+      : Promise.resolve(
+          new Response(null, { headers: { etag: '"e1"' }, status: 200 })
+        )
+  );
+};
+
+const unreadable = {
+  code: "server",
+  detail: `The s3Handler route ${app} answered with a body sendwich cannot read. Check that the endpoint option of s3Upload points at an s3Handler route from the same sendwich version.`,
+  message: "This file could not be uploaded.",
+  retryable: false,
+};
+
+const unrefused = (status: number) => ({
+  code: "server",
+  detail: `The s3Handler route ${app} answered ${status} without a sendwich refusal. Check that the endpoint option of s3Upload points at an s3Handler route.`,
+  message: "This file could not be uploaded.",
+  retryable: false,
+});
+
+const startWith = (file: Partial<(typeof routeAnswers.start.files)[number]>) =>
+  Response.json({
+    complete: true,
+    files: [{ grant: "g1", key: "notes/a.txt", partSize: 5_242_880, ...file }],
   });
+
+describe("s3Upload with a route that answers what s3Handler never sends", () => {
+  it.effect.each([
+    {
+      answer: Response.json({ files: "none" }),
+      reply: "files that are not a list",
+      type: "start",
+    },
+    {
+      answer: Response.json({ complete: true, files: [] }),
+      reply: "no files",
+      type: "start",
+    },
+    {
+      answer: Response.json({
+        files: [{ grant: "g1", key: "a", partSize: 1 }],
+      }),
+      reply: "no complete flag",
+      type: "start",
+    },
+    {
+      answer: startWith({ grant: "" }),
+      reply: "an empty grant",
+      type: "start",
+    },
+    {
+      answer: startWith({ key: "notes/../a.txt" }),
+      reply: "a key with a .. segment",
+      type: "start",
+    },
+    { answer: startWith({ key: "" }), reply: "an empty key", type: "start" },
+    {
+      answer: startWith({ partSize: 0 }),
+      reply: "a part size of 0",
+      type: "start",
+    },
+    {
+      answer: startWith({ partSize: 1.5 }),
+      reply: "a fractional part size",
+      type: "start",
+    },
+    {
+      answer: new Response("{", { status: 200 }),
+      reply: "a body that is not JSON",
+      type: "start",
+    },
+    {
+      answer: Response.json({ url: "/notes/a.txt" }),
+      reply: "a relative url",
+      type: "sign",
+    },
+    {
+      answer: Response.json({
+        headers: { "x-count": 1 },
+        url: `${bucket}/notes/a.txt`,
+      }),
+      reply: "a header that is not a string",
+      type: "sign",
+    },
+    {
+      answer: Response.json({ grant: "g2" }),
+      reply: "no uploadId",
+      type: "open",
+    },
+    {
+      answer: Response.json({ grant: "", uploadId: "u1" }),
+      reply: "an empty grant",
+      type: "open",
+    },
+    { answer: Response.json("stored"), reply: "a string", type: "complete" },
+  ])(
+    "fails the file as unreadable when the $type reply holds $reply",
+    ({ answer, type }) =>
+      Effect.gen(function* malformed() {
+        route(type, answer);
+
+        const { failed } = yield* run(
+          s3Upload({ endpoint: app, multipart: type === "open" }).upload,
+          [textFile("a.txt", "text/plain")]
+        );
+
+        expect(failed.map(({ error }) => error)).toStrictEqual([unreadable]);
+      })
+  );
+
+  it.effect(
+    "shows the route's refusal, and keeps only the refusal fields in the error data",
+    () =>
+      Effect.gen(function* refused() {
+        route(
+          "start",
+          Response.json(
+            {
+              code: "bad_input",
+              detail: "The caption is missing.",
+              internal: "stack trace",
+              issues: [
+                {
+                  file: "a.txt",
+                  message: "Add a caption.",
+                  path: ["caption"],
+                  rule: "required",
+                },
+              ],
+              message: "Add a caption to each photo.",
+            },
+            { status: 400 }
+          )
+        );
+
+        const { failed } = yield* run(s3Upload({ endpoint: app }).upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
+
+        expect(failed.map(({ error }) => error)).toStrictEqual([
+          {
+            code: "bad_input",
+            data: {
+              code: "bad_input",
+              detail: "The caption is missing.",
+              issues: [
+                { file: "a.txt", message: "Add a caption.", path: ["caption"] },
+              ],
+              message: "Add a caption to each photo.",
+            },
+            detail: "The caption is missing.",
+            message: "Add a caption to each photo.",
+            retryable: false,
+          },
+        ]);
+      })
+  );
+
+  it.effect.each([
+    {
+      body: { code: "teapot", detail: "d", message: "m" },
+      reply: "an unknown code",
+    },
+    { body: { code: "forbidden", detail: "d" }, reply: "no message" },
+    {
+      body: { code: "forbidden", detail: "d", issues: "all", message: "m" },
+      reply: "issues that are not a list",
+    },
+    {
+      body: {
+        code: "forbidden",
+        detail: "d",
+        issues: [{ file: null, message: "m", path: [true] }],
+        message: "m",
+      },
+      reply: "an issue path that holds a boolean",
+    },
+  ])("treats a 403 whose body holds $reply as no refusal", ({ body }) =>
+    Effect.gen(function* notRefusal() {
+      route("start", Response.json(body, { status: 403 }));
+
+      const { failed } = yield* run(s3Upload({ endpoint: app }).upload, [
+        textFile("a.txt", "text/plain"),
+      ]);
+
+      expect(failed.map(({ error }) => error)).toStrictEqual([unrefused(403)]);
+    })
+  );
 });

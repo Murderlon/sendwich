@@ -1,12 +1,19 @@
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
-import { acceptList, sizeBytes } from "#protocol";
+import type { Issue } from "#protocol/types";
 
+import {
+  accept,
+  count,
+  invalidOption,
+  optional,
+  size,
+  validOptions,
+} from "./checks.js";
 import { abandon, addedOf } from "./lifecycle.js";
-import { aborted, atLeastOne } from "./shared.js";
+import { aborted } from "./shared.js";
 import type { StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
 import type { Strategy } from "./strategy.js";
@@ -14,6 +21,7 @@ import type {
   BatchOptions,
   DroppedFile,
   Messages,
+  PreviewOption,
   Progress,
   UploaderFields,
   UploadHandle,
@@ -45,23 +53,59 @@ const readerOf = <Input>(
   return () => given as Input;
 };
 
-const decodeLimits = Schema.decodeUnknownResult(
-  Schema.Struct({
-    concurrency: Schema.optional(atLeastOne),
-    preview: Schema.optional(
-      Schema.Union([Schema.Boolean, Schema.Struct({ size: atLeastOne })])
-    ),
-    retry: Schema.optional(
-      Schema.Struct({ attempts: Schema.optional(atLeastOne) })
-    ),
-    source: Schema.optional(
-      Schema.Struct({
-        accept: Schema.optionalKey(acceptList),
-        maxSize: Schema.optionalKey(sizeBytes),
+type Source = NonNullable<UploaderFields<never, never, never>["source"]>;
+
+const retryCheck = (retry: { readonly attempts?: number }) =>
+  Predicate.isObject(retry)
+    ? Result.map(
+        optional(
+          retry.attempts,
+          count(
+            ["retry", "attempts"],
+            "Pass how many times to try each file, such as 3."
+          )
+        ),
+        (attempts) => ({ attempts })
+      )
+    : invalidOption(
+        ["retry"],
+        "is not an object",
+        "Pass { attempts }, such as { attempts: 3 }."
+      );
+
+const previewCheck = (
+  preview: PreviewOption
+): Result.Result<PreviewOption, Issue> => {
+  if (Predicate.isBoolean(preview)) {
+    return Result.succeed(preview);
+  }
+
+  return Predicate.isObject(preview)
+    ? Result.map(
+        count(
+          ["preview", "size"],
+          "Pass the longest side of each preview in pixels, such as 200."
+        )(preview.size),
+        (side) => ({ size: side })
+      )
+    : invalidOption(
+        ["preview"],
+        "is not a boolean or an object",
+        "Pass true to show a preview of each image, or { size } with its longest side in pixels, such as { size: 200 }."
+      );
+};
+
+const sourceCheck = (source: Source) =>
+  Predicate.isObject(source)
+    ? Result.all({
+        accept: optional(source.accept, accept(["source", "accept"])),
+        maxSize: optional(source.maxSize, size(["source", "maxSize"])),
       })
-    ),
-  })
-);
+    : invalidOption(
+        ["source"],
+        "is not an object",
+        'Pass { accept, maxSize } to limit the files a user picks before transform runs, such as { maxSize: "40MB" }.'
+      );
 
 const limits = (
   call: "upload" | "uploader",
@@ -71,13 +115,17 @@ const limits = (
     "concurrency" | "preview" | "retry" | "source"
   >
 ) => {
-  const { concurrency, preview, retry, source } = decodeLimits(given).pipe(
-    Result.getOrThrowWith(
-      (issue) =>
-        new TypeError(
-          `sendwich ${call} options are not valid: ${issue.message}`
-        )
-    )
+  const { concurrency, preview, retry, source } = validOptions(
+    call,
+    Result.all({
+      concurrency: optional(
+        given.concurrency,
+        count(["concurrency"], "Pass how many files upload at once, such as 3.")
+      ),
+      preview: optional(given.preview, previewCheck),
+      retry: optional(given.retry, retryCheck),
+      source: optional(given.source, sourceCheck),
+    })
   );
 
   return {

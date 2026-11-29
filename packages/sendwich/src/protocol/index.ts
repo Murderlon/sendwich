@@ -1,13 +1,8 @@
 export {
-  completeResponse,
   keyClash,
   labelOf,
   objectKey,
-  openResponse,
   pathInFolder,
-  refusalBody,
-  signResponse,
-  startResponse,
   wellFormed,
 } from "./endpoint.js";
 
