@@ -33,14 +33,14 @@ scripts/oxlint-plugin-patterns.ts takes its Effect lifetime guidance from
 effect-cloudflare-foldkit-template
 (https://github.com/just-be-dev/effect-cloudflare-foldkit-template) at 04851db.
 
-packages/puppy/src/server/standard-schema.ts copies the Standard Schema V1
+packages/sendwich/src/server/standard-schema.ts copies the Standard Schema V1
 types from @standard-schema/spec 1.1.0
 (https://github.com/standard-schema/standard-schema), MIT License,
 Copyright (c) 2024 Colin McDonnell.
 
 tools/oxlint/anti-slop/ carries its own LICENSE.
 
-packages/puppy/src/protocol/sigv4.ts and packages/puppy/test/s3/ adapt the
+packages/sendwich/src/protocol/sigv4.ts and packages/sendwich/test/s3/ adapt the
 SigV4 signer, URI escaping, cryptographic helpers, and MinIO test setup from
 @uppy/aws-s3 (https://github.com/transloadit/uppy), MIT License,
 Copyright (c) 2018 Transloadit. The signer originated in s3mini

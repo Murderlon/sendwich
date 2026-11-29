@@ -23,7 +23,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Murderlon/puppy.git",
-    "directory": "packages/puppy"
+    "directory": "packages/sendwich"
   },
   "files": [
     "dist"

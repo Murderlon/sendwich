@@ -28,202 +28,202 @@ interface Fixture {
 
 const fixtures: readonly Fixture[] = [
   {
-    file: "packages/puppy/src/client/global-this.ts",
+    file: "packages/sendwich/src/client/global-this.ts",
     findings: [["browser-globals", 1]],
     source: "export const page = globalThis.location;\n",
   },
   {
-    file: "packages/puppy/src/client/types-only.ts",
+    file: "packages/sendwich/src/client/types-only.ts",
     findings: [],
     source: "export type Target = HTMLElement;\n",
   },
   {
-    file: "packages/puppy/src/client/shadowed.ts",
+    file: "packages/sendwich/src/client/shadowed.ts",
     findings: [],
     source:
       "const document = { title: 1 };\nexport const title = document.title;\n",
   },
   {
-    file: "packages/puppy/src/dom/image-import.ts",
+    file: "packages/sendwich/src/dom/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { resizeImage } from "sendwich/image";\nexport { resizeImage };\n',
   },
   {
-    file: "packages/puppy/src/client/react-import.ts",
+    file: "packages/sendwich/src/client/react-import.ts",
     findings: [["zone-imports", 1]],
     source: 'import { x } from "react";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/client/image-import.ts",
+    file: "packages/sendwich/src/client/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { resizeImage } from "sendwich/image";\nexport { resizeImage };\n',
   },
   {
-    file: "packages/puppy/src/client/self-import.ts",
+    file: "packages/sendwich/src/client/self-import.ts",
     findings: [["zone-imports", 1]],
     source: 'import { x } from "sendwich/client";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/client/unknown-entry.ts",
+    file: "packages/sendwich/src/client/unknown-entry.ts",
     findings: [["zone-imports", 1]],
     source: 'import { x } from "sendwich/internal";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/client/module-scope.ts",
+    file: "packages/sendwich/src/client/module-scope.ts",
     findings: [["browser-globals", 1]],
     source: "export const title = document.title;\n",
   },
   {
-    file: "packages/puppy/src/client/in-function.ts",
+    file: "packages/sendwich/src/client/in-function.ts",
     findings: [],
     source: "export const title = () => document.title;\n",
   },
   {
-    file: "packages/puppy/src/client/ssr-guard.ts",
+    file: "packages/sendwich/src/client/ssr-guard.ts",
     findings: [],
     source: 'export const browser = typeof window !== "undefined";\n',
   },
   {
-    file: "packages/puppy/src/client/same-entry.ts",
+    file: "packages/sendwich/src/client/same-entry.ts",
     findings: [],
     source: 'import { x } from "./module-scope.ts";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/image/type-import.ts",
+    file: "packages/sendwich/src/image/type-import.ts",
     findings: [],
     source:
       'import type { Uploader } from "sendwich/client";\nexport type { Uploader };\n',
   },
   {
-    file: "packages/puppy/src/image/inline-type-import.ts",
+    file: "packages/sendwich/src/image/inline-type-import.ts",
     findings: [],
     source:
       'import { type Uploader } from "sendwich/client";\nexport type { Uploader };\n',
   },
   {
-    file: "packages/puppy/src/image/value-import.ts",
+    file: "packages/sendwich/src/image/value-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { httpUpload } from "sendwich/client";\nexport { httpUpload };\n',
   },
   {
-    file: "packages/puppy/src/image/value-reexport.ts",
+    file: "packages/sendwich/src/image/value-reexport.ts",
     findings: [["zone-imports", 1]],
     source: 'export * from "sendwich/client";\n',
   },
   {
-    file: "packages/puppy/src/image/type-reexport.ts",
+    file: "packages/sendwich/src/image/type-reexport.ts",
     findings: [],
     source: 'export type * from "sendwich/client";\n',
   },
   {
-    file: "packages/puppy/src/image/dynamic-import.ts",
+    file: "packages/sendwich/src/image/dynamic-import.ts",
     findings: [["zone-imports", 1]],
     source: 'export const load = () => import("sendwich/client");\n',
   },
   {
-    file: "packages/puppy/src/dom/relative-escape.ts",
+    file: "packages/sendwich/src/dom/relative-escape.ts",
     findings: [["zone-imports", 1]],
     source: 'import { x } from "../client/internal.ts";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/dom/public-client.ts",
+    file: "packages/sendwich/src/dom/public-client.ts",
     findings: [],
     source:
       'import { httpUpload } from "sendwich/client";\nexport { httpUpload };\n',
   },
   {
-    file: "packages/puppy/src/dom/document.ts",
+    file: "packages/sendwich/src/dom/document.ts",
     findings: [],
     source: "export const body = document.body;\n",
   },
   {
-    file: "packages/puppy/src/utils.ts",
+    file: "packages/sendwich/src/utils.ts",
     findings: [["known-zone", 1]],
     source: "export const x = 1;\n",
   },
   {
-    file: "packages/puppy/src/client/protocol-import.ts",
+    file: "packages/sendwich/src/client/protocol-import.ts",
     findings: [],
     source: 'import { x } from "#protocol";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/dom/protocol-import.ts",
+    file: "packages/sendwich/src/dom/protocol-import.ts",
     findings: [["zone-imports", 1]],
     source: 'import { x } from "#protocol";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/client/protocol-types-import.ts",
+    file: "packages/sendwich/src/client/protocol-types-import.ts",
     findings: [],
     source:
       'import type { Size } from "#protocol/types";\nexport type { Size };\n',
   },
   {
-    file: "packages/puppy/src/dom/protocol-types-import.ts",
+    file: "packages/sendwich/src/dom/protocol-types-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import type { Size } from "#protocol/types";\nexport type { Size };\n',
   },
   {
-    file: "packages/puppy/src/server/protocol-unknown-subpath.ts",
+    file: "packages/sendwich/src/server/protocol-unknown-subpath.ts",
     findings: [["zone-imports", 1]],
     source:
       'import type { Size } from "#protocol/internal";\nexport type { Size };\n',
   },
   {
-    file: "packages/puppy/src/protocol/client-import.ts",
+    file: "packages/sendwich/src/protocol/client-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { httpUpload } from "sendwich/client";\nexport { httpUpload };\n',
   },
   {
-    file: "packages/puppy/src/server/protocol-import.ts",
+    file: "packages/sendwich/src/server/protocol-import.ts",
     findings: [],
     source: 'import { x } from "#protocol";\nexport { x };\n',
   },
   {
-    file: "packages/puppy/src/server/client-import.ts",
+    file: "packages/sendwich/src/server/client-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { s3Upload } from "sendwich/client";\nexport { s3Upload };\n',
   },
   {
-    file: "packages/puppy/src/server/window.ts",
+    file: "packages/sendwich/src/server/window.ts",
     findings: [["browser-globals", 1]],
     source: "export const href = () => window.location.href;\n",
   },
   {
-    file: "packages/puppy/src/client/server-import.ts",
+    file: "packages/sendwich/src/client/server-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { s3Handler } from "sendwich/server";\nexport { s3Handler };\n',
   },
   {
-    file: "packages/puppy/src/protocol/in-function.ts",
+    file: "packages/sendwich/src/protocol/in-function.ts",
     findings: [["browser-globals", 1]],
     source: "export const title = () => document.title;\n",
   },
   {
-    file: "packages/puppy/src/react/react-ok.ts",
+    file: "packages/sendwich/src/react/react-ok.ts",
     findings: [],
     source:
       'import { useSyncExternalStore } from "react";\nimport { httpUpload } from "sendwich/client";\nexport { httpUpload, useSyncExternalStore };\n',
   },
   {
-    file: "packages/puppy/src/react/image-import.ts",
+    file: "packages/sendwich/src/react/image-import.ts",
     findings: [["zone-imports", 1]],
     source:
       'import { resizeImage } from "sendwich/image";\nexport { resizeImage };\n',
   },
   {
-    file: "packages/puppy/src/react/vue-import.ts",
+    file: "packages/sendwich/src/react/vue-import.ts",
     findings: [["zone-imports", 1]],
     source: 'import { ref } from "vue";\nexport { ref };\n',
   },
   {
-    file: "packages/puppy/test/anything.test.ts",
+    file: "packages/sendwich/test/anything.test.ts",
     findings: [],
     source:
       'import { x } from "sendwich/image";\nimport { y } from "../src/client/module-scope.ts";\nexport { x, y };\n',

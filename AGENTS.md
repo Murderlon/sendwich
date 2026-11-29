@@ -19,7 +19,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Zone table
 
-`sendwich/<entry>`, each framework binding included, lives in `packages/puppy/src/<entry>/`, whose `index.ts` is its public surface. `puppy-boundaries` enforces the imports.
+`sendwich/<entry>`, each framework binding included, lives in `packages/sendwich/src/<entry>/`, whose `index.ts` is its public surface. `puppy-boundaries` enforces the imports.
 
 | Entry | Job | May import |
 | --- | --- | --- |

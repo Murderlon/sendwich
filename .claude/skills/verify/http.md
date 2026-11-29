@@ -1,9 +1,9 @@
 # HTTP lane
 
-Run Setup in SKILL.md first. The live harness `packages/puppy/test/live/server.ts` stands in for the app's backend. Read it for the routes, the flags and the log line formats. `POST /api/plain` answers 201 with `{ id, parts }`. `?status=<n>` makes it answer `n` instead, and `--drop-posts <n>` destroys the socket of the first `n` POSTs. A dropped POST logs only a `fault dropped POST` line, with no `request` line.
+Run Setup in SKILL.md first. The live harness `packages/sendwich/test/live/server.ts` stands in for the app's backend. Read it for the routes, the flags and the log line formats. `POST /api/plain` answers 201 with `{ id, parts }`. `?status=<n>` makes it answer `n` instead, and `--drop-posts <n>` destroys the socket of the first `n` POSTs. A dropped POST logs only a `fault dropped POST` line, with no `request` line.
 
 ```sh
-URL=$("$V/start.sh" "$S" harness "ready on" node "$R/packages/puppy/test/live/server.ts")
+URL=$("$V/start.sh" "$S" harness "ready on" node "$R/packages/sendwich/test/live/server.ts")
 "$V/consumer.sh" "$S"
 cd "$S/consumer" && F="$S/files"
 ```
@@ -40,6 +40,6 @@ The `--cancel-ms` and `--destroy-ms` runs prove something only when the 64 MiB `
 To prove a network failure is retried, start a second harness and pass `--retry 3`:
 
 ```sh
-FAULT=$("$V/start.sh" "$S" fault "ready on" node "$R/packages/puppy/test/live/server.ts" --drop-posts 2)
+FAULT=$("$V/start.sh" "$S" fault "ready on" node "$R/packages/sendwich/test/live/server.ts" --drop-posts 2)
 node uploader.mts --url "$FAULT/api/plain" --retry 3 "$F/a.png"                 # complete; fault.log: 2 dropped, 1 plain POST
 ```

@@ -27,7 +27,7 @@ interface Zone {
   readonly frameworks: readonly string[];
 }
 
-const puppySource = "packages/puppy/src";
+const puppySource = "packages/sendwich/src";
 
 const zones: readonly Zone[] = [
   {
@@ -498,11 +498,11 @@ const knownZone = defineRule({
   meta: {
     docs: {
       description:
-        "Every file under packages/puppy/src belongs to exactly one entry directory.",
+        "Every file under packages/sendwich/src belongs to exactly one entry directory.",
     },
     messages: {
       unzoned:
-        "This file belongs to no sendwich entry. Move it into one entry directory under packages/puppy/src ({{entries}}), beside the one entry that uses it.",
+        "This file belongs to no sendwich entry. Move it into one entry directory under packages/sendwich/src ({{entries}}), beside the one entry that uses it.",
     },
     type: "problem",
   },
