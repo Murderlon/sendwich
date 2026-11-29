@@ -241,6 +241,17 @@ const fixtures: readonly Fixture[] = [
       'import { Schema } from "effect";\nexport const json = Schema.Json;\n',
   },
   {
+    file: "packages/sendwich/src/client/schema-barrel-namespace.ts",
+    findings: [["zone-imports", 1]],
+    source:
+      'import * as EffectLib from "effect";\nexport const json = EffectLib.Schema.Json;\n',
+  },
+  {
+    file: "packages/sendwich/src/vue/schema-barrel-reexport.ts",
+    findings: [["zone-imports", 1]],
+    source: 'export * from "effect";\n',
+  },
+  {
     file: "packages/sendwich/src/client/schema-inline-type.ts",
     findings: [["zone-imports", 1]],
     source: 'export type Json = import("effect/Schema").Json;\n',

@@ -202,7 +202,7 @@ const namesSchema = (
     }
 
     return (
-      specifier.type === "ImportSpecifier" &&
+      specifier.type !== "ImportSpecifier" ||
       isSchemaName(exportedName(specifier.imported))
     );
   });
@@ -336,7 +336,7 @@ const zoneImports = defineRule({
 
     return {
       ExportAllDeclaration(node) {
-        check(node, node.source, node.exportKind === "type");
+        check(node, node.source, node.exportKind === "type", true);
       },
       ExportNamedDeclaration(node) {
         if (node.source !== null) {
