@@ -475,7 +475,7 @@ The route signs each file's exact size and type, and stores types that run scrip
 
 ## Compared to uploadthing and Uppy
 
-Checked against uploadthing `main` and Uppy 6 in November 2026.
+Checked against uploadthing `main` and Uppy 6.
 
 ### uploadthing
 
@@ -498,22 +498,23 @@ Checked against uploadthing `main` and Uppy 6 in November 2026.
 
 **Pick sendwich** if you build your own UI and want these:
 
-- **One package.** `npm install sendwich` and import what you need. Uppy splits into 40-odd `@uppy/*` packages to pick and keep in step.
+- **One package.** `npm install sendwich` and import what you need. Uppy splits into about 40 `@uppy/*` packages to pick and keep in step.
 - **Types from your server.** `s3Upload<typeof route>` reads the result, input and meta types from the route. In Uppy you write the response type by hand and hope it matches.
 - **The server side is included.** `s3Handler` authorizes each batch, signs the exact size and type, checks the stored object before `onUploaded`, and gives you `verify` for forms. Uppy leaves that to your app, or to Companion, a separate Node server.
 - **The same rules on both sides.** Share one `accept`/`maxSize`/`maxFiles` object between browser and route. Uppy's restrictions run in the browser only.
-- **No duplicate records.** `httpUpload` does not retry until you opt in, and gives each file a stable `idempotencyKey` to send from `headers`. Uppy's `xhr-upload` retries a `POST` 3 times with no idempotency key, so a flaky network can create two records.
-- **Separate messages for users and developers.** `error.message` is for the user and `error.detail` is for you. Uppy joins both into the one `file.error` string.
-- **Full state in every framework.** `useUploader` returns reactive files and status in React, Vue and Svelte. Uppy's state and event hooks are React only.
+- **No duplicate records.** `httpUpload` does not retry until you opt in, and gives each file a stable `idempotencyKey` to send from `headers`. Uppy's `xhr-upload` retries every failed `POST` 3 times, a 400 included, with no idempotency key, so a flaky network can create two records.
+- **Errors you can branch on.** Every failure has a `code` from one fixed list, a `message` for the user and a `detail` for you. A failed Uppy file holds one `error` string that joins both, with no code to `switch` on.
+- **Full state in every framework.** `useUploader` returns reactive files and status in React, Vue and Svelte. Uppy's file state and event hooks are React only; Vue and Svelte get overall status and progress.
 
 **How sendwich is built differently from Uppy:**
 
-- **One state machine instead of plugins and events.** Every upload rule lives in one store in `sendwich/client`. The React, Vue and Svelte hooks only subscribe to it, so they behave the same. In Uppy, the core and each uploader plugin share state through dozens of events on one emitter, and each plugin handles cancel and remove in its own way. Some setups, such as `xhr-upload` with `bundle`, cannot cancel a single file at all.
-- **Each file's status is a union, not a set of flags.** A file is in exactly one `status`, and TypeScript narrows on it: only `complete` has `result`, only `failed` has `error`. An Uppy file carries `isPaused`, `error`, `progress.uploadComplete` and `progress.uploadStarted` side by side, so the types allow a file that is paused and complete at once.
-- **The state decides what runs.** Every action is a pure step from one state to the next. The store compares the work each state needs, starts what is new and stops what is gone. Each piece of work runs as an [Effect](https://effect.website) fiber, so canceling, removing or unmounting interrupts it, which aborts its requests, its transform and the signal passed to your hooks. Nothing is left running in the background. Uppy plugins listen for remove and cancel events and abort their own requests.
-- **Everything from outside is checked.** Options, server answers, `sign` results and what your callbacks return are parsed with a schema. A wrong shape fails the file with a `detail` that names the problem. Uppy passes what `signRequest` returns straight into the request.
-- **Errors are values with codes.** Every failure is a tagged error from one fixed list of codes, so you can `switch` on `error.code`. Uppy errors are `Error` objects and strings.
-- **Tested with random user sessions.** The uploader and the S3 upload have model tests: [fast-check](https://fast-check.dev) generates thousands of random sequences of add, upload, pause, resume, cancel, retry and remove, and checks the store against a simple model after every step. Uppy's tests are written case by case.
+Uppy's plugins and events are what let it offer so many sources and UIs. The cost is that each uploader plugin handles cancel, pause, retry and remove itself. sendwich has no plugin system: you extend it through typed options such as `transform`, `onBeforeAdd` and `sign`.
+
+- **Cancel works the same in every setup.** One store in `sendwich/client` holds every upload rule, and the React, Vue and Svelte hooks only subscribe to it. In Uppy, each uploader plugin listens on the core's emitter, which has more than 30 events, and handles cancel and remove in its own way. `xhr-upload` with `bundle` cannot cancel a single file at all.
+- **A file is never in two states at once.** A file is in exactly one `status`, and TypeScript narrows on it: only `complete` has `result`, only `failed` has `error`. An Uppy file carries `isPaused`, `error`, `progress.uploadComplete` and `progress.complete` side by side, so the types allow a file that is paused and complete at once.
+- **Stopping a file stops its work.** Every action is a pure step from one state to the next. The store compares the work each state needs, starts what is new and stops what is gone. Each piece of work runs as an [Effect](https://effect.website) fiber, so canceling, removing or unmounting interrupts it, which aborts its requests, its transform and the signal passed to your hooks. Uppy plugins listen for remove and cancel events and abort their own requests.
+- **A wrong value tells you how to fix it.** Options, server answers, `sign` results and what your callbacks return are parsed with a schema. A wrong shape fails the file with a `detail` that names the problem. Uppy passes what `signRequest` returns straight into the request.
+- **Tested with sessions nobody wrote by hand.** The uploader and the S3 upload have model tests: [fast-check](https://fast-check.dev) generates 5,000 random sequences of add, upload, pause, resume, cancel, retry and remove, and checks the store against a simple model after every step. The S3 test also fails if a part S3 acknowledged is sent again, or if a removed file leaves a multipart upload open. Uppy's tests are written case by case.
 
 ## Contribute
 
