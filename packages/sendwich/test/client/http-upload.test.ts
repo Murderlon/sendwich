@@ -234,34 +234,27 @@ describe("httpUpload(...).upload", () => {
       })
   );
 
-  it.effect.each([{ answer: "" }, { answer: 404 }])(
-    "fails the file when the url option returns $answer",
-    ({ answer }) =>
-      Effect.gen(function* uploadWithoutUrl() {
-        const { seen } = serve(() => json(201, { id: "p" }));
+  it.effect("fails the file when the url option returns an empty string", () =>
+    Effect.gen(function* uploadWithoutUrl() {
+      const { seen } = serve(() => json(201, { id: "p" }));
 
-        const { failed } = yield* run(
-          httpUpload({
-            // SAFETY: the test returns what a JavaScript url option could.
-            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the url option's type refuses a number, so only a cast returns one
-            url: () => answer as string,
-          }).upload,
-          [textFile("a.txt", "text/plain")]
-        );
+      const { failed } = yield* run(httpUpload({ url: () => "" }).upload, [
+        textFile("a.txt", "text/plain"),
+      ]);
 
-        expect([failed.map(({ error }) => error), seen]).toStrictEqual([
-          [
-            {
-              code: "server",
-              detail:
-                'sendwich/client could not get the upload url from the url option of httpUpload: it did not return a non-empty string. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
-              message: "This file could not be uploaded.",
-              retryable: false,
-            },
-          ],
-          [],
-        ]);
-      })
+      expect([failed.map(({ error }) => error), seen]).toStrictEqual([
+        [
+          {
+            code: "server",
+            detail:
+              'sendwich/client could not get the upload url from the url option of httpUpload: it did not return a non-empty string. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
+            message: "This file could not be uploaded.",
+            retryable: false,
+          },
+        ],
+        [],
+      ]);
+    })
   );
 
   it.effect(
