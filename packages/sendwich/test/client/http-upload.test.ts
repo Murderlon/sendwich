@@ -258,6 +258,36 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
+    "resolves with a reply nested 5,000 arrays deep as the parsed result",
+    () =>
+      Effect.gen(function* uploadDeepReply() {
+        const depth = 5000;
+
+        serve(
+          () =>
+            new Response(`${"[".repeat(depth)}1${"]".repeat(depth)}`, {
+              headers: { "content-type": "application/json" },
+              status: 201,
+            })
+        );
+
+        const { completed } = yield* run(httpUpload({ url: endpoint }).upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
+
+        let levels = 0;
+        let node: unknown = completed[0]?.result;
+
+        while (Array.isArray(node)) {
+          levels += 1;
+          node = node.at(0);
+        }
+
+        expect([levels, node]).toStrictEqual([depth, 1]);
+      })
+  );
+
+  it.effect(
     "passes each file's relativePath to fields and headers, and null for a file added without a folder",
     () =>
       Effect.gen(function* uploadWithPaths() {
@@ -814,6 +844,10 @@ describe("httpUpload options", () => {
     ],
     [
       { accept: ["image/*", 4], url: endpoint },
+      'sendwich httpUpload options are not valid: accept is not a list of strings. Pass MIME types, type/* wildcards and file extensions, such as ["image/*", ".pdf"].\n  at ["accept"]',
+    ],
+    [
+      { accept: Object.assign(["image/*"], { 2: ".pdf" }), url: endpoint },
       'sendwich httpUpload options are not valid: accept is not a list of strings. Pass MIME types, type/* wildcards and file extensions, such as ["image/*", ".pdf"].\n  at ["accept"]',
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {

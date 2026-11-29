@@ -46,13 +46,31 @@ export const isStringRecord = (
 ): value is Readonly<Record<string, string>> =>
   Predicate.isObject(value) && Object.values(value).every(Predicate.isString);
 
-export const isJson = (value: unknown): value is Json =>
+const isJsonLeaf = (
+  value: unknown
+): value is boolean | number | string | null =>
   value === null ||
   Predicate.isString(value) ||
   Predicate.isBoolean(value) ||
-  (Predicate.isNumber(value) && Number.isFinite(value)) ||
-  (Arr.isArray(value) && value.every(isJson)) ||
-  (Predicate.isObject(value) && Object.values(value).every(isJson));
+  (Predicate.isNumber(value) && Number.isFinite(value));
+
+export const isJson = (value: unknown): value is Json => {
+  const pending = [value];
+
+  while (pending.length > 0) {
+    const next = pending.pop();
+
+    if (Arr.isArray(next) || Predicate.isObject(next)) {
+      for (const child of Object.values(next)) {
+        pending.push(child);
+      }
+    } else if (!isJsonLeaf(next)) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 export const jsonOf = (text: string): Option.Option<Json> =>
   Option.filter(
@@ -106,7 +124,7 @@ export const oneOf =
 export const accept =
   (path: Path) =>
   (value: readonly string[]): Checked<readonly string[]> =>
-    Arr.isArray(value) && value.every(Predicate.isString)
+    Arr.isArray(value) && [...value].every(Predicate.isString)
       ? Result.mapError(acceptList(value), within(path))
       : invalidOption(
           path,

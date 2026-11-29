@@ -2387,6 +2387,8 @@ describe("a saved file added to an uploader", () => {
             { ...savedFile("photo-1"), relativePath: "trip/photo-1.jpg" },
             { ...savedFile("photo-2"), relativePath: "/home/photo-2.jpg" },
             { ...savedFile("photo-3"), relativePath: "trip/../photo-3.jpg" },
+            // @ts-expect-error -- a JavaScript caller can restore a saved file whose relativePath is not a string, which the types reject.
+            { ...savedFile("photo-4"), relativePath: 4 },
           ],
         });
 
@@ -2409,6 +2411,7 @@ describe("a saved file added to an uploader", () => {
             ["photo-1.jpg", "trip/photo-1.jpg"],
             ["photo-2.jpg", null],
             ["photo-3.jpg", null],
+            ["photo-4.jpg", null],
           ],
           [
             ["a.png", null],

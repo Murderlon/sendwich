@@ -163,7 +163,8 @@ export const defaultMessages: Messages = {
     `${file.name} is not an accepted type. Accepted types: ${accept.join(", ")}.`,
 };
 
-const pathOf = (path: string) => Result.getOrNull(pathInFolder(path));
+const pathOf = (path: string) =>
+  Predicate.isString(path) ? Result.getOrNull(pathInFolder(path)) : null;
 
 export const addedOf = <Done, Meta>(
   entry: File | DroppedFile | SavedFile<Done, Meta>
