@@ -5,12 +5,6 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type {
-  CompleteRequest,
-  OpenRequest,
-  RefusalBody,
-  SignRequest,
-} from "#protocol";
 import {
   completeResponse,
   labelOf,
@@ -19,6 +13,12 @@ import {
   signResponse,
   startResponse,
 } from "#protocol";
+import type {
+  CompleteRequest,
+  OpenRequest,
+  RefusalBody,
+  SignRequest,
+} from "#protocol/types";
 
 import type { UploadFailure } from "./failure.js";
 import { failure, messageOf, serverFailure } from "./failure.js";

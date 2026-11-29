@@ -7,13 +7,13 @@ import type { S3Object, S3Route, UploadHandle } from "sendwich/client";
 import { s3Upload } from "sendwich/client";
 import { vi } from "vitest";
 
-import type { RefusalBody, SignRequest } from "../../src/protocol/endpoint.js";
+import type { RefusalBody, SignRequest } from "../../src/protocol/types.js";
 import {
   completeRequest,
   openRequest,
   signRequest,
   startRequest,
-} from "../../src/protocol/endpoint.js";
+} from "../../src/server/schemas.js";
 import {
   advance,
   fakeTime,

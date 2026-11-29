@@ -1,28 +1,14 @@
 export {
-  completeRequest,
   completeResponse,
   keyClash,
   labelOf,
   objectKey,
-  openRequest,
   openResponse,
   pathInFolder,
   refusalBody,
-  requestType,
-  signRequest,
   signResponse,
-  startRequest,
   startResponse,
-} from "./endpoint.js";
-
-export type {
-  CompleteRequest,
-  EndpointRequest,
-  OpenRequest,
-  RefusalBody,
-  RefusalIssue,
-  SignRequest,
-  StartRequest,
+  wellFormed,
 } from "./endpoint.js";
 
 export {

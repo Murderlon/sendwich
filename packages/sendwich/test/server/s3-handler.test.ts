@@ -12,15 +12,15 @@ import type {
 import { s3Handler, UploadRefusedError } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
-import type {
-  EndpointRequest,
-  StartRequest,
-} from "../../src/protocol/endpoint.js";
 import {
   openResponse,
   signResponse,
   startResponse,
 } from "../../src/protocol/endpoint.js";
+import type {
+  EndpointRequest,
+  StartRequest,
+} from "../../src/protocol/types.js";
 import { advance, fakeTime } from "../client/fixtures.js";
 
 type Claim = StartRequest["files"][number];
