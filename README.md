@@ -173,8 +173,6 @@ TypeScript narrows on it: only `complete` has `result`, only `failed` has `error
 
 **Grant.** For S3, the route gives each file a signed grant that lasts 24 hours. The grant fixes the file's key, owner, size and type. Every later request for that file carries it, and the route signs nothing outside it. Without `onUploaded`, the grant is the `token` you pass to `verify`.
 
-The full behavior of every option is in the [reference](docs/reference.md).
-
 ## Examples
 
 The examples skip imports you can guess and code that is yours, like `db` or `currentUser()`.
@@ -406,7 +404,7 @@ const videos = s3Upload({
 });
 ```
 
-Or sign in the browser from short-lived STS credentials with `signWithCredentials`. See the [reference](docs/reference.md#sign-in-the-browser).
+Or sign in the browser from short-lived STS credentials with `signWithCredentials`.
 
 ### Keep uploads running across pages
 
@@ -473,7 +471,7 @@ httpUpload({
 - **Retry `httpUpload` only if your API deduplicates.** It makes 1 attempt by default, because a repeated `POST` can create a second record. Send `idempotencyKey` from `headers`, then set `retry: { attempts: 3 }`.
 - **Clean up orphans.** A file uploaded and never saved stays in the bucket. Delete objects your records do not know about once they are older than a day, so a form the user has not submitted yet keeps its files.
 
-The route signs each file's exact size and type, and stores types that run script in a browser, such as HTML and SVG, as downloads unless `accept` names them. The [reference](docs/reference.md#what-the-route-enforces) explains what the route enforces, the bucket's CORS rules and the IAM permissions it needs.
+The route signs each file's exact size and type, and stores types that run script in a browser, such as HTML and SVG, as downloads unless `accept` names them.
 
 ## Compared to uploadthing and Uppy
 
