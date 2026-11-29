@@ -4,6 +4,8 @@
 
 **File uploads that hold up in production, into storage you own.**
 
+> **A note from the author:** Hi, I'm Merlijn. I spent four years working on Uppy and tus, the resumable upload protocol. sendwich stacks what I learned there with the best ideas from libraries that pushed upload DX forward, like uploadthing. A sandwich of ideas, if you will: mine and theirs.
+
 Drag, drop, paste or pick. sendwich gives you previews, image resizing, progress, retries, pause and resume, and sends every file straight to your own API or your own S3 bucket. No hosted service, no webhook, no per-gigabyte bill. Headless hooks for React, Vue and Svelte, typed all the way from your server route to the `<img src>` in your component.
 
 ## Contents
