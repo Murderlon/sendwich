@@ -1,4 +1,6 @@
-# sendwich 🥪
+<h1 align="center">
+  <img src="docs/logo.webp" alt="sendwich" width="500">
+</h1>
 
 **File uploads that hold up in production, into storage you own.**
 
