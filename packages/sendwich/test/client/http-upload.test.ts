@@ -802,11 +802,11 @@ describe("httpUpload options", () => {
     ],
     [
       { timeout: 1.5, url: endpoint },
-      'sendwich httpUpload options are not valid: timeout is not a whole number from 1. Pass the milliseconds a request may go without progress before it fails, such as 30000.\n  at ["timeout"]',
+      'sendwich httpUpload options are not valid: timeout is not a whole number of 1 or more. Pass the milliseconds a request may go without progress before it fails, such as 30000.\n  at ["timeout"]',
     ],
     [
       { maxFiles: 0, url: endpoint },
-      'sendwich httpUpload options are not valid: maxFiles is not a whole number from 1. Pass the most files one upload takes, such as 10.\n  at ["maxFiles"]',
+      'sendwich httpUpload options are not valid: maxFiles is not a whole number of 1 or more. Pass the most files one upload takes, such as 10.\n  at ["maxFiles"]',
     ],
     [
       { accept: "image/*", url: endpoint },

@@ -71,7 +71,7 @@ export const count =
   (value: number): Checked<number> =>
     Predicate.isNumber(value) && Number.isSafeInteger(value) && value >= 1
       ? Result.succeed(value)
-      : invalidOption(path, "is not a whole number from 1", fix);
+      : invalidOption(path, "is not a whole number of 1 or more", fix);
 
 export const hook =
   (path: Path, fix: string) =>

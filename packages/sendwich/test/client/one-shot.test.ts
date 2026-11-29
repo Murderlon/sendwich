@@ -381,7 +381,7 @@ describe("httpUpload(...).upload", () => {
   );
 
   it.effect(
-    "rejects with a TypeError naming the option when concurrency or retry.attempts is not a whole number from 1, before any request",
+    "rejects with a TypeError naming the option when concurrency or retry.attempts is not a whole number of 1 or more, before any request",
     () =>
       Effect.gen(function* uploadInvalid() {
         const backend = receiver();
@@ -401,8 +401,8 @@ describe("httpUpload(...).upload", () => {
         });
 
         expect([concurrency, attempts]).toStrictEqual([
-          'sendwich upload options are not valid: concurrency is not a whole number from 1. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
-          'sendwich upload options are not valid: retry.attempts is not a whole number from 1. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
+          'sendwich upload options are not valid: concurrency is not a whole number of 1 or more. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
+          'sendwich upload options are not valid: retry.attempts is not a whole number of 1 or more. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
         ]);
         expect(backend.sent).toStrictEqual([]);
       })

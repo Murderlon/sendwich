@@ -699,11 +699,11 @@ describe("s3Upload options", () => {
     ],
     [
       { maxFiles: 0, sign: presigned },
-      'sendwich s3Upload options are not valid: maxFiles is not a whole number from 1. Pass the most files one upload takes, such as 10.\n  at ["maxFiles"]',
+      'sendwich s3Upload options are not valid: maxFiles is not a whole number of 1 or more. Pass the most files one upload takes, such as 10.\n  at ["maxFiles"]',
     ],
     [
       { sign: presigned, timeout: -1 },
-      'sendwich s3Upload options are not valid: timeout is not a whole number from 1. Pass the milliseconds a request may go without progress before it fails, such as 30000.\n  at ["timeout"]',
+      'sendwich s3Upload options are not valid: timeout is not a whole number of 1 or more. Pass the milliseconds a request may go without progress before it fails, such as 30000.\n  at ["timeout"]',
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.

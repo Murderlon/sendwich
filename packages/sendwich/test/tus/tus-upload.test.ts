@@ -646,7 +646,7 @@ describe("tusUpload options", () => {
     ],
     [
       { chunkSize: 0, endpoint: "https://tus.example.com/files/" },
-      'sendwich tusUpload options are not valid: chunkSize is not a whole number from 1. Pass the bytes each PATCH request sends, such as 5000000.\n  at ["chunkSize"]',
+      'sendwich tusUpload options are not valid: chunkSize is not a whole number of 1 or more. Pass the bytes each PATCH request sends, such as 5000000.\n  at ["chunkSize"]',
     ],
     [
       {

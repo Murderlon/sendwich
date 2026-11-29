@@ -2745,7 +2745,7 @@ describe("httpUpload(...).uploader options", () => {
   it.each([
     [
       { concurrency: 0 },
-      'sendwich uploader options are not valid: concurrency is not a whole number from 1. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
+      'sendwich uploader options are not valid: concurrency is not a whole number of 1 or more. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
     ],
     [
       { preview: "yes" },
@@ -2753,7 +2753,7 @@ describe("httpUpload(...).uploader options", () => {
     ],
     [
       { preview: { size: 0 } },
-      'sendwich uploader options are not valid: preview.size is not a whole number from 1. Pass the longest side of each preview in pixels, such as 200.\n  at ["preview"]["size"]',
+      'sendwich uploader options are not valid: preview.size is not a whole number of 1 or more. Pass the longest side of each preview in pixels, such as 200.\n  at ["preview"]["size"]',
     ],
     [
       { retry: 3 },
@@ -2761,7 +2761,7 @@ describe("httpUpload(...).uploader options", () => {
     ],
     [
       { retry: { attempts: 0 } },
-      'sendwich uploader options are not valid: retry.attempts is not a whole number from 1. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
+      'sendwich uploader options are not valid: retry.attempts is not a whole number of 1 or more. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
     ],
     [
       { source: "image/*" },
