@@ -71,6 +71,8 @@ const send = async (event: SubmitEvent) => {
       uploader.remove(file.id);
     }
 
+    uploader.dismissRejection();
+
     sent.value = reply.sent;
   } finally {
     sending.value = false;

@@ -376,6 +376,8 @@ const sendRequest = async () => {
     uploads.remove(file.id);
   }
 
+  uploads.dismissRejection();
+
   showSent(reply.sent);
 };
 

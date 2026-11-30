@@ -64,7 +64,7 @@ const respond = async (incoming: IncomingMessage, outgoing: ServerResponse) => {
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {
-    if (incoming.destroyed || outgoing.headersSent) {
+    if (outgoing.destroyed || outgoing.headersSent) {
       return;
     }
 

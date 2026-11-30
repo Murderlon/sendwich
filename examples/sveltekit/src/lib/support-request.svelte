@@ -58,6 +58,8 @@
         for (const file of completed) {
           uploader.remove(file.id)
         }
+
+        uploader.dismissRejection()
       }
 
       await update()

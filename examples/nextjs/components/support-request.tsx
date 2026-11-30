@@ -62,6 +62,8 @@ export const SupportRequest = () => {
         uploader.remove(file.id);
       }
 
+      uploader.dismissRejection();
+
       setSent(reply.sent);
     });
   };

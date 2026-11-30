@@ -15,10 +15,15 @@ export type RequestReply =
 const textOf = (value: FormDataEntryValue | null) =>
   value === null || value instanceof File ? "" : value.trim();
 
-const accepted = (type: string) =>
-  attachmentRules.accept.some((rule) =>
-    rule.endsWith("/*") ? type.startsWith(rule.slice(0, -1)) : type === rule
+const accepted = (claimed: string) => {
+  const type = (claimed.split(";", 1)[0] ?? "").trim().toLowerCase();
+
+  return attachmentRules.accept.some((rule) =>
+    rule.endsWith("/*")
+      ? type.startsWith(rule.slice(0, -1)) && !type.endsWith("+xml")
+      : type === rule
   );
+};
 
 interface User {
   readonly id: string;
