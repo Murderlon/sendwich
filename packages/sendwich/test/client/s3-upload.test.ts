@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { s3Upload } from "sendwich/client";
 import type { S3Request, S3SignedRequest } from "sendwich/client";
 import { vi } from "vitest";
 
-import { run, textFile, until } from "./fixtures.js";
+import { poll, receiver, run, textFile, until } from "./fixtures.js";
 
 interface Seen {
   readonly method: string;
@@ -336,6 +337,51 @@ const refusals = [
 const noteKey = ({ file }: { readonly file: File }) => `notes/${file.name}`;
 
 const notes = () => s3Upload({ key: noteKey, sign: presigned });
+
+describe("s3Upload to a bucket on the page's own origin", () => {
+  it.effect(
+    "uploads through XMLHttpRequest and reports the progress S3 reads the file at",
+    () =>
+      Effect.gen(function* uploadSameOrigin() {
+        serve(() => new Response(null, { status: 200 }));
+
+        const backend = receiver((sent) => {
+          sent.progress(2);
+
+          return "hold";
+        });
+
+        vi.stubGlobal("location", { href: `${bucket}/app`, origin: bucket });
+
+        const percents: number[] = [];
+
+        const uploading = yield* Effect.forkChild(
+          run(
+            s3Upload({
+              key: ({ file }) => `notes/${file.name}`,
+              sign: presigned,
+            }).upload,
+            [textFile("a.txt", "text/plain")],
+            {
+              onProgress: ({ percent }) => {
+                percents.push(percent);
+              },
+            }
+          )
+        );
+
+        yield* poll(() => percents.length > 0);
+        backend.open()[0]?.reply(200, "", {});
+
+        const outcome = yield* Fiber.join(uploading);
+
+        expect([
+          outcome.completed.map(({ result }) => result),
+          percents,
+        ]).toStrictEqual([[{ key: "notes/a.txt" }], [50, 100]]);
+      })
+  );
+});
 
 describe("a refused S3 upload", () => {
   it.effect.each(refusals)(
@@ -691,7 +737,7 @@ describe("s3Upload options", () => {
     ],
     [
       { credentials: "always", endpoint: "/api/uploads" },
-      'sendwich s3Upload option credentials is not "include", "omit" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.',
+      'sendwich s3Upload option credentials is not "include" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.',
     ],
     [
       { maxFiles: 0, sign: presigned },

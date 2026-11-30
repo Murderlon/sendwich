@@ -214,6 +214,18 @@ describe("s3Upload", () => {
     ).toBeFunction();
   });
 
+  it("takes credentials include or same-origin for the route, and not omit", () => {
+    expectTypeOf(s3Upload).toBeCallableWith({
+      credentials: "same-origin",
+      endpoint: "/api/uploads",
+    });
+    // @ts-expect-error -- an XMLHttpRequest cannot leave cookies out of a same-origin request, so sendwich offers no omit.
+    expectTypeOf(s3Upload).toBeCallableWith({
+      credentials: "omit",
+      endpoint: "/api/uploads",
+    });
+  });
+
   it("refuses headers and credentials with sign", () => {
     expectTypeOf(
       // @ts-expect-error -- headers go only to an s3Handler route, and sign returns the headers of each S3 request.

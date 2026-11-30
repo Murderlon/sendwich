@@ -489,7 +489,7 @@ describe("s3Upload with endpoint, authenticated", () => {
           s3Requests(seen).flatMap(({ credentials, method }) =>
             method === "PUT" ? [credentials] : []
           ),
-        ]).toStrictEqual([false, ["omit", "omit"]]);
+        ]).toStrictEqual([false, ["same-origin", "same-origin"]]);
       })
   );
 
