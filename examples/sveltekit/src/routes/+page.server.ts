@@ -12,10 +12,7 @@ export const load: PageServerLoad = async ({ locals }) => ({
 
 export const actions = {
   default: async ({ locals, request }) => {
-    const reply =
-      locals.user === null
-        ? { message: "Sign in to send a support request." }
-        : createRequest(await request.formData());
+    const reply = createRequest(await request.formData(), locals.user);
 
     return "message" in reply ? fail(400, reply) : reply;
   },

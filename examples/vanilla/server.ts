@@ -20,14 +20,11 @@ const api = async (request: Request) => {
     }
 
     case "POST /api/attachments": {
-      return await saveAttachment(request);
+      return await saveAttachment(request, user);
     }
 
     case "POST /api/requests": {
-      const reply =
-        user === null
-          ? { message: "Sign in to send a support request." }
-          : createRequest(await request.formData());
+      const reply = createRequest(await request.formData(), user);
 
       return Response.json(reply, { status: "message" in reply ? 400 : 200 });
     }

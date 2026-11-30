@@ -3,6 +3,7 @@ import type { StoredObject } from "sendwich/server";
 export interface Attachment {
   readonly id: string;
   readonly name: string;
+  readonly owner: string;
   readonly size: number;
   readonly type: string;
   readonly caption: string;

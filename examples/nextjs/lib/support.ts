@@ -14,7 +14,18 @@ export type RequestReply =
 const textOf = (value: FormDataEntryValue | null) =>
   value === null || value instanceof File ? "" : value.trim();
 
-export const saveAttachment = async (request: Request) => {
+interface User {
+  readonly id: string;
+}
+
+export const saveAttachment = async (request: Request, user: User | null) => {
+  if (user === null) {
+    return Response.json(
+      { message: "Sign in to attach files." },
+      { status: 401 }
+    );
+  }
+
   const form = await request.formData();
   const file = form.get("file");
 
@@ -29,6 +40,7 @@ export const saveAttachment = async (request: Request) => {
     caption: textOf(form.get("caption")),
     id: crypto.randomUUID(),
     name: file.name,
+    owner: user.id,
     size: file.size,
     type: file.type,
   };
@@ -41,14 +53,21 @@ export const saveAttachment = async (request: Request) => {
   return Response.json({ id: attachment.id, name: file.name, size: file.size });
 };
 
-export const createRequest = (form: FormData): RequestReply => {
+export const createRequest = (
+  form: FormData,
+  user: User | null
+): RequestReply => {
+  if (user === null) {
+    return { message: "Sign in to send a support request." };
+  }
+
   const subject = textOf(form.get("subject"));
   const ids = form.getAll("attachment");
 
   const attachments = ids.flatMap((id) => {
     const found = db.attachments.get(textOf(id));
 
-    return found === undefined ? [] : [found];
+    return found?.owner === user.id ? [found] : [];
   });
 
   if (subject === "") {

@@ -50,4 +50,4 @@ The S3 settings live in each example's `s3.ts`. Their defaults match `compose.mi
 
 ## What is fake
 
-The signed-in user is always `demo-user`. Set the cookie `signed-out=1` to see the avatar route refuse an upload. The backend keeps attachments, requests and the saved avatar in memory, so a restart forgets them, and it stores the attachment details but not their bytes. A real app keeps the files and the records in its own storage.
+The signed-in user is always `demo-user`. Set the cookie `signed-out=1` to see every route refuse. Each attachment records who uploaded it, and a request accepts only the sender's own attachments. The backend keeps attachments, requests and the saved avatar in memory, so a restart forgets them, and it stores the attachment details but not their bytes. A real app keeps the files and the records in its own storage.
