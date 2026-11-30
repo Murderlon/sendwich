@@ -29,9 +29,8 @@ cd "$S/browser" && F="$S/files"
 Start one app, then set `D` for it. `--ready` waits until the page has bound its dropzones; a drop before that is lost.
 
 ```sh
-# Next.js. Its first start can print a security advisory and exit after the first page load:
-# if next.log then ends in "Exit status 1", start it again.
-PG=$("$V/start.sh" "$S" next "Ready in" pnpm --filter example-nextjs dev) && curl -s -o /dev/null "$PG" && D="node drive.mts --url $PG"
+# Next.js
+PG=$("$V/start.sh" "$S" next "Ready in" pnpm --filter example-nextjs dev) && D="node drive.mts --url $PG"
 # Nuxt
 PG=$("$V/start.sh" "$S" nuxt "Local:" pnpm --filter example-nuxt exec nuxt dev --port 3414 --host 127.0.0.1) && D="node drive.mts --url $PG --ready [data-hydrated=true]"
 # SvelteKit
