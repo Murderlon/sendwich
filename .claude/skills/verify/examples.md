@@ -51,12 +51,14 @@ $D --out "$OUT/<app>-reload" a11y                                  # img "Your p
 $D --out "$OUT/<app>-deny" --cookie signed-out=1 --target "#avatar-drop" --wait-for "#saved-avatar" --timeout-ms 4000 drop "$F/big.png"
 $D --out "$OUT/<app>-request" --fill 'input[name=subject]=Broken export' --fill '#attachments-files li:nth-child(1) input=Front of the box' \
   --click-after 'button:text-is("Send request")' --wait-for "#request-sent" drop "$F/a.png" "$F/doc.pdf"
+$D --out "$OUT/<app>-signed-out" --cookie signed-out=1 --fill 'input[name=subject]=Nope' --click-after 'button:text-is("Send request")' --wait-for "#request-problem" drop "$F/a.png"
 $D --out "$OUT/<app>-no-subject" --fill 'input[name=subject]=   ' --click-after 'button:text-is("Send request")' --wait-for "#request-problem" drop "$F/a.png"
 ```
 
 - The avatar run prints `found #saved-avatar:` and the presigned URL. `curl -s -o /dev/null -w '%{http_code} %{content_type}' <url>` answers `200 image/webp`. The same object without a signature answers 403, and so does `curl -I`, because the URL is signed for `GET`.
 - The deny run prints `alert Sign in to upload an avatar.` and times out, and the server log gains no `saved avatar` line.
 - The request run prints `found #request-sent: Request #<n> sent with 2 attachments`, then `a.png · Front of the box` and `doc.pdf`. The server log has two `received` lines, the first with `caption="Front of the box"`, then `request #<n> Broken export attachments=2`.
+- The signed-out run prints `alert You are not allowed to upload this file.` and `found #request-problem: Some attachments did not upload. Retry or remove them.`, and the server log has no `received` line: `/api/attachments` answers 401 to a signed-out user.
 - The no-subject run uploads the file, prints `found #request-problem: Add a subject so we know what your request is about.`, and the server log has a `received` line and no `request` line. The subject is three spaces, so the browser's `required` check passes and the server refuses it.
 
 ### Fail an attachment
@@ -65,7 +67,7 @@ $D --out "$OUT/<app>-no-subject" --fill 'input[name=subject]=   ' --click-after 
 
 ```sh
 $D --out "$OUT/<app>-retry" --fail-attachments 503 --fill 'input[name=subject]=Retry works' \
-  --click-after 'button:text-is("Send request")' --click-after 'button:text-is("Retry")' --click-after 'button:text-is("Send request")' \
+  --click-after 'button:text-is("Send request")' --click-after 'button:text-is("Retry") >> visible=true' --click-after 'button:text-is("Send request")' \
   --wait-for "#request-sent" drop "$F/a.png" "$F/doc.pdf"
 ```
 
@@ -76,10 +78,10 @@ The server log has one `received` line per file and one `request` line with `att
 `drive.mts` prints `route <type> [<operation>]` for each call to an `/api/uploads/` route. `--fail-complete <status>` answers the first `--fail-times` complete messages (default 1) with that status, and prints `answered complete <status>` for each. The avatar makes 3 attempts, so:
 
 - `--fail-complete 503` fails once. The automatic retry prints one more `route complete` and no `route sign`, then `#saved-avatar` appears.
-- `--fail-complete 503 --fail-times 3` fails the file. The alert reads `The upload did not go through. Try again later.`, never the route's URL or status, and the server log has no `saved avatar` line. Add `--click-after 'button:text-is("Retry")'`: the retry prints one `route complete` and no `route sign`, and the server log gains the `saved avatar` line.
+- `--fail-complete 503 --fail-times 3` fails the file. The alert reads `The upload did not go through. Try again later.`, never the route's URL or status, and the server log has no `saved avatar` line. Add `--click-after 'button:text-is("Retry") >> visible=true'`: the retry prints one `route complete` and no `route sign`, and the server log gains the `saved avatar` line.
 
 ```sh
-$D --out "$OUT/<app>-complete-failed" --target "#avatar-drop" --fail-complete 503 --fail-times 3 --click-after 'button:text-is("Retry")' --wait-for "#saved-avatar" drop "$F/big.png"
+$D --out "$OUT/<app>-complete-failed" --target "#avatar-drop" --fail-complete 503 --fail-times 3 --click-after 'button:text-is("Retry") >> visible=true' --wait-for "#saved-avatar" drop "$F/big.png"
 ```
 
 ## Notes per app

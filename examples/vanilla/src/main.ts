@@ -12,47 +12,28 @@ type Attachment = UploadFile<
   { readonly caption?: string }
 >;
 
-const byId = <Found extends Element>(
-  id: string,
+const find = <Found extends Element>(
+  root: ParentNode,
+  selector: string,
   kind: abstract new () => Found
 ): Found => {
-  const found = document.querySelector(`#${id}`);
+  const found = root.querySelector(selector);
 
   if (!(found instanceof kind)) {
-    throw new TypeError(`index.html has no #${id}`);
+    throw new TypeError(`index.html has no ${selector}`);
   }
 
   return found;
 };
 
-const element = <Tag extends keyof HTMLElementTagNameMap>(
-  tag: Tag,
-  className: string,
-  ...children: (Node | string)[]
-) => {
-  const created = document.createElement(tag);
+const alertOf = (message: string) => {
+  const alert = document.createElement("p");
 
-  created.className = className;
-  created.append(...children);
+  alert.className = "text-sm text-red-600";
+  alert.setAttribute("role", "alert");
+  alert.textContent = message;
 
-  return created;
-};
-
-const button = (text: string, onClick: () => void) => {
-  const created = element("button", "text-button", text);
-
-  created.type = "button";
-  created.addEventListener("click", onClick);
-
-  return created;
-};
-
-const alert = (text: string) => {
-  const created = element("p", "text-sm text-red-600", text);
-
-  created.setAttribute("role", "alert");
-
-  return created;
+  return alert;
 };
 
 const sizeOf = (bytes: number) => {
@@ -63,20 +44,6 @@ const sizeOf = (bytes: number) => {
   return bytes < 1_000_000
     ? `${(bytes / 1000).toFixed(1)} KB`
     : `${(bytes / 1_000_000).toFixed(1)} MB`;
-};
-
-const statusOf = <Result, Meta>(file: UploadFile<Result, Meta> | undefined) => {
-  if (file === undefined || file.status === "canceled") {
-    return "Click or drop a PNG, JPG or WebP image";
-  }
-
-  if (file.status === "complete") {
-    return "Saved";
-  }
-
-  return file.status === "uploading"
-    ? `Uploading… ${file.progress.percent}%`
-    : "Uploading…";
 };
 
 const extensionOf = (name: string) =>
@@ -105,7 +72,7 @@ const account = await bodyOf(
   } => body instanceof Object && "avatar" in body && "user" in body
 );
 
-byId("account-user", HTMLElement).textContent =
+find(document, "#account-user", HTMLElement).textContent =
   account.user === null ? "Signed out" : `Signed in as ${account.user.id}`;
 
 const profile = avatar.uploader({
@@ -115,13 +82,39 @@ const profile = avatar.uploader({
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 
-dropzone(byId("avatar-drop", HTMLElement), profile, { paste: true });
+dropzone(find(document, "#avatar-drop", HTMLElement), profile, {
+  paste: true,
+});
 
-const placeholder = byId("avatar-placeholder", SVGElement);
+const placeholder = find(document, "#avatar-placeholder", SVGElement);
 
-const photo = byId("avatar-photo", HTMLImageElement);
+const photo = find(document, "#avatar-photo", HTMLImageElement);
 
-const avatarStatus = byId("avatar-status", HTMLElement);
+const hint = find(document, "#avatar-hint", HTMLElement);
+
+const failure = find(document, "#avatar-failure", HTMLElement);
+
+const failureMessage = find(failure, "[role=alert]", HTMLElement);
+
+const avatarRejections = find(document, "#avatar-rejections", HTMLElement);
+
+find(failure, "button", HTMLButtonElement).addEventListener("click", () => {
+  profile.retry();
+});
+
+const hintOf = (file: UploadFile<unknown, unknown> | undefined) => {
+  if (file === undefined || file.status === "canceled") {
+    return "Click or drop a PNG, JPG or WebP image";
+  }
+
+  if (file.status === "complete") {
+    return "Saved";
+  }
+
+  return file.status === "uploading"
+    ? `Uploading… ${file.progress.percent}%`
+    : "Uploading…";
+};
 
 const renderProfile = ({
   files: [file],
@@ -140,24 +133,13 @@ const renderProfile = ({
     photo.src = shown;
   }
 
-  const line = element("p", "text-sm text-gray-500", statusOf(file));
-
-  if (file?.status === "failed") {
-    const failure = element("span", "text-red-600", file.error.message);
-
-    failure.setAttribute("role", "alert");
-    line.className = "flex gap-3 text-sm";
-    line.replaceChildren(
-      failure,
-      button("Retry", () => {
-        profile.retry(file.id);
-      })
-    );
-  }
-
-  avatarStatus.replaceChildren(
-    line,
-    ...rejections.map(({ message }) => alert(message))
+  hint.hidden = file?.status === "failed";
+  hint.textContent = hintOf(file);
+  failure.hidden = file?.status !== "failed";
+  failureMessage.textContent =
+    file?.status === "failed" ? file.error.message : "";
+  avatarRejections.replaceChildren(
+    ...rejections.map(({ message }) => alertOf(message))
   );
 };
 
@@ -167,170 +149,163 @@ profile.subscribe(renderProfile);
 
 const uploads = attachments.uploader({ preview: true });
 
-dropzone(byId("attachments-drop", HTMLElement), uploads, {
+const list = find(document, "#attachments-files", HTMLUListElement);
+
+const rowTemplate = find(document, "#attachment-row", HTMLTemplateElement);
+
+const attachmentRejections = find(
+  document,
+  "#attachments-rejections",
+  HTMLElement
+);
+
+dropzone(find(document, "#attachments-drop", HTMLElement), uploads, {
   noClick: true,
   paste: true,
 });
 
-byId("attachments-browse", HTMLElement).addEventListener("click", () => {
-  openPicker(uploads);
+find(document, "#attachments-browse", HTMLElement).addEventListener(
+  "click",
+  () => {
+    openPicker(uploads);
+  }
+);
+
+list.addEventListener("click", ({ target }) => {
+  const button =
+    target instanceof Element
+      ? target.closest<HTMLElement>("[data-action]")
+      : null;
+
+  const id = button?.closest("li")?.dataset.id;
+
+  if (id === undefined) {
+    return;
+  }
+
+  const action = button?.dataset.action;
+
+  if (action === "retry") {
+    uploads.retry(id);
+  } else if (action === "cancel") {
+    uploads.cancel(id);
+  } else {
+    uploads.remove(id);
+  }
 });
 
-const show = (parent: Element, children: readonly Element[]) => {
-  if (
-    parent.children.length !== children.length ||
-    children.some((child, index) => parent.children[index] !== child)
-  ) {
-    parent.replaceChildren(...children);
-  }
-};
+list.addEventListener("input", ({ target }) => {
+  const id =
+    target instanceof HTMLInputElement
+      ? target.closest("li")?.dataset.id
+      : undefined;
 
-const rows = new Map<
-  string,
-  { readonly item: HTMLLIElement; readonly update: (file: Attachment) => void }
->();
+  if (target instanceof HTMLInputElement && id !== undefined) {
+    uploads.setMeta(id, { caption: target.value });
+  }
+});
+
+const rows = new Map<string, HTMLLIElement>();
 
 const rowOf = (file: Attachment) => {
-  const thumbnail = element(
-    "span",
-    "flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-gray-100 text-xs font-semibold text-gray-500",
-    extensionOf(file.name)
-  );
+  const row =
+    rows.get(file.id) ??
+    find(document.importNode(rowTemplate.content, true), "li", HTMLLIElement);
 
-  const caption = element("input", "field");
+  if (!rows.has(file.id)) {
+    row.dataset.id = file.id;
+    find(row, "[data-name]", HTMLElement).textContent = file.name;
+    find(row, "[data-size]", HTMLElement).textContent = sizeOf(file.size);
+    find(row, "[data-thumbnail]", HTMLElement).textContent = extensionOf(
+      file.name
+    );
+    find(row, "[data-caption]", HTMLInputElement).value =
+      file.meta.caption ?? "";
+    find(row, "[data-progress]", HTMLElement).ariaLabel =
+      `Uploading ${file.name}`;
+    rows.set(file.id, row);
+  }
 
-  caption.placeholder = "What does this file show?";
-  caption.value = file.meta.caption ?? "";
-  caption.addEventListener("input", () => {
-    uploads.setMeta(file.id, { caption: caption.value });
-  });
-
-  const bar = element("div", "h-full bg-blue-600 transition-[width]");
-
-  const progress = element(
-    "div",
-    "h-1.5 overflow-hidden rounded-full bg-gray-100",
-    bar
-  );
-
-  progress.setAttribute("role", "progressbar");
-  progress.setAttribute("aria-label", `Uploading ${file.name}`);
-
-  const error = alert("");
-
-  const retry = button("Retry", () => {
-    uploads.retry(file.id);
-  });
-
-  const cancel = button("Cancel", () => {
-    uploads.cancel(file.id);
-  });
-
-  const remove = button("Remove", () => {
-    uploads.remove(file.id);
-  });
-
-  const heading = element(
-    "p",
-    "flex justify-between gap-3 text-sm",
-    element("span", "truncate font-medium", file.name),
-    element("span", "shrink-0 text-gray-500", sizeOf(file.size))
-  );
-
-  const label = element(
-    "label",
-    "block text-xs text-gray-600",
-    "Caption (optional)",
-    caption
-  );
-
-  const actions = element("p", "flex gap-4");
-  const details = element("div", "min-w-0 flex-1 space-y-2");
-
-  const item = element(
-    "li",
-    "flex gap-3 rounded-lg border border-gray-200 p-3 data-[state=failed]:border-red-300 data-[state=failed]:bg-red-50",
-    thumbnail,
-    details
-  );
-
-  const update = (next: Attachment) => {
-    item.dataset.state = next.status;
-
-    if (next.preview !== null && thumbnail.firstElementChild === null) {
-      const image = element("img", "size-full object-cover");
-
-      image.alt = "";
-      image.src = next.preview;
-      thumbnail.replaceChildren(image);
-    }
-
-    caption.disabled = !["idle", "failed", "canceled"].includes(next.status);
-
-    if (next.status === "uploading") {
-      bar.style.width = `${next.progress.percent}%`;
-      progress.setAttribute("aria-valuenow", String(next.progress.percent));
-    }
-
-    if (next.status === "failed") {
-      error.textContent = next.error.message;
-    }
-
-    show(details, [
-      heading,
-      label,
-      ...(next.status === "uploading" ? [progress] : []),
-      ...(next.status === "failed" ? [error] : []),
-      actions,
-    ]);
-    show(actions, [
-      ...(next.status === "failed" || next.status === "canceled"
-        ? [retry]
-        : []),
-      ...(next.status === "queued" || next.status === "uploading"
-        ? [cancel]
-        : []),
-      remove,
-    ]);
-  };
-
-  return { item, update };
+  return row;
 };
 
-const renderAttachments = ({
-  files,
-  rejections,
-}: ReturnType<typeof uploads.getSnapshot>) => {
+const update = (row: HTMLLIElement, file: Attachment) => {
+  const thumbnail = find(row, "[data-thumbnail]", HTMLElement);
+  const progress = find(row, "[data-progress]", HTMLElement);
+  const error = find(row, "[data-error]", HTMLElement);
+
+  row.dataset.state = file.status;
+
+  if (file.preview !== null && thumbnail.firstElementChild === null) {
+    const image = document.createElement("img");
+
+    image.alt = "";
+    image.className = "size-full object-cover";
+    image.src = file.preview;
+    thumbnail.replaceChildren(image);
+  }
+
+  find(row, "[data-caption]", HTMLInputElement).disabled = ![
+    "idle",
+    "failed",
+    "canceled",
+  ].includes(file.status);
+  progress.hidden = file.status !== "uploading";
+
+  if (file.status === "uploading") {
+    find(progress, "div", HTMLElement).style.width =
+      `${file.progress.percent}%`;
+    progress.ariaValueNow = String(file.progress.percent);
+  }
+
+  error.hidden = file.status !== "failed";
+  error.textContent = file.status === "failed" ? file.error.message : "";
+  find(row, "[data-action=retry]", HTMLElement).hidden =
+    file.status !== "failed" && file.status !== "canceled";
+  find(row, "[data-action=cancel]", HTMLElement).hidden =
+    file.status !== "queued" && file.status !== "uploading";
+};
+
+uploads.subscribe(({ files, rejections }) => {
   for (const id of rows.keys()) {
     if (!files.some((file) => file.id === id)) {
       rows.delete(id);
     }
   }
 
-  show(
-    byId("attachments-files", HTMLElement),
-    files.map((file) => {
-      const row = rows.get(file.id) ?? rowOf(file);
+  const items = files.map((file) => {
+    const row = rowOf(file);
 
-      rows.set(file.id, row);
-      row.update(file);
+    update(row, file);
 
-      return row.item;
-    })
+    return row;
+  });
+
+  if (
+    list.children.length !== items.length ||
+    items.some((item, index) => list.children[index] !== item)
+  ) {
+    list.replaceChildren(...items);
+  }
+
+  attachmentRejections.replaceChildren(
+    ...rejections.map(({ message }) => alertOf(message))
   );
-  show(
-    byId("attachments-rejections", HTMLElement),
-    rejections.map(({ message }) => alert(message))
-  );
-};
+});
 
-uploads.subscribe(renderAttachments);
+const form = find(document, "#request-form", HTMLFormElement);
 
-const form = byId("request-form", HTMLFormElement);
+const send = find(document, "#request-send", HTMLButtonElement);
 
-const send = byId("request-send", HTMLButtonElement);
+const outcome = find(document, "#request-outcome", HTMLElement);
 
-const problem = alert("");
+const sentTemplate = find(
+  document,
+  "#request-sent-template",
+  HTMLTemplateElement
+);
+
+const problem = alertOf("");
 
 problem.id = "request-problem";
 
@@ -344,34 +319,28 @@ const showProblem = (text: string) => {
   }
 };
 
-const showSent = (sent: SentRequest) => {
-  const confirmation = element(
-    "div",
-    "rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800",
-    element(
-      "p",
-      "font-semibold",
-      `Request #${sent.number} sent with ${sent.attachments.length} ${sent.attachments.length === 1 ? "attachment" : "attachments"}`
-    ),
-    element(
-      "ul",
-      "mt-2 space-y-1",
-      ...sent.attachments.map(({ caption, name }) =>
-        element(
-          "li",
-          "",
-          name,
-          ...(caption === ""
-            ? []
-            : [element("span", "text-green-700", ` · ${caption}`)])
-        )
-      )
-    )
+const showSent = ({ attachments: sentFiles, number }: SentRequest) => {
+  const confirmation = find(
+    document.importNode(sentTemplate.content, true),
+    "#request-sent",
+    HTMLElement
   );
 
-  confirmation.id = "request-sent";
-  confirmation.setAttribute("role", "status");
-  byId("request-outcome", HTMLElement).replaceChildren(confirmation);
+  find(confirmation, "[data-title]", HTMLElement).textContent =
+    `Request #${number} sent with ${sentFiles.length} ${sentFiles.length === 1 ? "attachment" : "attachments"}`;
+  find(confirmation, "[data-attachments]", HTMLElement).append(
+    ...sentFiles.map(({ caption, name }) => {
+      const item = document.createElement("li");
+      const note = document.createElement("span");
+
+      note.className = "text-green-700";
+      note.textContent = caption === "" ? "" : ` · ${caption}`;
+      item.append(name, note);
+
+      return item;
+    })
+  );
+  outcome.replaceChildren(confirmation);
 };
 
 const sendRequest = async () => {
