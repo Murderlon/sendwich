@@ -232,7 +232,12 @@ const send = async (event: SubmitEvent) => {
         </li>
       </ul>
 
-      <p v-if="problem !== null" role="alert" class="text-sm text-red-600">
+      <p
+        v-if="problem !== null"
+        id="request-problem"
+        role="alert"
+        class="text-sm text-red-600"
+      >
         {{ problem }}
       </p>
 

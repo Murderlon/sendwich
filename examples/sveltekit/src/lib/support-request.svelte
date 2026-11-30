@@ -191,7 +191,7 @@
     </ul>
 
     {#if problem !== null}
-      <p role="alert" class="text-sm text-red-600">{problem}</p>
+      <p id="request-problem" role="alert" class="text-sm text-red-600">{problem}</p>
     {/if}
 
     <button type="submit" disabled={sending} class="button">

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Account · sendwich vanilla example</title>
+    <link rel="stylesheet" href="/src/app.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main class="mx-auto max-w-xl space-y-6 px-4 py-12">
+      <header>
+        <h1 class="text-2xl font-semibold">Account</h1>
+        <p id="account-user" class="text-sm text-gray-500"></p>
+      </header>
+
+      <section class="card flex items-center gap-5">
+        <div
+          id="avatar-drop"
+          aria-label="Change profile photo"
+          class="size-20 shrink-0 cursor-pointer overflow-hidden rounded-full bg-gray-100 ring-1 ring-gray-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 data-[state=dragging]:ring-4 data-[state=dragging]:ring-blue-300"
+        >
+          <svg
+            id="avatar-placeholder"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            class="size-full p-4"
+          >
+            <path
+              class="fill-gray-400"
+              d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5Z"
+            />
+          </svg>
+          <img id="avatar-photo" alt="" hidden class="size-full object-cover" />
+        </div>
+
+        <div class="min-w-0 space-y-1">
+          <h2 class="font-semibold">Profile photo</h2>
+          <div id="avatar-status" class="space-y-1"></div>
+        </div>
+      </section>
+
+      <section class="card space-y-5">
+        <h2 class="font-semibold">New support request</h2>
+
+        <div id="request-outcome"></div>
+
+        <form id="request-form" class="space-y-5">
+          <label class="label">
+            Subject
+            <input name="subject" required class="field" />
+          </label>
+
+          <label class="label">
+            Message
+            <textarea name="message" rows="4" class="field"></textarea>
+          </label>
+
+          <div>
+            <p class="label">Attachments</p>
+            <div
+              id="attachments-drop"
+              class="mt-1 rounded-lg border-2 border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-600 data-[state=dragging]:border-blue-500 data-[state=dragging]:bg-blue-50"
+            >
+              Drop files here, paste, or
+              <button id="attachments-browse" type="button" class="text-button">
+                browse
+              </button>
+              <p class="mt-1 text-xs text-gray-500">
+                PDF or images, up to 10 files of 25 MB each
+              </p>
+            </div>
+            <div
+              id="attachments-rejections"
+              class="mt-2 space-y-2 empty:hidden"
+            ></div>
+          </div>
+
+          <ul id="attachments-files" class="space-y-3"></ul>
+
+          <button id="request-send" type="submit" class="button">
+            Send request
+          </button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

@@ -233,7 +233,7 @@ export const SupportRequest = () => {
         </ul>
 
         {problem !== null && (
-          <p role="alert" className="text-sm text-red-600">
+          <p id="request-problem" role="alert" className="text-sm text-red-600">
             {problem}
           </p>
         )}
