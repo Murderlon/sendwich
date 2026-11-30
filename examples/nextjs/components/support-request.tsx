@@ -57,7 +57,11 @@ export const SupportRequest = () => {
       }
 
       form.reset();
-      uploader.reset();
+
+      for (const file of completed) {
+        uploader.remove(file.id);
+      }
+
       setSent(reply.sent);
     });
   };
@@ -77,8 +81,8 @@ export const SupportRequest = () => {
             {sent.attachments.length === 1 ? "attachment" : "attachments"}
           </p>
           <ul className="mt-2 space-y-1">
-            {sent.attachments.map(({ caption, name }) => (
-              <li key={name}>
+            {sent.attachments.map(({ caption, id, name }) => (
+              <li key={id}>
                 {name}
                 {caption !== "" && (
                   <span className="text-green-700"> · {caption}</span>

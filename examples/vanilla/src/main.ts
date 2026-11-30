@@ -371,7 +371,11 @@ const sendRequest = async () => {
   }
 
   form.reset();
-  uploads.reset();
+
+  for (const file of completed) {
+    uploads.remove(file.id);
+  }
+
   showSent(reply.sent);
 };
 

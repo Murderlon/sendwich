@@ -18,6 +18,10 @@
 
   let problem = $state<string | null>(null)
 
+  const refusal = $derived(
+    problem ?? (!sending && form !== null && "message" in form ? form.message : null)
+  )
+
   const sizeOf = (bytes: number) => {
     if (bytes < 1000) {
       return `${bytes} B`
@@ -51,11 +55,9 @@
 
     return async ({ result, update }) => {
       if (result.type === "success") {
-        uploader.reset()
-      }
-
-      if (result.type === "failure") {
-        problem = result.data?.message ?? null
+        for (const file of completed) {
+          uploader.remove(file.id)
+        }
       }
 
       await update()
@@ -78,7 +80,7 @@
         {form.sent.attachments.length === 1 ? "attachment" : "attachments"}
       </p>
       <ul class="mt-2 space-y-1">
-        {#each form.sent.attachments as { caption, name } (name)}
+        {#each form.sent.attachments as { caption, id, name } (id)}
           <li>
             {name}
             {#if caption !== ""}<span class="text-green-700"> · {caption}</span>{/if}
@@ -190,8 +192,8 @@
       {/each}
     </ul>
 
-    {#if problem !== null}
-      <p id="request-problem" role="alert" class="text-sm text-red-600">{problem}</p>
+    {#if refusal !== null}
+      <p id="request-problem" role="alert" class="text-sm text-red-600">{refusal}</p>
     {/if}
 
     <button type="submit" disabled={sending} class="button">

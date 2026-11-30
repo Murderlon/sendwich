@@ -3,7 +3,7 @@ import type { SavedFileOf } from "sendwich/client";
 
 import type { avatars } from "#lib/server/avatar-uploads.js";
 
-import { avatarRules } from "./rules.js";
+import { attachmentRules, avatarRules } from "./rules.js";
 
 export const avatar = s3Upload<typeof avatars>({
   ...avatarRules,
@@ -16,9 +16,7 @@ export const attachments = httpUpload<
   { readonly id: string; readonly name: string; readonly size: number },
   { readonly caption?: string }
 >({
-  accept: ["application/pdf", "image/*"],
+  ...attachmentRules,
   fields: ({ meta }) => ({ caption: meta.caption ?? "" }),
-  maxFiles: 10,
-  maxSize: "25MB",
   url: "/api/attachments",
 });

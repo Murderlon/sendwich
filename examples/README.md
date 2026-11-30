@@ -14,7 +14,7 @@ The page has two cards:
 | [`sveltekit`](sveltekit) | SvelteKit, `sendwich/svelte` | `src/lib/*.svelte`, `src/routes/+page.server.ts` (a form action) |
 | [`vanilla`](vanilla) | No framework, `sendwich/dom` | `src/main.ts`, `server.ts` (`node:http` with Vite as middleware) |
 
-Every example styles the page with Tailwind CSS. Its `upload.ts` declares both uploads, `rules.ts` holds the avatar rules that the browser and the route share, and `support.ts` is the attachment and request backend.
+Every example styles the page with Tailwind CSS. Its `upload.ts` declares both uploads, `rules.ts` holds the avatar and attachment rules, which the browser checks as a courtesy and the server enforces, and `support.ts` is the attachment and request backend.
 
 ## Run an example
 

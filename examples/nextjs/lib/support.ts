@@ -1,10 +1,11 @@
 import { db } from "./db";
 import type { Attachment } from "./db";
+import { attachmentRules } from "./rules";
 
 export interface SentRequest {
   readonly number: number;
   readonly subject: string;
-  readonly attachments: readonly Pick<Attachment, "caption" | "name">[];
+  readonly attachments: readonly Pick<Attachment, "caption" | "id" | "name">[];
 }
 
 export type RequestReply =
@@ -13,6 +14,11 @@ export type RequestReply =
 
 const textOf = (value: FormDataEntryValue | null) =>
   value === null || value instanceof File ? "" : value.trim();
+
+const accepted = (type: string) =>
+  attachmentRules.accept.some((rule) =>
+    rule.endsWith("/*") ? type.startsWith(rule.slice(0, -1)) : type === rule
+  );
 
 interface User {
   readonly id: string;
@@ -33,6 +39,20 @@ export const saveAttachment = async (request: Request, user: User | null) => {
     return Response.json(
       { message: "Send the file as the file field of a multipart body." },
       { status: 400 }
+    );
+  }
+
+  if (!accepted(file.type)) {
+    return Response.json(
+      { message: "Attach a PDF or an image." },
+      { status: 415 }
+    );
+  }
+
+  if (file.size > attachmentRules.maxSize) {
+    return Response.json(
+      { message: "Attach files of up to 25 MB." },
+      { status: 413 }
     );
   }
 
@@ -70,6 +90,10 @@ export const createRequest = (
     return found?.owner === user.id ? [found] : [];
   });
 
+  if (ids.length > attachmentRules.maxFiles) {
+    return { message: "Attach up to 10 files." };
+  }
+
   if (subject === "") {
     return { message: "Add a subject so we know what your request is about." };
   }
@@ -92,7 +116,11 @@ export const createRequest = (
 
   return {
     sent: {
-      attachments: attachments.map(({ caption, name }) => ({ caption, name })),
+      attachments: attachments.map(({ caption, id, name }) => ({
+        caption,
+        id,
+        name,
+      })),
       number: request.number,
       subject,
     },

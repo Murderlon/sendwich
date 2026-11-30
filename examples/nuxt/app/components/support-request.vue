@@ -66,7 +66,11 @@ const send = async (event: SubmitEvent) => {
     }
 
     form.reset();
-    uploader.reset();
+
+    for (const file of completed) {
+      uploader.remove(file.id);
+    }
+
     sent.value = reply.sent;
   } finally {
     sending.value = false;
@@ -89,7 +93,7 @@ const send = async (event: SubmitEvent) => {
         {{ sent.attachments.length === 1 ? "attachment" : "attachments" }}
       </p>
       <ul class="mt-2 space-y-1">
-        <li v-for="{ caption, name } in sent.attachments" :key="name">
+        <li v-for="{ caption, id, name } in sent.attachments" :key="id">
           {{ name }}
           <span v-if="caption !== ''" class="text-green-700">
             · {{ caption }}</span
