@@ -9,7 +9,14 @@ import type { UploadError, UploadHandle, UploadResult } from "sendwich/client";
 import { s3Handler, UploadRefusedError } from "sendwich/server";
 import { vi } from "vitest";
 
-import { advance, fakeTime, presignedFor, run, textFile } from "./fixtures.js";
+import {
+  advance,
+  fakeTime,
+  presignedFor,
+  receiver,
+  run,
+  textFile,
+} from "./fixtures.js";
 
 const endpoint = "https://api.example.com/photos";
 
@@ -58,19 +65,6 @@ const answering = (reply: (request: Request) => Response | Promise<Response>) =>
       Promise.resolve(reply(new Request(input, init)))
     );
   });
-
-const neverAnswering = Effect.sync(() => {
-  vi.stubGlobal(
-    "fetch",
-    (input: Request | URL, init?: RequestInit) =>
-      // @effect-diagnostics-next-line newPromise:off -- the stalled request settles only from its abort signal
-      new Promise((_resolve, reject) => {
-        new Request(input, init).signal.addEventListener("abort", () => {
-          reject(new Error("aborted"));
-        });
-      })
-  );
-});
 
 const unreachable = Effect.sync(() => {
   vi.stubGlobal("fetch", () =>
@@ -204,9 +198,11 @@ const httpOwnCases = [
   ],
   [
     "nothing moved for the timeout",
-    neverAnswering.pipe(
-      Effect.andThen(failing(httpUpload({ timeout: 1, url: endpoint })))
-    ),
+    Effect.suspend(() => {
+      receiver(() => "hold");
+
+      return failing(httpUpload({ timeout: 1, url: endpoint }));
+    }),
   ],
   [
     "headers threw",

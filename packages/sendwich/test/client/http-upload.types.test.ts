@@ -120,6 +120,12 @@ describe("httpUpload", () => {
     expectTypeOf(httpUpload).toBeCallableWith({ url: () => new URL(url) });
   });
 
+  it("takes credentials include or same-origin, and not omit", () => {
+    expectTypeOf(httpUpload).toBeCallableWith({ credentials: "include", url });
+    // @ts-expect-error -- an XMLHttpRequest cannot leave cookies out of a same-origin request, so sendwich offers no omit.
+    expectTypeOf(httpUpload).toBeCallableWith({ credentials: "omit", url });
+  });
+
   it("rejects field and fields on a raw body", () => {
     // @ts-expect-error -- a raw body has no form fields.
     expectTypeOf(httpUpload).toBeCallableWith({

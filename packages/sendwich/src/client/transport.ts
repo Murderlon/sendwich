@@ -20,7 +20,7 @@ export interface Reply {
 
 export type UploadMethod = "DELETE" | "PATCH" | "POST" | "PUT";
 
-export type Credentials = "include" | "omit" | "same-origin";
+export type Credentials = "include" | "same-origin";
 
 export interface Upload {
   readonly url: URL;
@@ -204,32 +204,24 @@ const watched =
         }),
     });
 
-const pageLocation = (part: "href" | "origin") => {
+const pageHref = () => {
   const host: unknown = globalThis;
 
   return Predicate.hasProperty(host, "location") &&
-    Predicate.hasProperty(host.location, part) &&
-    Predicate.isString(host.location[part])
-    ? host.location[part]
+    Predicate.hasProperty(host.location, "href") &&
+    Predicate.isString(host.location.href)
+    ? host.location.href
     : undefined;
 };
 
 export const resolveUrl = <E>(url: string, unresolved: () => E) =>
   Effect.try({
     catch: unresolved,
-    try: () => new URL(url, pageLocation("href")),
+    try: () => new URL(url, pageHref()),
   });
 
 export const transportFor = (): Transport =>
-  watched(
-    Option.match(browserXhr(), {
-      onNone: () => fetchUpload,
-      onSome:
-        (Xhr): Transport =>
-        (request) =>
-          request.credentials === "omit" &&
-          pageLocation("origin") === request.url.origin
-            ? fetchUpload(request)
-            : xhrUpload(Xhr)(request),
-    })
-  );
+  Option.match(browserXhr(), {
+    onNone: () => fetchUpload,
+    onSome: (Xhr) => watched(xhrUpload(Xhr)),
+  });

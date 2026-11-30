@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
@@ -11,6 +10,8 @@ import {
   advance,
   endpoint,
   fakeTime,
+  gate,
+  poll,
   receiver,
   run,
   textFile,
@@ -820,7 +821,7 @@ describe("httpUpload options", () => {
     ],
     [
       { credentials: "always", url: endpoint },
-      'sendwich httpUpload option credentials is not "include", "omit" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.',
+      'sendwich httpUpload option credentials is not "include" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.',
     ],
     [
       { timeout: 1.5, url: endpoint },
@@ -836,31 +837,14 @@ describe("httpUpload options", () => {
   });
 });
 
-const stalled = (request: Request): Promise<Response> =>
-  // @effect-diagnostics-next-line newPromise:off -- the stalled request settles only from the request's abort signal
-  new Promise((_resolve, reject) => {
-    request.signal.addEventListener(
-      "abort",
-      () => {
-        reject(new Error("The client aborted the stalled request"));
-      },
-      { once: true }
-    );
-  });
-
 describe("the standalone stall timeout", () => {
   it.live(
     "fails the file with timeout, retryable, when nothing moves for the timeout",
     () =>
       Effect.gen(function* uploadStalled() {
-        const started = yield* Deferred.make<boolean>();
-
         yield* fakeTime;
-        vi.stubGlobal("fetch", (request: Request) => {
-          Deferred.doneUnsafe(started, Effect.succeed(true));
 
-          return stalled(request);
-        });
+        const backend = receiver(() => "hold");
 
         const uploader = httpUpload({
           timeout: 5000,
@@ -872,7 +856,7 @@ describe("the standalone stall timeout", () => {
 
         const done = yield* Effect.forkChild(run(uploader.upload));
 
-        yield* Deferred.await(started);
+        yield* poll(() => backend.open().length === 1);
         yield* advance(4999);
 
         expect(uploader.getSnapshot().files[0]?.status).toBe("uploading");
@@ -890,6 +874,42 @@ describe("the standalone stall timeout", () => {
             retryable: true,
           },
         ]);
+      })
+  );
+
+  it.live(
+    "lets an upload with no XMLHttpRequest take longer than the timeout, because fetch reports no progress to time",
+    () =>
+      Effect.gen(function* uploadSlowly() {
+        yield* fakeTime;
+
+        const answered = gate<Response>();
+        let requested = false;
+
+        vi.stubGlobal("fetch", () => {
+          requested = true;
+
+          return answered.promise;
+        });
+
+        const uploading = yield* Effect.forkChild(
+          run(
+            httpUpload({ timeout: 5000, url: endpoint }).upload,
+            [textFile("a.txt", "text/plain")],
+            { retry: { attempts: 1 } }
+          )
+        );
+
+        yield* poll(() => requested);
+        yield* advance(6000);
+        answered.open(json(201, { id: "p1" }));
+
+        const outcome = yield* Fiber.join(uploading);
+
+        expect([
+          outcome.completed.map(({ result }) => result),
+          outcome.failed.map(({ error }) => error.code),
+        ]).toStrictEqual([[{ id: "p1" }], []]);
       })
   );
 });
@@ -1005,32 +1025,6 @@ describe("a standalone upload over XMLHttpRequest", () => {
         ]);
         expect(progress[0]).toStrictEqual([4, 100]);
         expect(sent).toStrictEqual([true]);
-      })
-  );
-
-  it.effect(
-    "sends credentials omit to the page's own origin through fetch, which can leave cookies out",
-    () =>
-      Effect.gen(function* uploadWithoutCookies() {
-        const { fetch, seen } = serve(() => json(200, {}));
-        const { sent } = xhrOver(fetch);
-
-        vi.stubGlobal("location", {
-          href: "https://api.example.com/albums",
-          origin: "https://api.example.com",
-        });
-
-        const cookieless = httpUpload({ credentials: "omit", url: "/photos" });
-
-        const outcome = yield* run(cookieless.upload, [
-          textFile("a.txt", "text/plain"),
-        ]);
-
-        expect(outcome.completed).toHaveLength(1);
-        expect(sent).toStrictEqual([]);
-        expect(
-          seen.map(({ credentials, url }) => [credentials, url])
-        ).toStrictEqual([["omit", endpoint]]);
       })
   );
 });

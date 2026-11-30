@@ -290,7 +290,7 @@ interface HttpUploadCommon<Meta, Input> extends RestrictionOptions {
   readonly headers?:
     | HeaderRecord
     | ((context: HttpUploadContext<Meta, Input>) => MaybePromise<HeaderRecord>);
-  readonly credentials?: "include" | "omit" | "same-origin";
+  readonly credentials?: "include" | "same-origin";
   readonly errorMessage?: (
     response: Response
   ) => MaybePromise<string | undefined>;
@@ -412,7 +412,7 @@ export interface S3EndpointOptions extends S3UploadCommon {
     | ((context: {
         readonly signal: AbortSignal;
       }) => MaybePromise<HeaderRecord>);
-  readonly credentials?: "include" | "omit" | "same-origin";
+  readonly credentials?: "include" | "same-origin";
   readonly sign?: never;
   readonly key?: never;
 }

@@ -241,7 +241,7 @@ const s3Strategy = <Meta, Input, Token>(
 
     const reply = yield* transport({
       body,
-      credentials: "omit",
+      credentials: "same-origin",
       headers,
       method: requestOf(request).method,
       onLoaded,

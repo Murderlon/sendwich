@@ -154,7 +154,7 @@ export const credentialsCheck = (credentials: string | undefined) =>
     credentials,
     oneOf(
       "credentials",
-      ["include", "omit", "same-origin"],
+      ["include", "same-origin"],
       'Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.'
     )
   );
