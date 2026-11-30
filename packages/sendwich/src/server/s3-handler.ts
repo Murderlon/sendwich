@@ -8,41 +8,45 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import type {
-  CompleteRequest,
-  OpenRequest,
-  RefusalBody,
-  RefusalIssue,
-  Restrictions,
-  SignRequest,
-  StartRequest,
-} from "#protocol";
+import type { Restrictions } from "#protocol";
 import {
-  acceptList,
-  completeRequest,
   contentTypeOf,
   keyClash,
   labelOf,
   mediaTypeOf,
-  objectKey,
   objectUrl,
-  openRequest,
   partSizeOf,
   partsOf,
   presign,
   requestOf,
-  requestType,
   restrictionsOf,
-  signRequest,
-  sizeBytes,
   sizeTexts,
-  startRequest,
 } from "#protocol";
-import type { FileClaim, RouteTypes, Size } from "#protocol/types";
+import type {
+  CompleteRequest,
+  FileClaim,
+  OpenRequest,
+  RefusalBody,
+  RefusalIssue,
+  RouteTypes,
+  SignRequest,
+  Size,
+  StartRequest,
+} from "#protocol/types";
 
 import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
 import { createUpload } from "./s3.js";
+import {
+  acceptSchema,
+  completeRequest,
+  keySchema,
+  openRequest,
+  requestType,
+  signRequest,
+  sizeSchema,
+  startRequest,
+} from "./schemas.js";
 import type {
   StandardSchemaV1,
   StandardSchemaV1Issue,
@@ -188,7 +192,7 @@ const standardSchema = Schema.declare(
 
 const decodeOptions = Schema.decodeUnknownResult(
   Schema.Struct({
-    accept: Schema.optionalKey(acceptList),
+    accept: Schema.optionalKey(acceptSchema),
     authorize: Schema.declare(Predicate.isFunction, {
       expected: "a function",
     }),
@@ -204,7 +208,7 @@ const decodeOptions = Schema.decodeUnknownResult(
     maxFiles: Schema.optionalKey(
       Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
     ),
-    maxSize: Schema.optionalKey(sizeBytes),
+    maxSize: Schema.optionalKey(sizeSchema),
     meta: Schema.optionalKey(standardSchema),
     name: Schema.String.check(
       Schema.makeFilter(
@@ -251,7 +255,7 @@ const decodeAuthorization = Schema.decodeUnknownResult(
   ])
 );
 
-const decodeKey = Schema.decodeUnknownResult(objectKey);
+const decodeKey = Schema.decodeUnknownResult(keySchema);
 
 const decodeReadOptions = Schema.decodeUnknownResult(
   Schema.Struct({

@@ -89,7 +89,10 @@ export interface StoreOptions<Done, Meta, Input> {
   readonly transforms: readonly Transform[];
   readonly preview?: PreviewOption | undefined;
   readonly source?:
-    | { readonly accept?: readonly string[]; readonly maxSize?: number }
+    | {
+        readonly accept?: readonly string[] | undefined;
+        readonly maxSize?: number | undefined;
+      }
     | undefined;
   readonly metaOf: (file: File) => Partial<Meta>;
   readonly onBeforeAdd?:

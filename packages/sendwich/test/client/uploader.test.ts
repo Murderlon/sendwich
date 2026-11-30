@@ -2387,6 +2387,8 @@ describe("a saved file added to an uploader", () => {
             { ...savedFile("photo-1"), relativePath: "trip/photo-1.jpg" },
             { ...savedFile("photo-2"), relativePath: "/home/photo-2.jpg" },
             { ...savedFile("photo-3"), relativePath: "trip/../photo-3.jpg" },
+            // @ts-expect-error -- a JavaScript caller can restore a saved file whose relativePath is not a string, which the types reject.
+            { ...savedFile("photo-4"), relativePath: 4 },
           ],
         });
 
@@ -2409,6 +2411,7 @@ describe("a saved file added to an uploader", () => {
             ["photo-1.jpg", "trip/photo-1.jpg"],
             ["photo-2.jpg", null],
             ["photo-3.jpg", null],
+            ["photo-4.jpg", null],
           ],
           [
             ["a.png", null],
@@ -2739,4 +2742,34 @@ describe("a saved file added to an uploader", () => {
       ]).toStrictEqual([["tagged.png"], ["POST tagged.png 200"]]);
     })
   );
+});
+
+describe("httpUpload(...).uploader options", () => {
+  it.each([
+    [
+      { concurrency: 0 },
+      "sendwich uploader option concurrency is not a whole number of 1 or more. Pass how many files upload at once, such as 3.",
+    ],
+    [
+      { preview: { size: 0 } },
+      "sendwich uploader option preview.size is not a whole number of 1 or more. Pass the longest side of each preview in pixels, such as 200.",
+    ],
+    [
+      { retry: { attempts: 0 } },
+      "sendwich uploader option retry.attempts is not a whole number of 1 or more. Pass how many times to try each file, such as 3.",
+    ],
+    [
+      { source: { accept: [] } },
+      "sendwich uploader option source.accept is not valid: accept lists no types. Leave accept out to take files of any type.",
+    ],
+    [
+      { source: { maxSize: "40 MB" } },
+      'sendwich uploader option source.maxSize is not valid: "40 MB" is not a size. Write digits and then one of B, KB, MB, GB, KiB, MiB and GiB with no space between, such as "4MB" or "1.5GiB", or a byte count such as 4000000.',
+    ],
+  ])("throws a TypeError naming the option for %j", (options, message) => {
+    expect(() =>
+      // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
+      httpUpload({ url: "https://api.example.com/photos" }).uploader(options)
+    ).toThrow(new TypeError(message));
+  });
 });

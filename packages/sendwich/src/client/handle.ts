@@ -1,12 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
-import { acceptList, sizeBytes } from "#protocol";
-
+import { accept, count, optional, size, validOptions } from "./checks.js";
 import { abandon, addedOf } from "./lifecycle.js";
-import { aborted, atLeastOne } from "./shared.js";
+import { aborted } from "./shared.js";
 import type { StoreOptions } from "./store.js";
 import { openStore, openUploader } from "./store.js";
 import type { Strategy } from "./strategy.js";
@@ -14,6 +12,7 @@ import type {
   BatchOptions,
   DroppedFile,
   Messages,
+  PreviewOption,
   Progress,
   UploaderFields,
   UploadHandle,
@@ -45,23 +44,38 @@ const readerOf = <Input>(
   return () => given as Input;
 };
 
-const decodeLimits = Schema.decodeUnknownResult(
-  Schema.Struct({
-    concurrency: Schema.optional(atLeastOne),
-    preview: Schema.optional(
-      Schema.Union([Schema.Boolean, Schema.Struct({ size: atLeastOne })])
+type Source = NonNullable<UploaderFields<never, never, never>["source"]>;
+
+const retryCheck = (retry: { readonly attempts?: number }) =>
+  Result.map(
+    optional(
+      retry.attempts,
+      count(
+        "retry.attempts",
+        "Pass how many times to try each file, such as 3."
+      )
     ),
-    retry: Schema.optional(
-      Schema.Struct({ attempts: Schema.optional(atLeastOne) })
-    ),
-    source: Schema.optional(
-      Schema.Struct({
-        accept: Schema.optionalKey(acceptList),
-        maxSize: Schema.optionalKey(sizeBytes),
-      })
-    ),
-  })
-);
+    (attempts) => ({ attempts })
+  );
+
+const previewCheck = (
+  preview: PreviewOption
+): Result.Result<PreviewOption, string> =>
+  Predicate.isBoolean(preview)
+    ? Result.succeed(preview)
+    : Result.map(
+        count(
+          "preview.size",
+          "Pass the longest side of each preview in pixels, such as 200."
+        )(preview.size),
+        (side) => ({ size: side })
+      );
+
+const sourceCheck = (source: Source) =>
+  Result.all({
+    accept: optional(source.accept, accept("source.accept")),
+    maxSize: optional(source.maxSize, size("source.maxSize")),
+  });
 
 const limits = (
   call: "upload" | "uploader",
@@ -71,13 +85,17 @@ const limits = (
     "concurrency" | "preview" | "retry" | "source"
   >
 ) => {
-  const { concurrency, preview, retry, source } = decodeLimits(given).pipe(
-    Result.getOrThrowWith(
-      (issue) =>
-        new TypeError(
-          `sendwich ${call} options are not valid: ${issue.message}`
-        )
-    )
+  const { concurrency, preview, retry, source } = validOptions(
+    call,
+    Result.all({
+      concurrency: optional(
+        given.concurrency,
+        count("concurrency", "Pass how many files upload at once, such as 3.")
+      ),
+      preview: optional(given.preview, previewCheck),
+      retry: optional(given.retry, retryCheck),
+      source: optional(given.source, sourceCheck),
+    })
   );
 
   return {

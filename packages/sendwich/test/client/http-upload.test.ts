@@ -234,6 +234,59 @@ describe("httpUpload(...).upload", () => {
       })
   );
 
+  it.effect("fails the file when the url option returns an empty string", () =>
+    Effect.gen(function* uploadWithoutUrl() {
+      const { seen } = serve(() => json(201, { id: "p" }));
+
+      const { failed } = yield* run(httpUpload({ url: () => "" }).upload, [
+        textFile("a.txt", "text/plain"),
+      ]);
+
+      expect([failed.map(({ error }) => error), seen]).toStrictEqual([
+        [
+          {
+            code: "server",
+            detail:
+              'sendwich/client could not get the upload url from the url option of httpUpload: it did not return a non-empty string. Return the url to send the file to, such as "/api/photos/" plus the file\'s name.',
+            message: "This file could not be uploaded.",
+            retryable: false,
+          },
+        ],
+        [],
+      ]);
+    })
+  );
+
+  it.effect(
+    "resolves with a reply nested 5,000 arrays deep as the parsed result",
+    () =>
+      Effect.gen(function* uploadDeepReply() {
+        const depth = 5000;
+
+        serve(
+          () =>
+            new Response(`${"[".repeat(depth)}1${"]".repeat(depth)}`, {
+              headers: { "content-type": "application/json" },
+              status: 201,
+            })
+        );
+
+        const { completed } = yield* run(httpUpload({ url: endpoint }).upload, [
+          textFile("a.txt", "text/plain"),
+        ]);
+
+        let levels = 0;
+        let node: unknown = completed[0]?.result;
+
+        while (Array.isArray(node)) {
+          levels += 1;
+          node = node.at(0);
+        }
+
+        expect([levels, node]).toStrictEqual([depth, 1]);
+      })
+  );
+
   it.effect(
     "passes each file's relativePath to fields and headers, and null for a file added without a folder",
     () =>
@@ -731,39 +784,56 @@ describe("httpUpload options", () => {
   it.each([
     [
       { accept: ["image"], url: endpoint },
-      'sendwich httpUpload options are not valid: "image" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".\n  at ["accept"][0]',
+      'sendwich httpUpload option accept is not valid: "image" is not a MIME type, a type/* wildcard, "*/*" or a file extension such as ".heic".',
     ],
     [
       { accept: [], url: endpoint },
-      'sendwich httpUpload options are not valid: accept lists no types. Leave accept out to take files of any type.\n  at ["accept"]',
+      "sendwich httpUpload option accept is not valid: accept lists no types. Leave accept out to take files of any type.",
     ],
     [
       { body: "raw", fields: () => ({}), url: endpoint },
-      'sendwich httpUpload options are not valid: A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.\n  at ["fields"]',
+      "sendwich httpUpload options are not valid: a raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body",
+    ],
+    [
+      { url: "" },
+      'sendwich httpUpload option url is not a non-empty string or a function. Pass the endpoint URL, such as "/api/upload", or a function that returns the URL for each file.',
+    ],
+    [
+      { method: "DELETE", url: endpoint },
+      'sendwich httpUpload option method is not "PATCH", "POST" or "PUT". Pass the HTTP method the endpoint takes, such as "PUT".',
+    ],
+    [
+      { body: "json", url: endpoint },
+      'sendwich httpUpload option body is not "multipart" or "raw". Pass "multipart" to send the file in a form, or "raw" to send the file alone as the request body.',
+    ],
+    [
+      { field: "", url: endpoint },
+      'sendwich httpUpload option field is not a non-empty string. Pass the name of the form field the endpoint reads the file from, such as "file".',
+    ],
+    [
+      { fields: 42, url: endpoint },
+      "sendwich httpUpload option fields is not a function. Pass a function that returns the form fields to send with each file.",
+    ],
+    [
+      { errorMessage: 42, url: endpoint },
+      "sendwich httpUpload option errorMessage is not a function. Pass a function that returns the message to show when the endpoint refuses an upload.",
+    ],
+    [
+      { credentials: "always", url: endpoint },
+      'sendwich httpUpload option credentials is not "include", "omit" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.',
+    ],
+    [
+      { timeout: 1.5, url: endpoint },
+      "sendwich httpUpload option timeout is not a whole number of 1 or more. Pass the milliseconds a request may go without progress before it fails, such as 30000.",
+    ],
+    [
+      { maxFiles: 0, url: endpoint },
+      "sendwich httpUpload option maxFiles is not a whole number of 1 or more. Pass the most files one upload takes, such as 10.",
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
     expect(() => httpUpload(options)).toThrow(new TypeError(message));
   });
-
-  it.each([
-    [{ url: "" }, '["url"]'],
-    [{ method: "DELETE", url: endpoint }, '["method"]'],
-    [{ fields: 42, url: endpoint }, '["fields"]'],
-    [{ errorMessage: 42, url: endpoint }, '["errorMessage"]'],
-    [{ headers: null, url: endpoint }, '["headers"]'],
-    [{ headers: { "x-count": 123 }, url: endpoint }, '["headers"]["x-count"]'],
-  ])(
-    "throws a TypeError at construction that names the option for %j",
-    (options, path) => {
-      // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
-      const construct = () => httpUpload(options);
-
-      expect(construct).toThrow(TypeError);
-      expect(construct).toThrow(`sendwich httpUpload options are not valid: `);
-      expect(construct).toThrow(`\n  at ${path}`);
-    }
-  );
 });
 
 const stalled = (request: Request): Promise<Response> =>

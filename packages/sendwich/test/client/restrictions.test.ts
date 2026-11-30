@@ -51,7 +51,7 @@ describe("httpUpload's maxSize", () => {
       })
   );
 
-  it.each<[number | string, string]>([
+  it.each<[unknown, string]>([
     ["1.5B", `"1.5B" ${sizeHelp}`],
     ["1.1MiB", `"1.1MiB" ${sizeHelp}`],
     ["-1MB", `"-1MB" ${syntaxHelp}`],
@@ -59,8 +59,8 @@ describe("httpUpload's maxSize", () => {
     ["9007199254740993B", `"9007199254740993B" ${sizeHelp}`],
     [-1, `-1 ${sizeHelp}`],
     [1.5, `1.5 ${sizeHelp}`],
-    [Number.NaN, "Expected a finite number"],
-    [Number.POSITIVE_INFINITY, "Expected a finite number"],
+    [Number.NaN, `NaN ${sizeHelp}`],
+    [Number.POSITIVE_INFINITY, `Infinity ${sizeHelp}`],
     ["4 MB", `"4 MB" ${syntaxHelp}`],
     ["1e3MB", `"1e3MB" ${syntaxHelp}`],
     ["4mb", `"4mb" ${syntaxHelp}`],
@@ -71,7 +71,7 @@ describe("httpUpload's maxSize", () => {
       httpUpload({ maxSize: maxSize as Size, url: endpoint })
     ).toThrow(
       new TypeError(
-        `sendwich httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
+        `sendwich httpUpload option maxSize is not valid: ${problem}`
       )
     );
   });

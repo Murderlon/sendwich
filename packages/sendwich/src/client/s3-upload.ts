@@ -4,12 +4,22 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
 import { contentTypeOf, partsOf, requestOf, restrictionsOf } from "#protocol";
 import type { Restrictions } from "#protocol";
 import type { S3Request } from "#protocol/types";
 
+import {
+  credentialsCheck,
+  hook,
+  invalidOption,
+  invalidOptions,
+  nonEmptyText,
+  optional,
+  restrictionChecks,
+  timeoutCheck,
+  validOptions,
+} from "./checks.js";
 import type { UploadFailure } from "./failure.js";
 import { failure, serverFailure } from "./failure.js";
 import { looseHandle } from "./handle.js";
@@ -25,13 +35,7 @@ import { signsWith } from "./s3-authority.js";
 import { endpointAuthority } from "./s3-endpoint.js";
 import { isRefused, s3RefusalOf } from "./s3-refusal.js";
 import { signAuthority } from "./s3-sign.js";
-import {
-  called,
-  hook,
-  perFile,
-  requestFields,
-  restrictionFields,
-} from "./shared.js";
+import { called, perFile } from "./shared.js";
 import type { Batch, PreparedFile, Report, Strategy } from "./strategy.js";
 import { placeOf, transportFor } from "./transport.js";
 import type {
@@ -46,42 +50,90 @@ import type {
   UploadHandle,
 } from "./types.js";
 
-const decodeOptions = Schema.decodeUnknownResult(
-  Schema.Struct({
-    ...restrictionFields,
-    ...requestFields,
-    endpoint: Schema.optionalKey(Schema.NonEmptyString),
-    key: Schema.optionalKey(hook),
-    multipart: Schema.optionalKey(
-      Schema.declare(Predicate.or(Predicate.isBoolean, Predicate.isFunction), {
-        expected: "a boolean or a function",
-      })
-    ),
-    sign: Schema.optionalKey(hook),
-  }).check(
-    Schema.makeFilter(({ credentials, endpoint, headers, key, sign }) => {
-      if (endpoint === undefined) {
-        if (sign === undefined) {
-          return "pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself";
-        }
+interface Given {
+  readonly endpoint: boolean;
+  readonly key: boolean;
+  readonly routeOptions: boolean;
+  readonly sign: boolean;
+}
 
-        return (
-          (headers === undefined && credentials === undefined) ||
-          "leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request"
-        );
-      }
-
-      if (sign !== undefined) {
-        return "pass endpoint or sign, not both";
-      }
-
-      return (
-        key === undefined ||
-        "leave key out with endpoint, because the authorize function of the s3Handler route names each object"
+const pairing = ({ endpoint, key, routeOptions, sign }: Given) => {
+  if (!endpoint) {
+    if (!sign) {
+      return Option.some(
+        "pass endpoint, the URL of an s3Handler route, or sign, to presign each S3 request yourself"
       );
-    })
-  )
-);
+    }
+
+    return routeOptions
+      ? Option.some(
+          "leave headers and credentials out with sign, because they go only to an s3Handler route, and sign returns the headers of each S3 request"
+        )
+      : Option.none();
+  }
+
+  if (sign) {
+    return Option.some("pass endpoint or sign, not both");
+  }
+
+  return key
+    ? Option.some(
+        "leave key out with endpoint, because the authorize function of the s3Handler route names each object"
+      )
+    : Option.none();
+};
+
+const checkOptions = <Meta, Input>(
+  options: S3SignOptions<Meta, Input> | S3EndpointOptions
+) =>
+  Result.all({
+    ...restrictionChecks(options),
+    credentials: credentialsCheck(options.credentials),
+    endpoint: optional(
+      options.endpoint,
+      nonEmptyText(
+        "endpoint",
+        'Pass the URL of an s3Handler route, such as "/api/uploads".'
+      )
+    ),
+    key: optional(
+      options.key,
+      hook("key", "Pass a function that returns each file's object key.")
+    ),
+    multipart: optional(options.multipart, <M>(multipart: M) =>
+      Predicate.isBoolean(multipart) || Predicate.isFunction(multipart)
+        ? Result.succeed(multipart)
+        : invalidOption(
+            "multipart",
+            "is not a boolean or a function",
+            "Pass true to upload each file in parts, false to send each file in one PUT, or a function that decides for each file."
+          )
+    ),
+    sign: optional(
+      options.sign,
+      hook(
+        "sign",
+        "Pass a function that presigns each S3 request, such as one from signWithCredentials."
+      )
+    ),
+    timeout: timeoutCheck(options.timeout),
+  }).pipe(
+    Result.flatMap((checked) =>
+      Option.match(
+        pairing({
+          endpoint: checked.endpoint !== undefined,
+          key: checked.key !== undefined,
+          routeOptions:
+            options.headers !== undefined || checked.credentials !== undefined,
+          sign: checked.sign !== undefined,
+        }),
+        {
+          onNone: () => Result.succeed(checked),
+          onSome: invalidOptions,
+        }
+      )
+    )
+  );
 
 const headersOf = (
   request: S3Request,
@@ -168,7 +220,7 @@ const s3Strategy = <Meta, Input, Token>(
         serverFailure(
           `sendwich/client could not choose how to upload ${file.name} with the multipart option of s3Upload: ${detail}. Return true to upload the file in parts, or false to send it in one PUT.`
         ),
-      [Schema.Boolean, "it did not return a boolean"]
+      [Option.liftPredicate(Predicate.isBoolean), "it did not return a boolean"]
     );
   };
 
@@ -433,14 +485,7 @@ export function s3Upload<Meta = NoMeta, Input = undefined>(
 export function s3Upload<Meta, Input>(
   options: S3SignOptions<Meta, Input> | S3EndpointOptions
 ): UploadHandle<S3Object, Meta, Input> | UploadHandle<unknown, Meta, Input> {
-  const parsed = decodeOptions(options).pipe(
-    Result.getOrThrowWith(
-      (issue) =>
-        new TypeError(
-          `sendwich s3Upload options are not valid: ${issue.message}`
-        )
-    )
-  );
+  const parsed = validOptions("s3Upload", checkOptions(options));
 
   const settings: Settings = {
     multipart: options.multipart,

@@ -2,7 +2,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 
 interface WorkerLike {
   readonly addEventListener: (
@@ -39,9 +38,8 @@ self.addEventListener("message", async ({ data: { file, size } }) => {
 });
 `;
 
-const reply = Schema.decodeUnknownOption(
-  Schema.Struct({ blob: Schema.instanceOf(Blob) })
-);
+const isThumbnail = (data: unknown): data is { readonly blob: Blob } =>
+  Predicate.hasProperty(data, "blob") && data.blob instanceof Blob;
 
 const workerConstructor = (): Option.Option<WorkerConstructor> => {
   const host: unknown = globalThis;
@@ -89,10 +87,9 @@ export const thumbnail = (file: File, size: number) =>
     return yield* Effect.callback<Blob, ThumbnailFailure>((resume) => {
       worker.addEventListener("message", ({ data }) => {
         resume(
-          Option.match(reply(data), {
-            onNone: () => Effect.fail(new ThumbnailFailure()),
-            onSome: ({ blob }) => Effect.succeed(blob),
-          })
+          isThumbnail(data)
+            ? Effect.succeed(data.blob)
+            : Effect.fail(new ThumbnailFailure())
         );
       });
       worker.addEventListener("error", () => {

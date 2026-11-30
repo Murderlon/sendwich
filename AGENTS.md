@@ -6,7 +6,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 
 ## Code
 
-- Internals are Effect v4: Effect Schema parses every boundary (options, responses, what user callbacks return), fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. The public API is plain JavaScript (Promises, callbacks, framework-native state) and no public export names an Effect type. Bundle budgets are never bought by removing Effect.
+- Internals are Effect v4: fallible steps return an Effect, `Result` or `Option`, and failures are tagged errors. Effect Schema parses every server boundary. The zones that ship to the browser (`#protocol`, the client and every entry that imports it) never import Schema, and lint enforces it: they check with plain functions and `effect/Predicate` type guards the values that would fail silently or far from their cause, such as option values, what user callbacks return and the route reply fields later requests use. They skip what TypeScript already rejects, such as an option of the wrong type. The public API is plain JavaScript (Promises, callbacks, framework-native state) and no public export names an Effect type. Bundle budgets are never bought by removing Effect.
 - Types a public export names live in modules that export no Effect value, such as `#protocol/types`, `client/types.ts` or `server/s3-handler.ts`, imported with `import type`. Apps typecheck our `.d.ts` with `skipLibCheck` off, `lib` ES2022 and DOM, and no `@types/node`.
 - Upload behavior (state transitions, restrictions, retries, messages) lives in `sendwich/client`, so every binding gets it. A binding only subscribes to the uploader store and returns framework-native state and prop getters.
 - Client restrictions are a courtesy that saves a request; the app's backend is the authority.
@@ -14,7 +14,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 - Tests call the code the way a user does and assert the exact result they see. Anything with history (the uploader lifecycle, retries, concurrency) gets a model test over generated command sequences. Plant a bug before trusting a new test.
 - Lint debt only shrinks: every `oxlint-disable-next-line`, `@ts-expect-error` or Effect diagnostic override names its rule and carries `-- <reason>`. When you find a bad pattern, add a lint rule against it before cleaning it up.
 - Borrowed code keeps its upstream license notice: a `LICENSE` beside a vendored directory, or the third-party section of the root `LICENSE` and, when the code ships, the package's `LICENSE`.
-- A change an app developer can see adds a changeset (`pnpm changeset`). The release workflow turns the changesets into the version PR and the changelog.
+- A change an app developer can see adds a changeset (`pnpm changeset`), once sendwich has had its first release. Until then, `.changeset/first-sendwich-release.md` covers every change. The release workflow turns the changesets into the version PR and the changelog.
 - Before writing or reviewing Effect code, read the installed `effect` package's `AGENTS.md`, then the mirrors in `.agent_sources/` (`pnpm vendor:agent-sources`). Check uploadthing's and uppy's source there before inventing an approach they already solved.
 
 ## Zone table

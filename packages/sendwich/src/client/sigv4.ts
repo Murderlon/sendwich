@@ -3,14 +3,21 @@ import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 
 import { objectUrl, presign, requestOf } from "#protocol";
 import type { S3Request } from "#protocol/types";
 
+import {
+  hook,
+  invalidOption,
+  isNonEmptyString,
+  nonEmptyText,
+  validOptions,
+} from "./checks.js";
 import { messageOf } from "./failure.js";
-import { hook } from "./shared.js";
 import type { S3SignedRequest } from "./types.js";
 
 export interface S3Credentials {
@@ -26,22 +33,68 @@ export interface SignWithCredentialsOptions {
   readonly credentials: () => S3Credentials | Promise<S3Credentials>;
 }
 
-const decodeOptions = Schema.decodeUnknownResult(
-  Schema.Struct({
-    credentials: hook,
-    endpoint: Schema.URLFromString,
-    region: Schema.NonEmptyString,
-  })
-);
+const urlOf = (endpoint: string) =>
+  Predicate.isString(endpoint)
+    ? Result.getSuccess(Result.try(() => new URL(endpoint)))
+    : Option.none();
 
-const decodeCredentials = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    accessKeyId: Schema.NonEmptyString,
-    expiration: Schema.optionalKey(Schema.DateTimeUtcFromString),
-    secretAccessKey: Schema.NonEmptyString,
-    sessionToken: Schema.optionalKey(Schema.NonEmptyString),
-  })
-);
+const checkOptions = ({
+  credentials,
+  endpoint,
+  region,
+}: SignWithCredentialsOptions) =>
+  Result.all({
+    credentials: hook(
+      "credentials",
+      "Pass a function that returns current S3 credentials, such as ones your backend issues for this bucket."
+    )(credentials),
+    endpoint: Option.match(urlOf(endpoint), {
+      onNone: () =>
+        invalidOption(
+          "endpoint",
+          "is not an absolute URL",
+          'Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".'
+        ),
+      onSome: Result.succeed,
+    }),
+    region: nonEmptyText(
+      "region",
+      'Pass the region of the bucket, such as "us-east-1".'
+    )(region),
+  });
+
+const credentialsOf = (answer: S3Credentials) => {
+  if (!Predicate.isObject(answer)) {
+    return Option.none();
+  }
+
+  const { accessKeyId, expiration, secretAccessKey, sessionToken } = answer;
+
+  if (
+    !isNonEmptyString(accessKeyId) ||
+    !isNonEmptyString(secretAccessKey) ||
+    !(sessionToken === undefined || isNonEmptyString(sessionToken))
+  ) {
+    return Option.none();
+  }
+
+  const keys = {
+    accessKeyId,
+    secretAccessKey,
+    ...(sessionToken !== undefined && { sessionToken }),
+  };
+
+  if (expiration === undefined) {
+    return Option.some({ ...keys, expires: Number.POSITIVE_INFINITY });
+  }
+
+  return Predicate.isString(expiration)
+    ? Option.map(DateTime.make(expiration), (expires) => ({
+        ...keys,
+        expires: DateTime.toEpochMillis(expires),
+      }))
+    : Option.none();
+};
 
 class CredentialsFailure extends Data.TaggedError("CredentialsFailure")<{
   readonly cause?: unknown;
@@ -51,13 +104,9 @@ class CredentialsFailure extends Data.TaggedError("CredentialsFailure")<{
 export const signWithCredentials = (
   options: SignWithCredentialsOptions
 ): ((request: S3Request) => Promise<S3SignedRequest>) => {
-  const { endpoint, region } = decodeOptions(options).pipe(
-    Result.getOrThrowWith(
-      (issue) =>
-        new TypeError(
-          `sendwich signWithCredentials options are not valid: ${issue.message}`
-        )
-    )
+  const { endpoint, region } = validOptions(
+    "signWithCredentials",
+    checkOptions(options)
   );
 
   const credentials = Effect.runSync(
@@ -74,30 +123,24 @@ export const signWithCredentials = (
           try: () => Promise.resolve(options.credentials()),
         });
 
-        const parsed = yield* decodeCredentials(answer).pipe(
+        const parsed = yield* Effect.fromOption(credentialsOf(answer)).pipe(
           Effect.mapError(
-            (cause) =>
+            () =>
               new CredentialsFailure({
-                cause,
                 message:
                   "The credentials option of signWithCredentials returned an invalid value. Return { accessKeyId, secretAccessKey, sessionToken?, expiration? } with non-empty strings, and expiration as an ISO 8601 date when the credentials expire.",
               })
           )
         );
 
-        const expires =
-          parsed.expiration === undefined
-            ? Number.POSITIVE_INFINITY
-            : DateTime.toEpochMillis(parsed.expiration);
-
-        if (expires <= (yield* Clock.currentTimeMillis)) {
+        if (parsed.expires <= (yield* Clock.currentTimeMillis)) {
           return yield* new CredentialsFailure({
             message:
               "The credentials option of signWithCredentials returned expired credentials. Fetch fresh credentials and return their future ISO 8601 expiration.",
           });
         }
 
-        return { ...parsed, expires };
+        return parsed;
       });
 
       // oxlint-disable-next-line puppy-patterns/no-shared-pending-cache -- the cache lives as long as this signer, and every sign call runs it in its own root fiber that no file cancel interrupts

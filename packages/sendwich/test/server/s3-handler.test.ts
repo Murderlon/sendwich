@@ -12,15 +12,15 @@ import type {
 import { s3Handler, UploadRefusedError } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
+import {
+  openResponse,
+  signedRequestOf,
+  startResponse,
+} from "../../src/client/s3-replies.js";
 import type {
   EndpointRequest,
   StartRequest,
-} from "../../src/protocol/endpoint.js";
-import {
-  openResponse,
-  signResponse,
-  startResponse,
-} from "../../src/protocol/endpoint.js";
+} from "../../src/protocol/types.js";
 import { advance, fakeTime } from "../client/fixtures.js";
 
 type Claim = StartRequest["files"][number];
@@ -169,7 +169,7 @@ const openedOf = Effect.fnUntraced(function* openedOf(
 
   const { json } = yield* post(handler, { grant, type: "open" });
 
-  const opened = yield* Schema.decodeUnknownEffect(openResponse)(json).pipe(
+  const opened = yield* Effect.fromOption(openResponse(json)).pipe(
     Effect.orDie
   );
 
@@ -177,7 +177,7 @@ const openedOf = Effect.fnUntraced(function* openedOf(
 });
 
 const signedOf = (json: Schema.Json) =>
-  Schema.decodeUnknownEffect(signResponse)(json).pipe(Effect.orDie);
+  Effect.fromOption(signedRequestOf(json)).pipe(Effect.orDie);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -233,9 +233,9 @@ describe("s3Handler start", () => {
           type: "start",
         });
 
-        const { files } = yield* Schema.decodeUnknownEffect(startResponse)(
-          json
-        ).pipe(Effect.orDie);
+        const { files } = yield* Effect.fromOption(startResponse(json)).pipe(
+          Effect.orDie
+        );
 
         expect(files.map(({ partSize }) => partSize)).toStrictEqual([
           5_242_880, 26_843_546, 5_368_709_120,
@@ -976,7 +976,7 @@ describe("s3Handler content types", () => {
       type: "sign",
     });
 
-    return (yield* signedOf(json)).headers["content-type"];
+    return (yield* signedOf(json)).headers?.["content-type"];
   });
 
   it.effect.each([
@@ -1640,7 +1640,7 @@ const startedAt = Effect.fnUntraced(function* startedAt(
 
   const { json } = yield* answer(response);
 
-  const { files } = yield* Schema.decodeUnknownEffect(startResponse)(json).pipe(
+  const { files } = yield* Effect.fromOption(startResponse(json)).pipe(
     Effect.orDie
   );
 
@@ -1814,7 +1814,7 @@ const unreadable = (key: string, reading?: { readonly expiresIn?: number }) =>
   settled(() => avatars().url(key, reading));
 
 const keysOf = (json: Schema.Json) =>
-  Schema.decodeUnknownEffect(startResponse)(json).pipe(
+  Effect.fromOption(startResponse(json)).pipe(
     Effect.map(({ files }) => files.map(({ key }) => key)),
     Effect.orDie
   );
@@ -2082,9 +2082,9 @@ describe("s3Handler file paths and meta", () => {
           type: "start",
         });
 
-        const [grant] = (yield* Schema.decodeUnknownEffect(startResponse)(
-          json
-        ).pipe(Effect.orDie)).files.map((file) => file.grant);
+        const [grant] = (yield* Effect.fromOption(startResponse(json)).pipe(
+          Effect.orDie
+        )).files.map((file) => file.grant);
 
         s3Replies(pngObject);
 

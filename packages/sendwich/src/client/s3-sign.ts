@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 
 import {
   contentTypeOf,
@@ -12,22 +13,28 @@ import {
 import type { S3Request } from "#protocol/types";
 
 import { failure, serverFailure, userMessages } from "./failure.js";
-import type { Authority, S3Context, Target } from "./s3-authority.js";
+import type {
+  Authority,
+  S3Context,
+  SignedRequest,
+  Target,
+} from "./s3-authority.js";
 import { phraseOf, signsWith } from "./s3-authority.js";
+import { signedRequestOf } from "./s3-replies.js";
 import { called, randomKey } from "./shared.js";
 import type { PreparedFile } from "./strategy.js";
 import { placeOf } from "./transport.js";
-import type { S3SignOptions } from "./types.js";
+import type { S3SignedRequest, S3SignOptions } from "./types.js";
 
-const signedRequest = Schema.Struct({
-  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  url: Schema.URLFromString,
-});
+const signAnswer = (
+  answer: S3SignedRequest | { readonly deny: string }
+): Option.Option<{ readonly deny: string } | SignedRequest> =>
+  Predicate.hasProperty(answer, "deny") && Predicate.isString(answer.deny)
+    ? Option.some({ deny: answer.deny })
+    : signedRequestOf(answer);
 
-const signAnswer = Schema.Union([
-  Schema.Struct({ deny: Schema.String }),
-  signedRequest,
-]);
+const keyOf = (key: string) =>
+  Predicate.isString(key) ? Result.getSuccess(objectKey(key)) : Option.none();
 
 const signer = "the sign option";
 
@@ -86,7 +93,7 @@ export const signAuthority = <Meta, Input>({
                 `sendwich/client could not name the S3 object for ${file.name} with the key option of s3Upload: ${detail}. Return a non-empty object key such as "photos/${file.name}".`
               ),
             [
-              objectKey,
+              keyOf,
               "it did not return a non-empty key of well-formed Unicode without . or .. segments, which a URL cannot carry",
             ]
           );

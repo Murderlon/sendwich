@@ -3,12 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { s3Handler } from "sendwich/server";
 
+import { openResponse } from "../../src/client/s3-replies.js";
 import type {
   EndpointRequest,
   SignRequest,
   StartRequest,
-} from "../../src/protocol/endpoint.js";
-import { openResponse } from "../../src/protocol/endpoint.js";
+} from "../../src/protocol/types.js";
 import { sign } from "./backend.js";
 
 const minio = "http://localhost:9002/puppy";
@@ -61,7 +61,7 @@ const grantFor = (file: StartRequest["files"][number]) =>
 
 const openFor = (grant: string) =>
   post({ grant, type: "open" }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(openResponse)),
+    Effect.flatMap((json) => Effect.fromOption(openResponse(json))),
     Effect.orDie
   );
 
