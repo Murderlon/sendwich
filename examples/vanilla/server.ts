@@ -45,29 +45,32 @@ const vite = await createVite({
   server: { hmr: { server }, middlewareMode: true },
 });
 
-const respond = async (incoming: IncomingMessage, outgoing: ServerResponse) => {
+const requestOf = async (incoming: IncomingMessage) => {
   const method = incoming.method ?? "GET";
 
-  const request = new Request(
-    `http://${incoming.headers.host}${incoming.url}`,
-    {
-      body:
-        method === "GET" || method === "HEAD" ? null : await buffer(incoming),
-      headers: Object.entries(incoming.headers).flatMap(([name, value]) =>
-        value === undefined ? [] : [[name, String(value)]]
-      ),
-      method,
-    }
-  );
-
-  const response = await api(request).catch((error: unknown) => {
-    process.stderr.write(`${String(error)}\n`);
-
-    return new Response(null, { status: 500 });
+  return new Request(`http://${incoming.headers.host}${incoming.url}`, {
+    body: method === "GET" || method === "HEAD" ? null : await buffer(incoming),
+    headers: Object.entries(incoming.headers).flatMap(([name, value]) =>
+      value === undefined ? [] : [[name, String(value)]]
+    ),
+    method,
   });
+};
 
-  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-  outgoing.end(Buffer.from(await response.arrayBuffer()));
+const respond = async (incoming: IncomingMessage, outgoing: ServerResponse) => {
+  try {
+    const response = await api(await requestOf(incoming));
+
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+    outgoing.end(Buffer.from(await response.arrayBuffer()));
+  } catch (error) {
+    if (incoming.destroyed || outgoing.headersSent) {
+      return;
+    }
+
+    process.stderr.write(`${String(error)}\n`);
+    outgoing.writeHead(500).end();
+  }
 };
 
 server.on("request", (incoming, outgoing) => {
