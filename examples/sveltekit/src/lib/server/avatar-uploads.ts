@@ -1,8 +1,11 @@
 import { s3Handler } from "sendwich/server";
+import type { StoredObject } from "sendwich/server";
 
 import { avatarRules } from "#lib/rules.js";
 import { bucket, secret } from "#lib/server/s3.js";
-import { saveAvatar } from "#lib/server/saved-avatars.js";
+import type { SavedAvatar } from "#lib/upload.js";
+
+const saved = new Map<string, StoredObject>();
 
 export const avatars = s3Handler({
   ...avatarRules,
@@ -22,9 +25,30 @@ export const avatars = s3Handler({
   name: "avatars",
   onUploaded: async ({ object, owner, url }) => {
     process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
-    saveAvatar(owner, object);
+    saved.set(owner, object);
 
     return { key: object.key, url: await url(object.key) };
   },
   secret,
 });
+
+export const savedAvatar = async (
+  user: App.Locals["user"]
+): Promise<SavedAvatar | null> => {
+  const object = user === null ? undefined : saved.get(user.id);
+
+  if (object === undefined) {
+    return null;
+  }
+
+  const url = await avatars.url(object.key);
+
+  return {
+    id: object.key,
+    name: "Profile photo",
+    preview: url,
+    result: { key: object.key, url },
+    size: object.size,
+    type: object.type,
+  };
+};

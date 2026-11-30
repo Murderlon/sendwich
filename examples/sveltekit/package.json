@@ -19,7 +19,9 @@
     "@sveltejs/adapter-node": "catalog:",
     "@sveltejs/kit": "catalog:",
     "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@tailwindcss/vite": "catalog:",
     "svelte": "catalog:",
+    "tailwindcss": "catalog:",
     "vite": "catalog:"
   }
 }

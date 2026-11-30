@@ -1,20 +1,25 @@
 <script lang="ts">
-  import Attachments from "#lib/attachments.svelte"
-  import Avatar from "#lib/avatar.svelte"
+  import ProfilePhoto from "#lib/profile-photo.svelte"
+  import SupportRequest from "#lib/support-request.svelte"
 
   import type { PageProps } from "./$types.js"
 
-  let { data }: PageProps = $props()
+  let { data, form }: PageProps = $props()
 
-  let shown = $state(true)
+  let hydrated = $state(false)
+
+  $effect(() => {
+    hydrated = true
+  })
 </script>
 
-<h1>sendwich playground</h1>
-<h2>Avatar</h2>
-<Avatar saved={data.avatar} />
-<h2>Attachments</h2>
-<label><input type="checkbox" bind:checked={shown} /> Show the uploader</label>
-{#if shown}
-  <Attachments ticketId="T-1" />
-{/if}
-<p><a href="/two">Two uploaders</a></p>
+<main data-hydrated={hydrated} class="mx-auto max-w-xl space-y-6 px-4 py-12">
+  <header>
+    <h1 class="text-2xl font-semibold">Account</h1>
+    <p class="text-sm text-gray-500">
+      {data.user === null ? "Signed out" : `Signed in as ${data.user.id}`}
+    </p>
+  </header>
+  <ProfilePhoto saved={data.avatar} />
+  <SupportRequest {form} />
+</main>

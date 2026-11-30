@@ -1,0 +1,97 @@
+interface Attachment {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+  readonly caption: string;
+}
+
+interface SupportRequest {
+  readonly number: number;
+  readonly subject: string;
+  readonly message: string;
+  readonly attachments: readonly Attachment[];
+}
+
+export interface SentRequest {
+  readonly number: number;
+  readonly subject: string;
+  readonly attachments: readonly Pick<Attachment, "caption" | "name">[];
+}
+
+export type RequestReply =
+  | { readonly sent: SentRequest }
+  | { readonly message: string };
+
+const attachments = new Map<string, Attachment>();
+
+const requests: SupportRequest[] = [];
+
+const textOf = (value: FormDataEntryValue | null) =>
+  value === null || value instanceof File ? "" : value.trim();
+
+export const saveAttachment = async (request: Request) => {
+  const form = await request.formData();
+  const file = form.get("file");
+
+  if (!(file instanceof File)) {
+    return Response.json(
+      { message: "Send the file as the file field of a multipart body." },
+      { status: 400 }
+    );
+  }
+
+  const attachment: Attachment = {
+    caption: textOf(form.get("caption")),
+    id: crypto.randomUUID(),
+    name: file.name,
+    size: file.size,
+    type: file.type,
+  };
+
+  attachments.set(attachment.id, attachment);
+  process.stdout.write(
+    `received ${file.name} ${file.type} ${file.size} caption=${JSON.stringify(attachment.caption)}\n`
+  );
+
+  return Response.json({ id: attachment.id, name: file.name, size: file.size });
+};
+
+export const createRequest = (form: FormData): RequestReply => {
+  const subject = textOf(form.get("subject"));
+  const ids = form.getAll("attachment");
+
+  const found = ids.flatMap((id) => {
+    const attachment = attachments.get(textOf(id));
+
+    return attachment === undefined ? [] : [attachment];
+  });
+
+  if (subject === "") {
+    return { message: "Add a subject so we know what your request is about." };
+  }
+
+  if (found.length !== ids.length) {
+    return { message: "An attachment is missing. Remove it and add it again." };
+  }
+
+  const request = {
+    attachments: found,
+    message: textOf(form.get("message")),
+    number: requests.length + 1,
+    subject,
+  };
+
+  requests.push(request);
+  process.stdout.write(
+    `request #${request.number} ${subject} attachments=${found.length}\n`
+  );
+
+  return {
+    sent: {
+      attachments: found.map(({ caption, name }) => ({ caption, name })),
+      number: request.number,
+      subject,
+    },
+  };
+};

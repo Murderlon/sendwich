@@ -1,28 +1,22 @@
-import { avatars } from "#lib/server/avatar-uploads.js";
-import { savedAvatar } from "#lib/server/saved-avatars.js";
-import type { SavedAvatar } from "#lib/upload.js";
+import { fail } from "@sveltejs/kit";
 
-import type { PageServerLoad } from "./$types.js";
+import { savedAvatar } from "#lib/server/avatar-uploads.js";
+import { createRequest } from "#lib/server/support.js";
 
-export const load: PageServerLoad = async ({ locals }) => {
-  const object = locals.user === null ? null : savedAvatar(locals.user.id);
+import type { Actions, PageServerLoad } from "./$types.js";
 
-  if (object === null) {
-    return { avatar: null };
-  }
+export const load: PageServerLoad = async ({ locals }) => ({
+  avatar: await savedAvatar(locals.user),
+  user: locals.user,
+});
 
-  const url = await avatars.url(object.key);
+export const actions = {
+  default: async ({ locals, request }) => {
+    const reply =
+      locals.user === null
+        ? { message: "Sign in to send a support request." }
+        : createRequest(await request.formData());
 
-  const avatar: SavedAvatar = {
-    id: object.key,
-    meta: {},
-    name: "Current avatar",
-    preview: url,
-    relativePath: null,
-    result: { key: object.key, url },
-    size: object.size,
-    type: object.type,
-  };
-
-  return { avatar };
-};
+    return "message" in reply ? fail(400, reply) : reply;
+  },
+} satisfies Actions;
