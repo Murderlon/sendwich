@@ -347,16 +347,6 @@ importers:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)
 
-  examples/playground-vanilla:
-    dependencies:
-      sendwich:
-        specifier: workspace:*
-        version: link:../../packages/sendwich
-    devDependencies:
-      vite:
-        specifier: 'catalog:'
-        version: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)
-
   examples/playground-vue:
     dependencies:
       nuxt:

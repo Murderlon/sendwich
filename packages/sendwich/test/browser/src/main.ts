@@ -14,7 +14,7 @@ const byId = <E extends HTMLElement>(
   const found = document.querySelector(`#${id}`);
 
   if (!(found instanceof kind)) {
-    throw new TypeError(`The playground markup has no #${id}`);
+    throw new TypeError(`The fixture markup has no #${id}`);
   }
 
   return found;

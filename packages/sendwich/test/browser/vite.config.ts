@@ -5,7 +5,7 @@ export default defineConfig({
     proxy: {
       "/api": {
         changeOrigin: false,
-        target: process.env.PUPPY_SERVER ?? "http://127.0.0.1:3000",
+        target: process.env.SENDWICH_LIVE_SERVER ?? "http://127.0.0.1:3000",
       },
     },
   },
