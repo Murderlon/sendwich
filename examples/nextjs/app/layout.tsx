@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-import "./style.css";
+import "./app.css";
 
-export const metadata: Metadata = { title: "sendwich playground" };
+export const metadata: Metadata = {
+  title: "Account · sendwich Next.js example",
+};
 
 const RootLayout = ({ children }: { readonly children: ReactNode }) => (
   <html lang="en">
-    <body>{children}</body>
+    <body className="bg-gray-50 text-gray-900 antialiased">{children}</body>
   </html>
 );
 

@@ -1,0 +1,81 @@
+import { db } from "./db";
+import type { Attachment } from "./db";
+
+export interface SentRequest {
+  readonly number: number;
+  readonly subject: string;
+  readonly attachments: readonly Pick<Attachment, "caption" | "name">[];
+}
+
+export type RequestReply =
+  | { readonly sent: SentRequest }
+  | { readonly message: string };
+
+const textOf = (value: FormDataEntryValue | null) =>
+  value === null || value instanceof File ? "" : value.trim();
+
+export const saveAttachment = async (request: Request) => {
+  const form = await request.formData();
+  const file = form.get("file");
+
+  if (!(file instanceof File)) {
+    return Response.json(
+      { message: "Send the file as the file field of a multipart body." },
+      { status: 400 }
+    );
+  }
+
+  const attachment: Attachment = {
+    caption: textOf(form.get("caption")),
+    id: crypto.randomUUID(),
+    name: file.name,
+    size: file.size,
+    type: file.type,
+  };
+
+  db.attachments.set(attachment.id, attachment);
+  process.stdout.write(
+    `received ${file.name} ${file.type} ${file.size} caption=${JSON.stringify(attachment.caption)}\n`
+  );
+
+  return Response.json({ id: attachment.id, name: file.name, size: file.size });
+};
+
+export const createRequest = (form: FormData): RequestReply => {
+  const subject = textOf(form.get("subject"));
+  const ids = form.getAll("attachment");
+
+  const attachments = ids.flatMap((id) => {
+    const found = db.attachments.get(textOf(id));
+
+    return found === undefined ? [] : [found];
+  });
+
+  if (subject === "") {
+    return { message: "Add a subject so we know what your request is about." };
+  }
+
+  if (attachments.length !== ids.length) {
+    return { message: "An attachment is missing. Remove it and add it again." };
+  }
+
+  const request = {
+    attachments,
+    message: textOf(form.get("message")),
+    number: db.requests.length + 1,
+    subject,
+  };
+
+  db.requests.push(request);
+  process.stdout.write(
+    `request #${request.number} ${subject} attachments=${attachments.length}\n`
+  );
+
+  return {
+    sent: {
+      attachments: attachments.map(({ caption, name }) => ({ caption, name })),
+      number: request.number,
+      subject,
+    },
+  };
+};
