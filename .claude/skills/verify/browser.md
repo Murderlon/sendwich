@@ -15,6 +15,8 @@ cd "$S/browser" && F="$S/files"
 
 `drive.mts` performs one action on `--target` (default `#attachments-drop`). It then prints the `--list` items (default `#attachments-files`) and every `role="alert"` until the items settle, or until `--timeout-ms` runs out. Each item prints as its `data-state`, then its text nodes. Every run writes `<action>.png`, `dragging.png` for drops, and a `.webm` video into `--out`. Its usage line lists every flag.
 
+After the action, `drive.mts` runs each `--fill <selector>=<text>` (split at the last `=`), then each `--click-after`, in order. `--wait-for <selector>` stops the watch when that element appears and prints its text and its link's `href` or its own `src`.
+
 ```sh
 D="node drive.mts --url $PG"
 $D --out "$OUT/drop" drop "$F/a.png" "$F/b.png" "$F/c.png"   # real CDP drag; prints data-state while dragging

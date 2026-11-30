@@ -518,13 +518,9 @@ Uppy's plugins and events are what let it offer so many sources and UIs. The cos
 
 ## Contribute
 
-Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. The playgrounds in `examples/` pair each binding with a small receiver. The S3 ones need MinIO:
+Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. `pnpm test` skips the S3 tests unless you set `PUPPY_MINIO=1`; they then start their own MinIO in Docker.
 
-```sh
-docker compose -f examples/compose.minio.yaml up -d
-```
-
-`pnpm test` skips the S3 tests unless you set `PUPPY_MINIO=1`.
+The apps in [`examples/`](examples) show sendwich in Next.js, Nuxt, SvelteKit and plain TypeScript. [`examples/README.md`](examples/README.md) says how to run them.
 
 ## Acknowledgments
 
