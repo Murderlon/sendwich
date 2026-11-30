@@ -5,12 +5,7 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
 import { objectKey } from "#protocol";
-import type {
-  Json,
-  RefusalBody,
-  RefusalCode,
-  RefusalIssue,
-} from "#protocol/types";
+import type { Json, RefusalCode } from "#protocol/types";
 
 import { isNonEmptyString, isStringRecord } from "./checks.js";
 import type { SignedRequest } from "./s3-authority.js";
@@ -100,48 +95,24 @@ const refusalCodes: readonly RefusalCode[] = [
   "too_large",
 ];
 
-const isPathSegment = (segment: unknown): segment is string | number =>
-  Predicate.isString(segment) || Predicate.isNumber(segment);
+export interface Refusal {
+  readonly code: RefusalCode;
+  readonly data: Json;
+  readonly detail: string;
+  readonly message: string;
+}
 
-const isRefusalIssue = (issue: unknown): issue is RefusalIssue =>
-  Predicate.hasProperty(issue, "file") &&
-  (issue.file === null || Predicate.isString(issue.file)) &&
-  Predicate.hasProperty(issue, "message") &&
-  Predicate.isString(issue.message) &&
-  Predicate.hasProperty(issue, "path") &&
-  Arr.isArray(issue.path) &&
-  issue.path.every(isPathSegment);
-
-export const refusalBody = (json: Json): Option.Option<RefusalBody> => {
+export const refusalBody = (json: Json): Option.Option<Refusal> => {
   if (!Predicate.isObject(json)) {
     return Option.none();
   }
 
-  const { code, detail, issues, message } = json;
+  const { code, detail, message } = json;
   const known = refusalCodes.find((candidate) => candidate === code);
 
-  if (
-    known === undefined ||
-    !Predicate.isString(detail) ||
-    !Predicate.isString(message)
-  ) {
-    return Option.none();
-  }
-
-  if (issues === undefined) {
-    return Option.some({ code: known, detail, message });
-  }
-
-  return Arr.isArray(issues) && issues.every(isRefusalIssue)
-    ? Option.some({
-        code: known,
-        detail,
-        issues: issues.map(({ file, message: said, path }) => ({
-          file,
-          message: said,
-          path,
-        })),
-        message,
-      })
+  return known !== undefined &&
+    Predicate.isString(detail) &&
+    Predicate.isString(message)
+    ? Option.some({ code: known, data: json, detail, message })
     : Option.none();
 };

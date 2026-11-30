@@ -9,7 +9,6 @@ import type {
   CompleteRequest,
   Json,
   OpenRequest,
-  RefusalBody,
   SignRequest,
 } from "#protocol/types";
 
@@ -24,6 +23,7 @@ import {
   signedRequestOf,
   startResponse,
 } from "./s3-replies.js";
+import type { Refusal } from "./s3-replies.js";
 import { headerRecord, recordOption } from "./shared.js";
 import type { PreparedFile } from "./strategy.js";
 import type { Reply } from "./transport.js";
@@ -35,11 +35,11 @@ const headersProblem = (detail: string) =>
     `sendwich/client could not build the route's request headers from the headers option of s3Upload: ${detail}. Return an object of header names to string values.`
   );
 
-const spends = ({ code }: RefusalBody) =>
+const spends = ({ code }: Refusal) =>
   code === "forbidden" || code === "not_stored";
 
 const endpointRefusal = (
-  refusal: Option.Option<RefusalBody>,
+  refusal: Option.Option<Refusal>,
   reply: Reply,
   place: string
 ): UploadFailure =>
@@ -56,11 +56,11 @@ const endpointRefusal = (
       });
     },
     onSome: (body) => {
-      const { detail, message } = body;
+      const { data, detail, message } = body;
 
       if (body.code === "forbidden" || body.code === "bad_input") {
         return failure(
-          { code: body.code, data: body, detail, retryable: false },
+          { code: body.code, data, detail, retryable: false },
           message
         );
       }

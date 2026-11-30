@@ -272,19 +272,19 @@ it.live(
 it.each([
   [
     { ...options, endpoint: "relative/bucket" },
-    'sendwich signWithCredentials options are not valid: endpoint is not an absolute URL. Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".\n  at ["endpoint"]',
+    'sendwich signWithCredentials option endpoint is not an absolute URL. Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".',
   ],
   [
     { ...options, endpoint: 42 },
-    'sendwich signWithCredentials options are not valid: endpoint is not an absolute URL. Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".\n  at ["endpoint"]',
+    'sendwich signWithCredentials option endpoint is not an absolute URL. Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".',
   ],
   [
     { ...options, region: "" },
-    'sendwich signWithCredentials options are not valid: region is not a non-empty string. Pass the region of the bucket, such as "us-east-1".\n  at ["region"]',
+    'sendwich signWithCredentials option region is not a non-empty string. Pass the region of the bucket, such as "us-east-1".',
   ],
   [
     { endpoint: options.endpoint, region: options.region },
-    'sendwich signWithCredentials options are not valid: credentials is not a function. Pass a function that returns current S3 credentials, such as ones your backend issues for this bucket.\n  at ["credentials"]',
+    "sendwich signWithCredentials option credentials is not a function. Pass a function that returns current S3 credentials, such as ones your backend issues for this bucket.",
   ],
 ])("rejects malformed options at construction: %j", (malformed, message) => {
   // @ts-expect-error -- JavaScript callers may omit the credentials callback or pass a value of another type

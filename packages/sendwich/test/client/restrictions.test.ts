@@ -61,10 +61,6 @@ describe("httpUpload's maxSize", () => {
     [1.5, `1.5 ${sizeHelp}`],
     [Number.NaN, `NaN ${sizeHelp}`],
     [Number.POSITIVE_INFINITY, `Infinity ${sizeHelp}`],
-    [
-      true,
-      'maxSize is not a number or a string. Pass a byte count such as 4000000, or a size such as "4MB".',
-    ],
     ["4 MB", `"4 MB" ${syntaxHelp}`],
     ["1e3MB", `"1e3MB" ${syntaxHelp}`],
     ["4mb", `"4mb" ${syntaxHelp}`],
@@ -75,7 +71,7 @@ describe("httpUpload's maxSize", () => {
       httpUpload({ maxSize: maxSize as Size, url: endpoint })
     ).toThrow(
       new TypeError(
-        `sendwich httpUpload options are not valid: ${problem}\n  at ["maxSize"]`
+        `sendwich httpUpload option maxSize is not valid: ${problem}`
       )
     );
   });

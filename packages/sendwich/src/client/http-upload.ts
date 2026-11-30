@@ -9,9 +9,9 @@ import type { Json } from "#protocol/types";
 
 import {
   credentialsCheck,
-  headersCheck,
   hook,
   invalidOption,
+  invalidOptions,
   isNonEmptyString,
   jsonOf,
   nonEmptyText,
@@ -53,7 +53,7 @@ const checkOptions = <Meta, Input>(options: HttpUploadOptions<Meta, Input>) =>
     body: optional(
       options.body,
       oneOf(
-        ["body"],
+        "body",
         ["multipart", "raw"],
         'Pass "multipart" to send the file in a form, or "raw" to send the file alone as the request body.'
       )
@@ -62,29 +62,28 @@ const checkOptions = <Meta, Input>(options: HttpUploadOptions<Meta, Input>) =>
     errorMessage: optional(
       options.errorMessage,
       hook(
-        ["errorMessage"],
+        "errorMessage",
         "Pass a function that returns the message to show when the endpoint refuses an upload."
       )
     ),
     field: optional(
       options.field,
       nonEmptyText(
-        ["field"],
+        "field",
         'Pass the name of the form field the endpoint reads the file from, such as "file".'
       )
     ),
     fields: optional(
       options.fields,
       hook(
-        ["fields"],
+        "fields",
         "Pass a function that returns the form fields to send with each file."
       )
     ),
-    headers: headersCheck(options.headers),
     method: optional(
       options.method,
       oneOf(
-        ["method"],
+        "method",
         ["PATCH", "POST", "PUT"],
         'Pass the HTTP method the endpoint takes, such as "PUT".'
       )
@@ -94,7 +93,7 @@ const checkOptions = <Meta, Input>(options: HttpUploadOptions<Meta, Input>) =>
       isNonEmptyString(options.url) || Predicate.isFunction(options.url)
         ? Result.succeed(options.url)
         : invalidOption(
-            ["url"],
+            "url",
             "is not a non-empty string or a function",
             'Pass the endpoint URL, such as "/api/upload", or a function that returns the URL for each file.'
           ),
@@ -102,11 +101,9 @@ const checkOptions = <Meta, Input>(options: HttpUploadOptions<Meta, Input>) =>
     Result.flatMap((checked) =>
       checked.body === "raw" &&
       (checked.field !== undefined || checked.fields !== undefined)
-        ? Result.fail({
-            message:
-              "A raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body.",
-            path: [checked.field === undefined ? "fields" : "field"],
-          })
+        ? invalidOptions(
+            "a raw body sends the file alone, so it has no form fields. Remove field and fields, or send a multipart body"
+          )
         : Result.succeed(checked)
     )
   );

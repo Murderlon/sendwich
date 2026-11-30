@@ -401,8 +401,8 @@ describe("httpUpload(...).upload", () => {
         });
 
         expect([concurrency, attempts]).toStrictEqual([
-          'sendwich upload options are not valid: concurrency is not a whole number of 1 or more. Pass how many files upload at once, such as 3.\n  at ["concurrency"]',
-          'sendwich upload options are not valid: retry.attempts is not a whole number of 1 or more. Pass how many times to try each file, such as 3.\n  at ["retry"]["attempts"]',
+          "sendwich upload option concurrency is not a whole number of 1 or more. Pass how many files upload at once, such as 3.",
+          "sendwich upload option retry.attempts is not a whole number of 1 or more. Pass how many times to try each file, such as 3.",
         ]);
         expect(backend.sent).toStrictEqual([]);
       })

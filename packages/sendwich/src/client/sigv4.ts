@@ -45,20 +45,20 @@ const checkOptions = ({
 }: SignWithCredentialsOptions) =>
   Result.all({
     credentials: hook(
-      ["credentials"],
+      "credentials",
       "Pass a function that returns current S3 credentials, such as ones your backend issues for this bucket."
     )(credentials),
     endpoint: Option.match(urlOf(endpoint), {
       onNone: () =>
         invalidOption(
-          ["endpoint"],
+          "endpoint",
           "is not an absolute URL",
           'Pass the URL of the bucket, such as "https://photos.s3.us-east-1.amazonaws.com".'
         ),
       onSome: Result.succeed,
     }),
     region: nonEmptyText(
-      ["region"],
+      "region",
       'Pass the region of the bucket, such as "us-east-1".'
     )(region),
   });

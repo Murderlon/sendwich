@@ -10,7 +10,6 @@ import { restrictionsOf } from "#protocol";
 
 import {
   count,
-  headersCheck,
   hook,
   isStringRecord,
   jsonOf,
@@ -66,19 +65,18 @@ const checkOptions = <Meta, Input>(options: TusUploadOptions<Meta, Input>) =>
     chunkSize: optional(
       options.chunkSize,
       count(
-        ["chunkSize"],
+        "chunkSize",
         "Pass the bytes each PATCH request sends, such as 5000000."
       )
     ),
     endpoint: nonEmptyText(
-      ["endpoint"],
+      "endpoint",
       'Pass the URL of the tus server, such as "https://tus.example.com/files/".'
     )(options.endpoint),
-    headers: headersCheck(options.headers),
     metadata: optional(
       options.metadata,
       hook(
-        ["metadata"],
+        "metadata",
         "Pass a function that returns the upload metadata of each file."
       )
     ),

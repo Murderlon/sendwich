@@ -2,16 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
-import type { Issue } from "#protocol/types";
-
-import {
-  accept,
-  count,
-  invalidOption,
-  optional,
-  size,
-  validOptions,
-} from "./checks.js";
+import { accept, count, optional, size, validOptions } from "./checks.js";
 import { abandon, addedOf } from "./lifecycle.js";
 import { aborted } from "./shared.js";
 import type { StoreOptions } from "./store.js";
@@ -56,56 +47,35 @@ const readerOf = <Input>(
 type Source = NonNullable<UploaderFields<never, never, never>["source"]>;
 
 const retryCheck = (retry: { readonly attempts?: number }) =>
-  Predicate.isObject(retry)
-    ? Result.map(
-        optional(
-          retry.attempts,
-          count(
-            ["retry", "attempts"],
-            "Pass how many times to try each file, such as 3."
-          )
-        ),
-        (attempts) => ({ attempts })
+  Result.map(
+    optional(
+      retry.attempts,
+      count(
+        "retry.attempts",
+        "Pass how many times to try each file, such as 3."
       )
-    : invalidOption(
-        ["retry"],
-        "is not an object",
-        "Pass { attempts }, such as { attempts: 3 }."
-      );
+    ),
+    (attempts) => ({ attempts })
+  );
 
 const previewCheck = (
   preview: PreviewOption
-): Result.Result<PreviewOption, Issue> => {
-  if (Predicate.isBoolean(preview)) {
-    return Result.succeed(preview);
-  }
-
-  return Predicate.isObject(preview)
-    ? Result.map(
+): Result.Result<PreviewOption, string> =>
+  Predicate.isBoolean(preview)
+    ? Result.succeed(preview)
+    : Result.map(
         count(
-          ["preview", "size"],
+          "preview.size",
           "Pass the longest side of each preview in pixels, such as 200."
         )(preview.size),
         (side) => ({ size: side })
-      )
-    : invalidOption(
-        ["preview"],
-        "is not a boolean or an object",
-        "Pass true to show a preview of each image, or { size } with its longest side in pixels, such as { size: 200 }."
       );
-};
 
 const sourceCheck = (source: Source) =>
-  Predicate.isObject(source)
-    ? Result.all({
-        accept: optional(source.accept, accept(["source", "accept"])),
-        maxSize: optional(source.maxSize, size(["source", "maxSize"])),
-      })
-    : invalidOption(
-        ["source"],
-        "is not an object",
-        'Pass { accept, maxSize } to limit the files a user picks before transform runs, such as { maxSize: "40MB" }.'
-      );
+  Result.all({
+    accept: optional(source.accept, accept("source.accept")),
+    maxSize: optional(source.maxSize, size("source.maxSize")),
+  });
 
 const limits = (
   call: "upload" | "uploader",
@@ -120,7 +90,7 @@ const limits = (
     Result.all({
       concurrency: optional(
         given.concurrency,
-        count(["concurrency"], "Pass how many files upload at once, such as 3.")
+        count("concurrency", "Pass how many files upload at once, such as 3.")
       ),
       preview: optional(given.preview, previewCheck),
       retry: optional(given.retry, retryCheck),

@@ -675,35 +675,31 @@ describe("s3Upload options", () => {
     ],
     [
       { key: "photos", sign: presigned },
-      'sendwich s3Upload options are not valid: key is not a function. Pass a function that returns each file\'s object key.\n  at ["key"]',
+      "sendwich s3Upload option key is not a function. Pass a function that returns each file's object key.",
     ],
     [
       { multipart: "auto", sign: presigned },
-      'sendwich s3Upload options are not valid: multipart is not a boolean or a function. Pass true to upload each file in parts, false to send each file in one PUT, or a function that decides for each file.\n  at ["multipart"]',
+      "sendwich s3Upload option multipart is not a boolean or a function. Pass true to upload each file in parts, false to send each file in one PUT, or a function that decides for each file.",
     ],
     [
       { sign: "presigned" },
-      'sendwich s3Upload options are not valid: sign is not a function. Pass a function that presigns each S3 request, such as one from signWithCredentials.\n  at ["sign"]',
+      "sendwich s3Upload option sign is not a function. Pass a function that presigns each S3 request, such as one from signWithCredentials.",
     ],
     [
       { endpoint: "" },
-      'sendwich s3Upload options are not valid: endpoint is not a non-empty string. Pass the URL of an s3Handler route, such as "/api/uploads".\n  at ["endpoint"]',
+      'sendwich s3Upload option endpoint is not a non-empty string. Pass the URL of an s3Handler route, such as "/api/uploads".',
     ],
     [
       { credentials: "always", endpoint: "/api/uploads" },
-      'sendwich s3Upload options are not valid: credentials is not "include", "omit" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.\n  at ["credentials"]',
-    ],
-    [
-      { endpoint: "/api/uploads", headers: "Bearer t" },
-      'sendwich s3Upload options are not valid: headers is not an object or a function. Pass an object of header names to string values, or a function that returns one.\n  at ["headers"]',
+      'sendwich s3Upload option credentials is not "include", "omit" or "same-origin". Pass "include" to send cookies to an endpoint on another origin, or leave credentials out to send them only to the same origin.',
     ],
     [
       { maxFiles: 0, sign: presigned },
-      'sendwich s3Upload options are not valid: maxFiles is not a whole number of 1 or more. Pass the most files one upload takes, such as 10.\n  at ["maxFiles"]',
+      "sendwich s3Upload option maxFiles is not a whole number of 1 or more. Pass the most files one upload takes, such as 10.",
     ],
     [
       { sign: presigned, timeout: -1 },
-      'sendwich s3Upload options are not valid: timeout is not a whole number of 1 or more. Pass the milliseconds a request may go without progress before it fails, such as 30000.\n  at ["timeout"]',
+      "sendwich s3Upload option timeout is not a whole number of 1 or more. Pass the milliseconds a request may go without progress before it fails, such as 30000.",
     ],
   ])("throws a TypeError at construction for %j", (options, message) => {
     // @ts-expect-error -- the test passes options a JavaScript caller could, which the types reject.
@@ -847,7 +843,7 @@ describe("s3Upload with a route that answers what s3Handler never sends", () => 
   );
 
   it.effect(
-    "shows the route's refusal, and keeps only the refusal fields in the error data",
+    "shows the route's refusal, and passes its body on as the error data",
     () =>
       Effect.gen(function* refused() {
         route(
@@ -881,8 +877,14 @@ describe("s3Upload with a route that answers what s3Handler never sends", () => 
             data: {
               code: "bad_input",
               detail: "The caption is missing.",
+              internal: "stack trace",
               issues: [
-                { file: "a.txt", message: "Add a caption.", path: ["caption"] },
+                {
+                  file: "a.txt",
+                  message: "Add a caption.",
+                  path: ["caption"],
+                  rule: "required",
+                },
               ],
               message: "Add a caption to each photo.",
             },
@@ -900,19 +902,6 @@ describe("s3Upload with a route that answers what s3Handler never sends", () => 
       reply: "an unknown code",
     },
     { body: { code: "forbidden", detail: "d" }, reply: "no message" },
-    {
-      body: { code: "forbidden", detail: "d", issues: "all", message: "m" },
-      reply: "issues that are not a list",
-    },
-    {
-      body: {
-        code: "forbidden",
-        detail: "d",
-        issues: [{ file: null, message: "m", path: [true] }],
-        message: "m",
-      },
-      reply: "an issue path that holds a boolean",
-    },
   ])("treats a 403 whose body holds $reply as no refusal", ({ body }) =>
     Effect.gen(function* notRefusal() {
       route("start", Response.json(body, { status: 403 }));

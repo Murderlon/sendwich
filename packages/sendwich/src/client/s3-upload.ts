@@ -11,9 +11,9 @@ import type { S3Request } from "#protocol/types";
 
 import {
   credentialsCheck,
-  headersCheck,
   hook,
   invalidOption,
+  invalidOptions,
   nonEmptyText,
   optional,
   restrictionChecks,
@@ -92,20 +92,19 @@ const checkOptions = <Meta, Input>(
     endpoint: optional(
       options.endpoint,
       nonEmptyText(
-        ["endpoint"],
+        "endpoint",
         'Pass the URL of an s3Handler route, such as "/api/uploads".'
       )
     ),
-    headers: headersCheck(options.headers),
     key: optional(
       options.key,
-      hook(["key"], "Pass a function that returns each file's object key.")
+      hook("key", "Pass a function that returns each file's object key.")
     ),
     multipart: optional(options.multipart, <M>(multipart: M) =>
       Predicate.isBoolean(multipart) || Predicate.isFunction(multipart)
         ? Result.succeed(multipart)
         : invalidOption(
-            ["multipart"],
+            "multipart",
             "is not a boolean or a function",
             "Pass true to upload each file in parts, false to send each file in one PUT, or a function that decides for each file."
           )
@@ -113,7 +112,7 @@ const checkOptions = <Meta, Input>(
     sign: optional(
       options.sign,
       hook(
-        ["sign"],
+        "sign",
         "Pass a function that presigns each S3 request, such as one from signWithCredentials."
       )
     ),
@@ -125,12 +124,12 @@ const checkOptions = <Meta, Input>(
           endpoint: checked.endpoint !== undefined,
           key: checked.key !== undefined,
           routeOptions:
-            checked.headers !== undefined || checked.credentials !== undefined,
+            options.headers !== undefined || checked.credentials !== undefined,
           sign: checked.sign !== undefined,
         }),
         {
           onNone: () => Result.succeed(checked),
-          onSome: (message) => Result.fail({ message, path: [] }),
+          onSome: invalidOptions,
         }
       )
     )
