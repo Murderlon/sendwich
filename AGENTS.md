@@ -14,7 +14,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 - Tests call the code the way a user does and assert the exact result they see. Anything with history (the uploader lifecycle, retries, concurrency) gets a model test over generated command sequences. Plant a bug before trusting a new test.
 - Lint debt only shrinks: every `oxlint-disable-next-line`, `@ts-expect-error` or Effect diagnostic override names its rule and carries `-- <reason>`. When you find a bad pattern, add a lint rule against it before cleaning it up.
 - Borrowed code keeps its upstream license notice: a `LICENSE` beside a vendored directory, or the third-party section of the root `LICENSE` and, when the code ships, the package's `LICENSE`.
-- A change an app developer can see adds a changeset (`pnpm changeset`). The release workflow turns the changesets into the version PR and the changelog.
+- A change an app developer can see adds a changeset (`pnpm changeset`), once sendwich has had its first release. Until then, `.changeset/first-sendwich-release.md` covers every change. The release workflow turns the changesets into the version PR and the changelog.
 - Before writing or reviewing Effect code, read the installed `effect` package's `AGENTS.md`, then the mirrors in `.agent_sources/` (`pnpm vendor:agent-sources`). Check uploadthing's and uppy's source there before inventing an approach they already solved.
 
 ## Zone table
