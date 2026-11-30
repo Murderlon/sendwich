@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 const RootLayout = ({ children }: { readonly children: ReactNode }) => (
   <html lang="en">
-    <body className="bg-gray-50 text-gray-900 antialiased">{children}</body>
+    <body>{children}</body>
   </html>
 );
 

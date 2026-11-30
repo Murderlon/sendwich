@@ -72,7 +72,7 @@ export const SupportRequest = () => {
           role="status"
           className="rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800"
         >
-          <p className="font-medium">
+          <p className="font-semibold">
             Request #{sent.number} sent with {sent.attachments.length}{" "}
             {sent.attachments.length === 1 ? "attachment" : "attachments"}
           </p>

@@ -11,5 +11,9 @@
     "nuxt": "catalog:",
     "sendwich": "workspace:*",
     "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "tailwindcss": "catalog:"
   }
 }

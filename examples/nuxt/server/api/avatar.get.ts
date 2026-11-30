@@ -1,27 +1,5 @@
-import type { SavedAvatar } from "../../app/lib/upload";
-import { avatars } from "../avatar-uploads";
-import { savedAvatar } from "../saved-avatars";
+import { savedAvatar } from "../avatar-uploads";
 
-export default defineEventHandler(
-  async (event): Promise<SavedAvatar | null> => {
-    const user = event.context.user ?? null;
-    const object = user === null ? null : savedAvatar(user.id);
-
-    if (object === null) {
-      return null;
-    }
-
-    const url = await avatars.url(object.key);
-
-    return {
-      id: object.key,
-      meta: {},
-      name: "Current avatar",
-      preview: url,
-      relativePath: null,
-      result: { key: object.key, url },
-      size: object.size,
-      type: object.type,
-    };
-  }
-);
+export default defineEventHandler(async (event) => ({
+  saved: await savedAvatar(event.context.user ?? null),
+}));
