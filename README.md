@@ -337,7 +337,7 @@ uploader.setMeta(file.id, { caption: "Sunset" });
 
 One bad caption refuses the whole batch with `bad_input`, and `error.data.issues` names each file and field to fix.
 
-sendwich reads meta when a file starts uploading, and every attempt sends what it read: `s3Upload` sends it to the route, and `httpUpload` passes it to `fields`. `setMeta` ignores a file while it is queued or uploading, and a change to a completed file stays in the browser. With `autoUpload`, set meta in the `meta` option, or upload when the form is submitted.
+sendwich reads meta when a file starts uploading, and its automatic retries reuse what it read: `s3Upload` sends it to the route, and `httpUpload` passes it to `fields`. `setMeta` ignores a file while it is queued or uploading, and a change to a completed file stays in the browser. With `autoUpload`, set meta in the `meta` option, or upload when the form is submitted.
 
 ### Resize images before upload
 
