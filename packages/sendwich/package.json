@@ -15,14 +15,14 @@
     "upload",
     "vue"
   ],
-  "homepage": "https://github.com/Murderlon/puppy#readme",
+  "homepage": "https://github.com/Murderlon/sendwich#readme",
   "bugs": {
-    "url": "https://github.com/Murderlon/puppy/issues"
+    "url": "https://github.com/Murderlon/sendwich/issues"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Murderlon/puppy.git",
+    "url": "git+https://github.com/Murderlon/sendwich.git",
     "directory": "packages/sendwich"
   },
   "files": [

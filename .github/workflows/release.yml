@@ -23,7 +23,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-          registry-url: https://registry.npmjs.org
       - name: Enable corepack pnpm
         run: corepack enable && corepack prepare pnpm@11.28.12 --activate
       - name: Install dependencies
@@ -36,5 +35,6 @@ jobs:
           version-script: pnpm changeset version
           publish-script: pnpm changeset publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # No npm token: pnpm publish trades this job's GitHub OIDC token for
+          # a short-lived npm token through the trusted publisher on npmjs.com.
           PNPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}

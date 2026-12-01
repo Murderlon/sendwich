@@ -10,4 +10,4 @@ sendwich uploads files from the browser to your own backend over plain HTTP, str
 | `sendwich/image` | `resizeImage`, a transform that resizes and compresses before upload |
 | `sendwich/react`, `sendwich/vue`, `sendwich/svelte` | `useUploader` and `useDropzone` |
 
-Read the [README on GitHub](https://github.com/Murderlon/puppy#readme) for usage, options, errors and the backend side.
+Read the [README on GitHub](https://github.com/Murderlon/sendwich#readme) for usage, options, errors and the backend side.
