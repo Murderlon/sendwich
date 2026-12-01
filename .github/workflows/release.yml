@@ -18,14 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Use Node.js 24.18.0
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
           registry-url: https://registry.npmjs.org
       - name: Enable corepack pnpm
-        run: corepack enable && corepack prepare pnpm@11.3.0 --activate
+        run: corepack enable && corepack prepare pnpm@11.28.12 --activate
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build
