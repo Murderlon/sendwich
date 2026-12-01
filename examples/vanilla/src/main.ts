@@ -245,11 +245,8 @@ const update = (row: HTMLLIElement, file: Attachment) => {
     thumbnail.replaceChildren(image);
   }
 
-  find(row, "[data-caption]", HTMLInputElement).disabled = ![
-    "idle",
-    "failed",
-    "canceled",
-  ].includes(file.status);
+  find(row, "[data-caption]", HTMLInputElement).disabled =
+    !file.editable || file.status === "complete";
   progress.hidden = file.status !== "uploading";
 
   if (file.status === "uploading") {
@@ -344,9 +341,9 @@ const showSent = ({ attachments: sentFiles, number }: SentRequest) => {
 };
 
 const sendRequest = async () => {
-  const { canceled, completed, failed } = await uploads.upload();
+  const { completed, failed } = await uploads.upload();
 
-  if (failed.length > 0 || canceled.length > 0) {
+  if (failed.length > 0) {
     showProblem("Some attachments did not upload. Retry or remove them.");
 
     return;
@@ -374,6 +371,12 @@ const sendRequest = async () => {
 
   for (const file of completed) {
     uploads.remove(file.id);
+  }
+
+  for (const file of uploads.getSnapshot().files) {
+    if (file.status === "canceled") {
+      uploads.remove(file.id);
+    }
   }
 
   uploads.dismissRejection();

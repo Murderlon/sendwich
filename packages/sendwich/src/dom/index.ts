@@ -82,6 +82,9 @@ export const dropzone = (
     element.addEventListener("keydown", zone.pick.keydown, on);
     element.addEventListener("keyup", zone.pick.keyup, on);
     element.setAttribute("role", "button");
+  }
+
+  if (options.noClick !== true || options.paste === true) {
     element.tabIndex = 0;
   }
 

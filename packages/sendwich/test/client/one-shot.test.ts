@@ -47,6 +47,7 @@ describe("httpUpload(...).upload", () => {
         expect(result).toStrictEqual({
           canceled: [],
           completed: ["a.png", "b.png"].map((name, index) => ({
+            editable: true,
             file: index === 0 ? a : b,
             id: fileId,
             meta: {},

@@ -169,6 +169,16 @@ A file is `preparing` while its transform runs, and `idle` until something start
 
 TypeScript narrows on it: only `complete` has `result`, only `failed` has `error`, only `uploading` and `paused` have `progress`.
 
+`cancel` sets a file aside as `canceled`, and `remove` takes it out of the list. Neither means something went wrong; only `failed` does. Save the files in `completed`, and show the errors when `failed` is not empty:
+
+```ts
+const { completed, failed } = await uploader.upload();
+if (failed.length > 0) return; // show the errors, offer retry
+save(completed.map((file) => file.result));
+```
+
+A file that `upload()` did not send, such as one in a batch that `onBeforeUpload` declined, is back to `idle` and in neither list.
+
 **Input and meta.** Input belongs to a batch, such as an album id. Meta belongs to one file, such as a caption. An `s3Handler` route parses both with your schema, and the client takes their types from the route.
 
 **Grant.** For S3, the route gives each file a signed grant that lasts 24 hours. The grant fixes the file's key, owner, size and type. Every later request for that file carries it, and the route signs nothing outside it. Without `onUploaded`, the grant is the `token` you pass to `verify`.
@@ -334,6 +344,20 @@ const uploader = useUploader(photos, {
 });
 uploader.setMeta(file.id, { caption: "Sunset" });
 ```
+
+The browser sends each file's meta when its batch starts. While a file is `queued` or `uploading`, its `editable` is `false` and `setMeta` ignores the edit, so disable the field:
+
+```tsx
+<input
+  value={file.meta.caption ?? ""}
+  disabled={!file.editable}
+  onChange={(event) =>
+    uploader.setMeta(file.id, { caption: event.target.value })
+  }
+/>
+```
+
+`retry` and `resume` start a new batch, which reads the meta again. A `tusUpload` file that continues an upload it already created keeps the meta that upload started with. A `complete` file keeps edits in the browser, for an edit form that saves captions with the record. When only the upload carries the caption, also disable the field once the file is `complete`.
 
 One bad caption refuses the whole batch with `bad_input`, and `error.data.issues` names each file and field to fix.
 

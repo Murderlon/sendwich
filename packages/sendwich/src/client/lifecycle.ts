@@ -195,6 +195,7 @@ export const addedOf = <Done, Meta>(
   return {
     kind: "saved",
     view: {
+      editable: true,
       id,
       meta,
       name,
@@ -364,37 +365,54 @@ const viewOf = <Done, Meta>(
     case "preparing":
     case "idle":
     case "canceled": {
-      return { ...base, status: phase.at };
+      return { ...base, editable: true, status: phase.at };
     }
 
     case "authorizing":
     case "ready":
     case "backoff": {
       return phase.progress === null
-        ? { ...base, status: "queued" }
-        : { ...base, progress: phase.progress, status: "uploading" };
+        ? { ...base, editable: false, status: "queued" }
+        : {
+            ...base,
+            editable: false,
+            progress: phase.progress,
+            status: "uploading",
+          };
     }
 
     case "sending": {
-      return { ...base, progress: phase.progress, status: "uploading" };
+      return {
+        ...base,
+        editable: false,
+        progress: phase.progress,
+        status: "uploading",
+      };
     }
 
     case "paused": {
       return {
         ...base,
+        editable: true,
         progress: phase.progress ?? progressAt(0, base.size, 0),
         status: "paused",
       };
     }
 
     case "complete": {
-      return { ...base, result: phase.result, status: "complete" };
+      return {
+        ...base,
+        editable: true,
+        result: phase.result,
+        status: "complete",
+      };
     }
 
     case "failed": {
       return {
         ...base,
         attempts: phase.attempts,
+        editable: true,
         error: phase.error,
         status: "failed",
       };
@@ -533,6 +551,7 @@ const listing = <Done, Meta>(
           source: { file, kind: "local" },
           transformed: !transforms,
           view: {
+            editable: true,
             id,
             meta,
             name: file.name,
@@ -1006,8 +1025,7 @@ export const setMeta = <Done, Meta>(
 ): State<Done, Meta> =>
   edit(
     state,
-    ({ view }) =>
-      view.id === id && view.status !== "queued" && view.status !== "uploading",
+    ({ view }) => view.id === id && view.editable,
     (tracked) => ({
       ...tracked,
       view: { ...tracked.view, meta: { ...tracked.view.meta, ...meta } },

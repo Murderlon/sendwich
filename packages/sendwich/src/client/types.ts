@@ -47,29 +47,35 @@ export interface FileBase<Meta> {
 
 export interface WaitingFile<Meta> extends FileBase<Meta> {
   readonly status: "idle" | "preparing" | "queued";
+  readonly editable: boolean;
 }
 
 export interface CanceledFile<Meta> extends FileBase<Meta> {
   readonly status: "canceled";
+  readonly editable: true;
 }
 
 export interface UploadingFile<Meta> extends FileBase<Meta> {
   readonly status: "uploading";
+  readonly editable: false;
   readonly progress: Progress;
 }
 
 export interface PausedFile<Meta> extends FileBase<Meta> {
   readonly status: "paused";
+  readonly editable: true;
   readonly progress: Progress;
 }
 
 export interface CompletedFile<Result, Meta> extends FileBase<Meta> {
   readonly status: "complete";
+  readonly editable: true;
   readonly result: Result;
 }
 
 export interface FailedFile<Meta> extends FileBase<Meta> {
   readonly status: "failed";
+  readonly editable: true;
   readonly error: UploadError;
   readonly attempts: number;
 }
