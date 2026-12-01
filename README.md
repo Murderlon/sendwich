@@ -69,14 +69,13 @@ Pick where the files go:
 
 ## Can't my AI one-shot this?
 
-It can one-shot a demo. I built sendwich with frontier agents and burned through a lot of tokens. What they got wrong, I caught with years of building file uploads. Every one of these passed a demo:
+It can one-shot a demo, and then you own upload code nobody tested. sendwich was built with frontier agents and is held to tests a one-shot never gets:
 
-- **Timing bugs.** A cancel while the server answers, or a listener that cancels mid-update. Only random sequences of user actions found them.
-- **Security holes that still upload.** `image/*` let through SVGs that run script, and one grant could finish another grant's upload.
-- **Other libraries' quirks.** tus-js-client inflated the upload speed after a resume, and a Retry button inside the dropzone opened the file picker.
-- **Framework drift.** The Vue dropzone typechecked and did nothing.
+- **Thousands of random user sessions** on every test run, each step checked against a model of what the uploader should do.
+- **Real browsers, real buckets.** CI uploads from Chromium to a live bucket, not a mock.
+- **Your build, not ours.** A test installs sendwich into a fresh app and type-checks it the way yours will.
 
-You get those tokens and those years in one `npm install`.
+It's also built for the agent that uses it. Change a route and TypeScript points at every component that no longer fits. Every error's `detail` says how to fix it. Your agent writes one import instead of an upload stack.
 
 ## Install
 
