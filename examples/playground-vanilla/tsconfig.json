@@ -1,9 +1,0 @@
-{
-  "extends": "../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "customConditions": ["@sendwich/source"]
-  },
-  "include": ["src/**/*.ts", "vite.config.ts"],
-  "exclude": ["dist", "node_modules"]
-}
