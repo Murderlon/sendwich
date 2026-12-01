@@ -59,7 +59,7 @@ const inProgress = (prefix: string) =>
     );
   });
 
-describe.skipIf(process.env.PUPPY_MINIO !== "1")(
+describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
   "s3Upload multipart on MinIO",
   () => {
     it.live(

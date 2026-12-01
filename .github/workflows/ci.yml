@@ -32,5 +32,5 @@ jobs:
         run: pnpm test && pnpm build
       - name: Test s3Upload against MinIO
         env:
-          PUPPY_MINIO: "1"
+          SENDWICH_MINIO: "1"
         run: pnpm --filter sendwich exec vitest run test/s3

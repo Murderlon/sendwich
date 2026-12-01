@@ -15,25 +15,25 @@ export const sign = (
 ) =>
   presign(
     {
-      accessKeyId: "puppyminio",
+      accessKeyId: "sendwichminio",
       region: "us-east-1",
-      secretAccessKey: "puppyminiosecret",
+      secretAccessKey: "sendwichminiosecret",
     },
     {
       expiresIn: 60,
       method,
       query,
-      url: objectUrl(new URL("http://localhost:9002/puppy"), key),
+      url: objectUrl(new URL("http://localhost:9002/sendwich"), key),
     }
   );
 
 export const signRequest = signWithCredentials({
   credentials: () => ({
-    accessKeyId: "puppyminio",
+    accessKeyId: "sendwichminio",
     expiration: "2100-01-01T00:00:00Z",
-    secretAccessKey: "puppyminiosecret",
+    secretAccessKey: "sendwichminiosecret",
   }),
-  endpoint: "http://localhost:9002/puppy",
+  endpoint: "http://localhost:9002/sendwich",
   region: "us-east-1",
 });
 

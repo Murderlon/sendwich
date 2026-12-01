@@ -550,7 +550,7 @@ Uppy's plugins and events are what let it offer so many sources and UIs. The cos
 
 ## Contribute
 
-Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. `pnpm test` skips the S3 tests unless you set `PUPPY_MINIO=1`; they then start their own MinIO in Docker.
+Read `AGENTS.md` first. The gate is `pnpm check && pnpm test && pnpm build`. `pnpm test` skips the S3 tests unless you set `SENDWICH_MINIO=1`; they then start their own MinIO in Docker.
 
 The apps in [`examples/`](examples) show sendwich in Next.js, Nuxt, SvelteKit and plain TypeScript. [`examples/README.md`](examples/README.md) says how to run them.
 

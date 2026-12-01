@@ -5,7 +5,7 @@ import { s3Upload, signWithCredentials } from "sendwich/client";
 import { run } from "../client/fixtures.js";
 import { assumeRole, sign, signRequest } from "./backend.js";
 
-const minio = "http://localhost:9002/puppy";
+const minio = "http://localhost:9002/sendwich";
 
 const stored = (key: string) =>
   Effect.gen(function* readBack() {
@@ -23,7 +23,7 @@ const stored = (key: string) =>
     };
   });
 
-describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
+describe.skipIf(process.env.SENDWICH_MINIO !== "1")("s3Upload on MinIO", () => {
   it.live("uploads with temporary credentials from STS AssumeRole", () =>
     Effect.gen(function* uploadWithCredentials() {
       const credentials = yield* assumeRole;
@@ -37,7 +37,11 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
             region: "us-east-1",
           }),
         }).upload,
-        [new File(["temporary puppy"], "temporary.txt", { type: "text/plain" })]
+        [
+          new File(["temporary sendwich"], "temporary.txt", {
+            type: "text/plain",
+          }),
+        ]
       );
 
       expect(outcome.failed).toStrictEqual([]);
@@ -45,7 +49,7 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
         { key: "u4/temporary.txt" },
       ]);
       expect(yield* stored("u4/temporary.txt")).toStrictEqual({
-        body: "temporary puppy",
+        body: "temporary sendwich",
         status: 200,
         type: "text/plain",
       });
@@ -60,16 +64,20 @@ describe.skipIf(process.env.PUPPY_MINIO !== "1")("s3Upload on MinIO", () => {
             key: ({ file }) => `folder/${file.name}`,
             sign: signRequest,
           }).upload,
-          [new File(["hello puppy"], "café puppy.txt", { type: "text/plain" })]
+          [
+            new File(["hello sendwich"], "café sendwich.txt", {
+              type: "text/plain",
+            }),
+          ]
         );
 
         expect(outcome.completed.map(({ result }) => result)).toStrictEqual([
           {
-            key: "folder/café puppy.txt",
+            key: "folder/café sendwich.txt",
           },
         ]);
-        expect(yield* stored("folder/café puppy.txt")).toStrictEqual({
-          body: "hello puppy",
+        expect(yield* stored("folder/café sendwich.txt")).toStrictEqual({
+          body: "hello sendwich",
           status: 200,
           type: "text/plain",
         });

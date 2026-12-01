@@ -62,7 +62,9 @@ const choose: BrowserCommand<[names: string[]]> = (_context, names) =>
 
 export default defineConfig({
   define: {
-    "process.env.PUPPY_MINIO": JSON.stringify(process.env.PUPPY_MINIO ?? ""),
+    "process.env.SENDWICH_MINIO": JSON.stringify(
+      process.env.SENDWICH_MINIO ?? ""
+    ),
   },
   resolve: {
     conditions: [

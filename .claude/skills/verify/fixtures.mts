@@ -51,7 +51,7 @@ const files = {
   "c.png": solid(40, 80, 220),
   "doc.pdf": Buffer.from("%PDF-1.4\n%%EOF\n"),
   "multipart.bin": randomBytes(11 * 1024 * 1024),
-  "single.txt": Buffer.from("hello puppy\n"),
+  "single.txt": Buffer.from("hello sendwich\n"),
   "trip/beach.png": solid(240, 200, 80),
   "trip/day2/hotel.png": solid(120, 60, 160),
 };

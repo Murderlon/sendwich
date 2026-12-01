@@ -78,7 +78,7 @@ const receiver: Plugin = {
       );
     });
   },
-  name: "puppy-test-receiver",
+  name: "sendwich-test-receiver",
 };
 
 const toUpload = (url: URL) => url.pathname.startsWith("/api/upload");

@@ -8,7 +8,7 @@ import { afterEach, vi } from "vitest";
 import { run } from "../client/fixtures.js";
 import { sign } from "./backend.js";
 
-const minio = "http://localhost:9002/puppy";
+const minio = "http://localhost:9002/sendwich";
 
 const app = "https://app.example.com/api/uploads/notes";
 
@@ -20,8 +20,8 @@ const route = s3Handler({
   }),
   bucket: {
     credentials: {
-      accessKeyId: "puppyminio",
-      secretAccessKey: "puppyminiosecret",
+      accessKeyId: "sendwichminio",
+      secretAccessKey: "sendwichminiosecret",
     },
     endpoint: minio,
     region: "us-east-1",
@@ -124,7 +124,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.skipIf(process.env.PUPPY_MINIO !== "1")(
+describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
   "s3Handler verify and url on MinIO",
   () => {
     it.live.each([

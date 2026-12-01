@@ -67,8 +67,8 @@ clone_source Effect-TS effect https://github.com/Effect-TS/effect.git "effect@${
 clone_source kitlangton effect-solutions https://github.com/kitlangton/effect-solutions.git main \
   "Idiomatic Effect patterns guide (Kit Langton)."
 clone_source pingdotgg uploadthing https://github.com/pingdotgg/uploadthing.git main \
-  "uploadthing: file router, framework adapters, Effect-based server internals. Prior art for puppy's API."
+  "uploadthing: file router, framework adapters, Effect-based server internals. Prior art for sendwich's API."
 clone_source transloadit uppy https://github.com/transloadit/uppy.git main \
-  "Uppy: client core, restrictions, upload state, framework bindings, image processing. Prior art for puppy's client."
+  "Uppy: client core, restrictions, upload state, framework bindings, image processing. Prior art for sendwich's client."
 
 echo "done: agent sources under ${PREFIX}"

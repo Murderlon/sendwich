@@ -7,12 +7,12 @@ import { afterEach, vi } from "vitest";
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
 import { gate } from "../client/fixtures.js";
 
-const endpoint = "http://localhost:9002/puppy";
+const endpoint = "http://localhost:9002/sendwich";
 
 const credentials = {
-  accessKeyId: "puppyminio",
+  accessKeyId: "sendwichminio",
   expiration: "2100-01-01T00:00:00Z",
-  secretAccessKey: "puppyminiosecret",
+  secretAccessKey: "sendwichminiosecret",
 };
 
 const signRequest = signWithCredentials({
@@ -25,7 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.skipIf(process.env.PUPPY_MINIO !== "1")(
+describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
   "s3Upload in Chromium on MinIO",
   () => {
     it.live.each([

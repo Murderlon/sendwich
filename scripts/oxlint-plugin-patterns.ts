@@ -935,7 +935,7 @@ const sharedWaiters = defineRule({
 });
 
 export default definePlugin({
-  meta: { name: "puppy-patterns" },
+  meta: { name: "sendwich-patterns" },
   rules: {
     "acquire-release-constructs-in-acquire-body":
       acquireReleaseConstructsInAcquireBody,

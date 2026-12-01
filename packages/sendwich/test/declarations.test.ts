@@ -43,7 +43,7 @@ const packageOf = (file: string) => {
   return scope.startsWith("@") ? `${scope}/${name}` : scope;
 };
 
-const apps = fs.mkdtempSync(path.join(tmpdir(), "puppy-declarations-"));
+const apps = fs.mkdtempSync(path.join(tmpdir(), "sendwich-declarations-"));
 
 const modified = (file: string) => fs.statSync(file).mtimeMs;
 

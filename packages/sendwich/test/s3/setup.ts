@@ -10,7 +10,7 @@ const compose = (...args: string[]) =>
       [
         "compose",
         "--project-name",
-        `puppy-s3-${process.pid}`,
+        `sendwich-s3-${process.pid}`,
         "--file",
         `${import.meta.dirname}/compose.minio.yaml`,
         ...args,
@@ -20,7 +20,7 @@ const compose = (...args: string[]) =>
   );
 
 export default function setup(): (() => void) | undefined {
-  if (process.env.PUPPY_MINIO !== "1") {
+  if (process.env.SENDWICH_MINIO !== "1") {
     return undefined;
   }
 
@@ -40,7 +40,7 @@ export default function setup(): (() => void) | undefined {
         "mc",
         "mb",
         "--ignore-existing",
-        "local/puppy"
+        "local/sendwich"
       );
       yield* compose(
         "exec",

@@ -28,12 +28,12 @@ interface Zone {
   readonly schema: boolean;
 }
 
-const puppySource = "packages/sendwich/src";
+const sendwichSource = "packages/sendwich/src";
 
 const zones: readonly Zone[] = [
   {
     browserGlobals: "never",
-    directory: `${puppySource}/protocol`,
+    directory: `${sendwichSource}/protocol`,
     frameworks: [],
     imports: [],
     name: "protocol",
@@ -44,7 +44,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "never",
-    directory: `${puppySource}/server`,
+    directory: `${sendwichSource}/server`,
     frameworks: [],
     imports: ["protocol"],
     name: "server",
@@ -54,7 +54,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "inside-functions",
-    directory: `${puppySource}/client`,
+    directory: `${sendwichSource}/client`,
     frameworks: [],
     imports: ["protocol"],
     name: "client",
@@ -64,7 +64,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "anywhere",
-    directory: `${puppySource}/dom`,
+    directory: `${sendwichSource}/dom`,
     frameworks: [],
     imports: ["client"],
     name: "dom",
@@ -74,7 +74,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "anywhere",
-    directory: `${puppySource}/image`,
+    directory: `${sendwichSource}/image`,
     frameworks: [],
     imports: [],
     name: "image",
@@ -84,7 +84,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "inside-functions",
-    directory: `${puppySource}/react`,
+    directory: `${sendwichSource}/react`,
     frameworks: ["react", "react-dom"],
     imports: ["client", "dom"],
     name: "react",
@@ -94,7 +94,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "inside-functions",
-    directory: `${puppySource}/vue`,
+    directory: `${sendwichSource}/vue`,
     frameworks: ["vue"],
     imports: ["client", "dom"],
     name: "vue",
@@ -104,7 +104,7 @@ const zones: readonly Zone[] = [
   },
   {
     browserGlobals: "inside-functions",
-    directory: `${puppySource}/svelte`,
+    directory: `${sendwichSource}/svelte`,
     frameworks: ["svelte"],
     imports: ["client", "dom"],
     name: "svelte",
@@ -528,7 +528,7 @@ const knownZone = defineRule({
 
     if (
       filename === undefined ||
-      !isWithin(filename, puppySource) ||
+      !isWithin(filename, sendwichSource) ||
       zoneOfPath(filename) !== undefined
     ) {
       return {};
@@ -539,7 +539,7 @@ const knownZone = defineRule({
         context.report({
           data: {
             entries: zones
-              .map((zone) => zone.directory.slice(puppySource.length + 1))
+              .map((zone) => zone.directory.slice(sendwichSource.length + 1))
               .join(", "),
           },
           messageId: "unzoned",
@@ -562,7 +562,7 @@ const knownZone = defineRule({
 });
 
 export default definePlugin({
-  meta: { name: "puppy-boundaries" },
+  meta: { name: "sendwich-boundaries" },
   rules: {
     "browser-globals": browserGlobalsRule,
     "known-zone": knownZone,

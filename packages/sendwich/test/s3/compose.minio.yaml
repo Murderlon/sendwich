@@ -4,11 +4,11 @@ services:
     ports:
       - "9002:9002"
     environment:
-      MINIO_ROOT_USER: puppyminio
-      MINIO_ROOT_PASSWORD: puppyminiosecret
+      MINIO_ROOT_USER: sendwichminio
+      MINIO_ROOT_PASSWORD: sendwichminiosecret
       MINIO_ADDRESS: ":9002"
       MINIO_API_CORS_ALLOW_ORIGIN: "*"
-      MC_HOST_local: http://puppyminio:puppyminiosecret@localhost:9002
+      MC_HOST_local: http://sendwichminio:sendwichminiosecret@localhost:9002
     command: minio server /data
     healthcheck:
       test: mc ready local

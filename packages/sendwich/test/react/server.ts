@@ -104,6 +104,6 @@ export const receiver = (): Plugin => {
         );
       });
     },
-    name: "puppy-test-receiver",
+    name: "sendwich-test-receiver",
   };
 };

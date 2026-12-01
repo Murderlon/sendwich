@@ -50,7 +50,7 @@ const hmacKey = (secret: string) =>
   );
 
 const signed = (scope: string, payload: string) =>
-  new TextEncoder().encode(`puppy-grant-v1\n${scope}\n${payload}`);
+  new TextEncoder().encode(`sendwich-grant-v1\n${scope}\n${payload}`);
 
 export const sealGrant = Effect.fnUntraced(function* sealGrant(
   secret: string,

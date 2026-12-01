@@ -21,8 +21,8 @@ From the repo root of the checkout under test:
 ```sh
 R=$PWD V="$PWD/.claude/skills/verify"
 pnpm install --frozen-lockfile && pnpm build
-S=$(mktemp -d /tmp/puppy-verify.XXXXXX)
-OUT=/tmp/puppy-verify-evidence-<slug> && mkdir -p "$OUT"
+S=$(mktemp -d /tmp/sendwich-verify.XXXXXX)
+OUT=/tmp/sendwich-verify-evidence-<slug> && mkdir -p "$OUT"
 node "$V/fixtures.mts" "$S/files"
 ```
 

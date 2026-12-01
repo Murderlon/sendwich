@@ -93,7 +93,7 @@ const uploadServer = (): Plugin => ({
       );
     });
   },
-  name: "puppy-vue-test-server",
+  name: "sendwich-vue-test-server",
 });
 
 const shared = {

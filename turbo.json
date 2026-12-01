@@ -12,7 +12,7 @@
     },
     "test": {
       "dependsOn": ["build"],
-      "env": ["PUPPY_MINIO"],
+      "env": ["SENDWICH_MINIO"],
       "outputs": []
     },
     "//#typecheck-scripts": {

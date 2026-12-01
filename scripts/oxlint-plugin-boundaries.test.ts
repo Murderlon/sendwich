@@ -12,7 +12,7 @@ const oxlint = path.join(repoRoot, "node_modules/.bin/oxlint");
 
 const plugin = path.join(repoRoot, "scripts/oxlint-plugin-boundaries.ts");
 
-const workspace = mkdtempSync(path.join(tmpdir(), "puppy-boundaries-"));
+const workspace = mkdtempSync(path.join(tmpdir(), "sendwich-boundaries-"));
 
 after(() => {
   rmSync(workspace, { force: true, recursive: true });
@@ -293,7 +293,7 @@ const fixtures: readonly Fixture[] = [
 ];
 
 const findingLine =
-  /^(?<file>.+):(?<line>\d+):\d+: .* \[Error\/puppy-boundaries\((?<rule>[a-z-]+)\)\]$/u;
+  /^(?<file>.+):(?<line>\d+):\d+: .* \[Error\/sendwich-boundaries\((?<rule>[a-z-]+)\)\]$/u;
 
 const lintFixtures = () => {
   for (const { file, source } of fixtures) {
@@ -308,11 +308,11 @@ const lintFixtures = () => {
   writeFileSync(
     config,
     JSON.stringify({
-      jsPlugins: [{ name: "puppy-boundaries", specifier: plugin }],
+      jsPlugins: [{ name: "sendwich-boundaries", specifier: plugin }],
       rules: {
-        "puppy-boundaries/browser-globals": "error",
-        "puppy-boundaries/known-zone": "error",
-        "puppy-boundaries/zone-imports": "error",
+        "sendwich-boundaries/browser-globals": "error",
+        "sendwich-boundaries/known-zone": "error",
+        "sendwich-boundaries/zone-imports": "error",
       },
     })
   );
