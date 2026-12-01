@@ -287,6 +287,12 @@ const httpOwnCases = [
     ),
   ],
   [
+    "the endpoint denied the upload",
+    answering(() =>
+      Response.json({ deny: "Sign in to attach files." }, { status: 401 })
+    ).pipe(Effect.andThen(failing(httpUpload({ url: endpoint })))),
+  ],
+  [
     "the input getter threw",
     Effect.gen(function* inputThrew() {
       const uploader = httpUpload({ url: endpoint }).uploader({
@@ -696,6 +702,7 @@ const expectedCodes = [
   ["url answered no url", "server"],
   ["fields rejected", "server"],
   ["errorMessage threw", "forbidden"],
+  ["the endpoint denied the upload", "forbidden"],
   ["the input getter threw", "server"],
   ["the transform threw", "transform"],
   ["S3 answered 403 AccessDenied", "forbidden"],

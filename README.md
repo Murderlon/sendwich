@@ -337,6 +337,8 @@ uploader.setMeta(file.id, { caption: "Sunset" });
 
 One bad caption refuses the whole batch with `bad_input`, and `error.data.issues` names each file and field to fix.
 
+Meta is sent once, when the file starts uploading: `s3Upload` sends it to the route, and `httpUpload` passes it to `fields`. `setMeta` ignores a file while it is queued or uploading, and a change to a completed file stays in the browser. With `autoUpload`, set meta in the `meta` option, or upload when the form is submitted.
+
 ### Resize images before upload
 
 ```ts
@@ -443,7 +445,13 @@ if (file.status === "failed") {
 }
 ```
 
-Reword any refusal with `messages`, or turn your API's error body into text with `errorMessage`:
+To show the user your API's own words, refuse with a JSON body of `{ deny }`. `httpUpload` shows its text, and the status still sets `error.code`:
+
+```ts
+return Response.json({ deny: "Sign in to attach files." }, { status: 401 });
+```
+
+Reword any refusal with `messages`, or turn any other error body into text with `errorMessage`, which takes precedence over `deny`:
 
 ```ts
 httpUpload({
