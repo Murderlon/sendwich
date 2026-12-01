@@ -86,5 +86,5 @@ $D --out "$OUT/<app>-complete-failed" --target "#avatar-drop" --fail-complete 50
 ## Notes per app
 
 - Nuxt and SvelteKit server-render the page and set `data-hydrated="true"` on `<main>` once it hydrates.
-- SvelteKit's `build:app` and `start` scripts serve the production build. Start it with `PORT=4173 HOST=127.0.0.1`, the origin the build trusts for form posts unless you set `ORIGIN` when you build, and with `BODY_SIZE_LIMIT=Infinity`, because adapter-node refuses a body over 512 KB.
+- SvelteKit's `build:app` and `start` scripts serve the production build. Start it with `PORT=4173 HOST=127.0.0.1`, the origin the build trusts for form posts unless you set `ORIGIN` when you build. `start` raises `BODY_SIZE_LIMIT` to fit the 25 MB attachments.
 - The vanilla server sends `/api/*` to its handlers and everything else to Vite. The page fetches `/api/account` before it binds the dropzones, so `#avatar-drop[role=button]` means it is ready.

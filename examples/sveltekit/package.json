@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite dev",
     "build:app": "vite build",
-    "start": "node build",
+    "start": "BODY_SIZE_LIMIT=26M node build",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./src/tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
