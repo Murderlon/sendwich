@@ -277,7 +277,10 @@ export const openStore = Effect.fnUntraced(function* openStore<
 
   const accept = options.source?.accept ?? restrictions.accept;
 
-  const sourceRules = restrictionsOf({ ...options.source, accept });
+  const sourceRules = restrictionsOf({
+    accept,
+    maxSize: options.source?.maxSize ?? restrictions.maxSize ?? undefined,
+  });
 
   const admission: Admission = {
     checks:

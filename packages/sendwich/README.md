@@ -5,7 +5,7 @@ sendwich uploads files from the browser to your own backend over plain HTTP, str
 | Import | What it gives you |
 | --- | --- |
 | `sendwich/client` | `httpUpload`, `s3Upload` and `tusUpload`, each with the one-shot upload and the stateful uploader |
-| `sendwich/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them |
+| `sendwich/server` | `s3Handler`, the route that authorizes S3 uploads and presigns them, and `fileCheck`, which checks a file against the same rules in your own route |
 | `sendwich/dom` | `dropzone`, `fileInput` and `paste` for vanilla pages |
 | `sendwich/image` | `resizeImage`, a transform that resizes and compresses before upload |
 | `sendwich/react`, `sendwich/vue`, `sendwich/svelte` | `useUploader` and `useDropzone` |

@@ -15,6 +15,7 @@ const uploader = useUploader(avatar, {
   autoUpload: true,
   files: saved === null ? [] : [saved],
   preview: true,
+  source: { maxSize: "20MB" },
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 

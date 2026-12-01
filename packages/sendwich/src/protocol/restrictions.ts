@@ -13,6 +13,7 @@ export type FileRejection =
 export interface Restrictions {
   readonly accept: readonly string[];
   readonly maxFiles: number | null;
+  readonly maxSize: number | null;
   readonly check: (file: FileClaim) => Result.Result<void, FileRejection>;
   readonly acceptsType: (type: string) => boolean;
 }
@@ -197,5 +198,6 @@ export const restrictionsOf = ({
         : Result.void;
     },
     maxFiles: maxFiles ?? null,
+    maxSize: maxSize ?? null,
   };
 };
