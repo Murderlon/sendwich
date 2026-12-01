@@ -12,6 +12,7 @@
     "src/react",
     "src/svelte",
     "src/vue",
+    "test/browser",
     "test/dom",
     "test/image",
     "test/svelte/*.test.ts",

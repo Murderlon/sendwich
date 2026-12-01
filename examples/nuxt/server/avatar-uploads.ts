@@ -1,0 +1,57 @@
+import { s3Handler } from "sendwich/server";
+import type { StoredObject } from "sendwich/server";
+
+import { avatarRules } from "#shared/rules";
+
+import type { SavedAvatar } from "../app/lib/upload";
+import { bucket, secret } from "./s3";
+
+export interface Session {
+  readonly user: { readonly id: string } | null;
+}
+
+const saved = new Map<string, StoredObject>();
+
+export const avatars = s3Handler({
+  ...avatarRules,
+  authorize: (_batch, { user }: Session) => {
+    if (user === null) {
+      return { deny: "Sign in to upload an avatar." };
+    }
+
+    return {
+      key: () => `avatars/${user.id}/${crypto.randomUUID()}`,
+      owner: user.id,
+    };
+  },
+  bucket,
+  name: "avatars",
+  onUploaded: async ({ object, owner, url }) => {
+    process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
+    saved.set(owner, object);
+
+    return { key: object.key, url: await url(object.key) };
+  },
+  secret,
+});
+
+export const savedAvatar = async (
+  user: Session["user"]
+): Promise<SavedAvatar | null> => {
+  const object = user === null ? undefined : saved.get(user.id);
+
+  if (object === undefined) {
+    return null;
+  }
+
+  const url = await avatars.url(object.key);
+
+  return {
+    id: object.key,
+    name: "Profile photo",
+    preview: url,
+    result: { key: object.key, url },
+    size: object.size,
+    type: object.type,
+  };
+};
