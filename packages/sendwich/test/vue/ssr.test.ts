@@ -30,7 +30,7 @@ describe("server rendering", () => {
         ]).toStrictEqual([false, false]);
         expect(requests).toStrictEqual([]);
         expect(html).toBe(
-          `<!--[--><div data-state="idle"><input accept="application/pdf,image/png" multiple style="${hidden}" tabindex="-1" type="file"> Drop files or <button type="button">browse</button></div><ul><!--[--><!--]--></ul><!--[--><!--]--><button>Upload</button><!--]-->`
+          `<!--[--><div data-state="idle" tabindex="0"><input accept="application/pdf,image/png" multiple style="${hidden}" tabindex="-1" type="file"> Drop files or <button type="button">browse</button></div><ul><!--[--><!--]--></ul><!--[--><!--]--><button>Upload</button><!--]-->`
         );
       })
   );

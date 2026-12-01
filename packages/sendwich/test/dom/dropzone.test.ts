@@ -662,6 +662,67 @@ describe("dropzone paste", () => {
       })
   );
 
+  it.live(
+    "takes a paste on a noClick root focused by a click or a Tab, and leaves the picker to its own button",
+    () =>
+      Effect.gen(function* pasteOnNoClickRoot() {
+        mount(
+          `<input id="before" /><div id="zone" style="height: 200px; user-select: none">Drop files or <button id="browse" type="button">browse</button></div>`
+        );
+        const uploader = uploaderOf(["image/png", "image/heic"]);
+        const zone = html("#zone");
+        const focused = () => document.activeElement === zone;
+
+        dropzone(zone, uploader, { noClick: true, paste: true });
+        html("#browse").addEventListener("click", () => {
+          openPicker(uploader);
+        });
+
+        const fromRoot = yield* choosing(1000);
+
+        yield* browser.click(zone);
+        const clicked = focused();
+
+        yield* browser.keyboard("{Enter}");
+        yield* browser.keyboard(" ");
+        yield* browser.copy(new ClipboardItem({ "image/png": pngImage() }));
+        yield* browser.keyboard("{Control>}v{/Control}");
+        const afterClick = yield* listing(uploader, 1);
+
+        uploader.remove(uploader.getSnapshot().files[0]?.id ?? "");
+        yield* browser.click(html("#before"));
+        yield* browser.tab;
+        const tabbed = focused();
+
+        yield* browser.keyboard("{Control>}v{/Control}");
+        const afterTab = yield* listing(uploader, 1);
+        const rootChooser = yield* Fiber.join(fromRoot);
+        const fromBrowse = yield* choosing(5000);
+
+        yield* browser.click(html("#browse"));
+
+        expect([
+          zone.getAttribute("role"),
+          zone.getAttribute("tabindex"),
+          clicked,
+          afterClick,
+          tabbed,
+          afterTab,
+          rootChooser,
+          yield* Fiber.join(fromBrowse),
+        ]).toStrictEqual([
+          null,
+          "0",
+          true,
+          [["image.png", null]],
+          true,
+          [["image.png", null]],
+          null,
+          { accept: "image/png,image/heic", attached: true, multiple: true },
+        ]);
+      })
+  );
+
   it("adds files pasted inside an enabled zone that no other handler took", () => {
     mount(
       `<div id="on"><span id="inside">Drop files</span></div><div id="off">Drop files</div>`
