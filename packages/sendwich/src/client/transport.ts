@@ -102,7 +102,7 @@ export const fetchUpload: Transport = ({
 
 const headersOf = (raw: string) =>
   new Headers(
-    raw.split("\r\n").flatMap((line) => {
+    raw.split("\r\n").flatMap((line): [string, string][] => {
       const colon = line.indexOf(":");
 
       return colon > 0

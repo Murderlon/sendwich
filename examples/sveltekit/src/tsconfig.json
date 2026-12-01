@@ -6,6 +6,6 @@
     "customConditions": ["@sendwich/source"],
     "rootDirs": [".", "../.svelte-kit/types/src"]
   },
-  "include": ["**/*.ts", "../.svelte-kit/types/**/$types.d.ts"],
+  "include": ["**/*.ts", "**/*.svelte", "../.svelte-kit/types/**/$types.d.ts"],
   "exclude": []
 }
