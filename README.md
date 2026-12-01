@@ -215,23 +215,7 @@ uploader.subscribe(({ files }) => render(files));
 
 In Vue and Svelte, keep `uploader` and `dz` whole. A destructured value stops updating.
 
-A server-rendered dropzone does nothing until the page hydrates, and nothing can catch a drop before then: the browser opens the file in the tab. Render the zone disabled until it mounts, and style `[data-state="disabled"]` so people wait for it:
-
-```vue
-<script setup>
-const mounted = ref(false);
-onMounted(() => (mounted.value = true));
-const dz = useDropzone(uploader, { disabled: () => !mounted.value });
-</script>
-```
-
-```svelte
-<script>
-  let mounted = $state(false);
-  $effect(() => { mounted = true; });
-  const dz = useDropzone(uploader, () => ({ disabled: !mounted }));
-</script>
-```
+A server-rendered dropzone needs no extra code: it works once the page hydrates. A file dropped before then opens in the browser tab, because no script runs yet to catch it.
 
 ### Upload straight to S3
 
