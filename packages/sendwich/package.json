@@ -82,7 +82,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.dom.json && tsc -p tsconfig.build.react.json && tsc -p tsconfig.build.svelte.json && tsc -p tsconfig.build.vue.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p src/image && tsc --noEmit -p test/image && tsc --noEmit -p src/react && tsc --noEmit -p test/react && tsc --noEmit -p src/svelte && tsc --noEmit -p test/svelte && tsc --noEmit -p src/vue && tsc --noEmit -p test/vue",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/dom && tsc --noEmit -p test/dom && tsc --noEmit -p test/browser && tsc --noEmit -p src/image && tsc --noEmit -p test/image && tsc --noEmit -p src/react && tsc --noEmit -p test/react && tsc --noEmit -p src/svelte && tsc --noEmit -p test/svelte && tsc --noEmit -p src/vue && tsc --noEmit -p test/vue",
     "test": "vitest run"
   },
   "dependencies": {

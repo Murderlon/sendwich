@@ -1,0 +1,29 @@
+{
+  "name": "example-sveltekit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build:app": "vite build",
+    "start": "node --env-file=start.env build",
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig ./src/tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "sendwich": "workspace:*"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "catalog:",
+    "@sveltejs/kit": "catalog:",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "svelte": "catalog:",
+    "svelte-check": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "6.0.3",
+    "vite": "catalog:"
+  }
+}

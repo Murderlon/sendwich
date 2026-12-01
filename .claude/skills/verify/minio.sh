@@ -9,7 +9,7 @@ case "${2:?usage: minio.sh <scratch-dir> test|examples}" in
   test)
     port=9002 file="$root/packages/sendwich/test/s3/compose.minio.yaml" project="puppy-verify-$id" bucket=puppy ;;
   examples)
-    port=9010 file="$root/examples/compose.minio.yaml" project="puppy-playground-$id" bucket=playground ;;
+    port=9010 file="$root/examples/compose.minio.yaml" project="puppy-examples-$id" bucket=playground ;;
   *) echo "unknown bucket $2" >&2; exit 1 ;;
 esac
 

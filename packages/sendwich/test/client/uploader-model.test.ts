@@ -452,14 +452,17 @@ const added = (
       ? [...model.groups, accepted.map(({ as }) => as)]
       : model.groups,
     rejections: [
+      ...files.flatMap((file) =>
+        refusal(file) === "duplicate"
+          ? [{ name: file.name, reason: "duplicate" }]
+          : []
+      ),
       ...files.flatMap((file) => {
         const reason = refusal(file);
 
-        if (reason === null) {
-          return [];
-        }
-
-        return [{ name: reason === "duplicate" ? file.name : file.as, reason }];
+        return reason === null || reason === "duplicate"
+          ? []
+          : [{ name: file.as, reason }];
       }),
       ...passed
         .slice(accepted.length)
@@ -1770,6 +1773,21 @@ const examples: [Sequence][] = [
       hooks: false,
       maxFiles: 4,
       transform: true,
+    },
+  ],
+  [
+    {
+      commands: [
+        { ids: [1], kind: "addSaved" },
+        { files: ["size", "ok"], kind: "add" },
+        { again: 2, kind: "add" },
+        { keep: true, kind: "decide", pick: 0 },
+        { keep: true, kind: "decide", pick: 7 },
+        { keep: true, kind: "decide", pick: 0 },
+      ],
+      hooks: true,
+      maxFiles: 4,
+      transform: false,
     },
   ],
 ];

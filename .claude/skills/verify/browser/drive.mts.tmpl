@@ -10,7 +10,9 @@ const { positionals, values } = parseArgs({
     click: { multiple: true, type: "string" },
     "click-after": { multiple: true, type: "string" },
     cookie: { multiple: true, type: "string" },
+    "fail-attachments": { type: "string" },
     "fail-complete": { type: "string" },
+    fill: { multiple: true, type: "string" },
     "fail-times": { default: "1", type: "string" },
     list: { default: "#attachments-files", type: "string" },
     ready: { type: "string" },
@@ -63,6 +65,18 @@ await page.route("**/api/uploads/**", (route) => {
     failing -= 1;
     say(`answered complete ${values["fail-complete"]}`);
     return route.fulfill({ body: "failed by drive.mts", status: Number(values["fail-complete"]) });
+  }
+
+  return route.continue();
+});
+
+let failingAttachments = values["fail-attachments"] === undefined ? 0 : Number(values["fail-times"]);
+
+await page.route("**/api/attachments", (route) => {
+  if (failingAttachments > 0) {
+    failingAttachments -= 1;
+    say(`answered attachment ${values["fail-attachments"]}`);
+    return route.fulfill({ body: "failed by drive.mts", status: Number(values["fail-attachments"]) });
   }
 
   return route.continue();
@@ -166,9 +180,19 @@ const watch = async (expected: number) => {
   const deadline = Date.now() + Number(values["timeout-ms"]);
   let last = "";
 
+  for (const pair of values.fill ?? []) {
+    const split = pair.lastIndexOf("=");
+
+    await page.locator(pair.slice(0, split)).fill(pair.slice(split + 1));
+    say(`filled ${pair.slice(0, split)} with "${pair.slice(split + 1)}"`);
+  }
+
   for (const selector of values["click-after"] ?? []) {
+    await page.locator(selector).waitFor();
+    const shown = await alerts();
+
     await page.locator(selector).click();
-    say(`clicked ${selector}`);
+    say(`clicked ${selector}${shown.length === 0 ? "" : `, alerts before: ${shown.join(" | ")}`}`);
   }
 
   while (Date.now() < deadline) {
@@ -184,7 +208,7 @@ const watch = async (expected: number) => {
 
     if (waited !== null && (await waited.count()) > 0) {
       const link = waited.locator("a");
-      const href = (await link.count()) > 0 ? await link.first().getAttribute("href") : "";
+      const href = (await link.count()) > 0 ? await link.first().getAttribute("href") : await waited.first().getAttribute("src");
 
       say(`found ${values["wait-for"]}: ${await waited.first().innerText()} ${href ?? ""}`);
       return;
@@ -261,7 +285,7 @@ if (action === "drop") {
   say(`accessibility tree\n${await page.locator("body").ariaSnapshot()}`);
 } else {
   say(
-    "usage: drive.mts --url <page> --out <dir> [--target <sel>] [--list <sel>] [--ready <sel>] [--wait-for <sel>] [--cookie name=value]... [--click <sel>]... [--click-after <sel>]... [--fail-complete <status> [--fail-times <n>]] [--timeout-ms <n>] drop|pick|folder|paste|submit|a11y [paths]"
+    "usage: drive.mts --url <page> --out <dir> [--target <sel>] [--list <sel>] [--ready <sel>] [--wait-for <sel>] [--cookie name=value]... [--click <sel>]... [--fill <sel>=<text>]... [--click-after <sel>]... [--fail-complete <status> | --fail-attachments <status> [--fail-times <n>]] [--timeout-ms <n>] drop|pick|folder|paste|submit|a11y [paths]"
   );
 }
 
