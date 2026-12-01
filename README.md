@@ -169,12 +169,15 @@ A file is `preparing` while its transform runs, and `idle` until something start
 
 TypeScript narrows on it: only `complete` has `result`, only `failed` has `error`, only `uploading` and `paused` have `progress`.
 
-`cancel` sets a file aside as `canceled`, and `remove` takes it out of the list. Neither means something went wrong; only `failed` does. So a batch went through when `failed` is empty:
+`cancel` sets a file aside as `canceled`, and `remove` takes it out of the list. Neither means something went wrong; only `failed` does. Save the files in `completed`, and show the errors when `failed` is not empty:
 
 ```ts
 const { completed, failed } = await uploader.upload();
 if (failed.length > 0) return; // show the errors, offer retry
+save(completed.map((file) => file.result));
 ```
+
+A file that `upload()` did not send, such as one in a batch that `onBeforeUpload` declined, is back to `idle` and in neither list.
 
 **Input and meta.** Input belongs to a batch, such as an album id. Meta belongs to one file, such as a caption. An `s3Handler` route parses both with your schema, and the client takes their types from the route.
 

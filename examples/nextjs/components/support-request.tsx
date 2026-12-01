@@ -34,7 +34,7 @@ export const SupportRequest = () => {
 
     setProblem(null);
     startSending(async () => {
-      const { canceled, completed, failed } = await uploader.upload();
+      const { completed, failed } = await uploader.upload();
 
       if (failed.length > 0) {
         setProblem("Some attachments did not upload. Retry or remove them.");
@@ -58,8 +58,14 @@ export const SupportRequest = () => {
 
       form.reset();
 
-      for (const file of [...completed, ...canceled]) {
+      for (const file of completed) {
         uploader.remove(file.id);
+      }
+
+      for (const file of uploader.getSnapshot().files) {
+        if (file.status === "canceled") {
+          uploader.remove(file.id);
+        }
       }
 
       uploader.dismissRejection();

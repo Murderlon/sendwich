@@ -39,7 +39,7 @@
     problem = null
     sending = true
 
-    const { canceled, completed, failed } = await uploader.upload()
+    const { completed, failed } = await uploader.upload()
 
     if (failed.length > 0) {
       problem = "Some attachments did not upload. Retry or remove them."
@@ -55,8 +55,14 @@
 
     return async ({ result, update }) => {
       if (result.type === "success") {
-        for (const file of [...completed, ...canceled]) {
+        for (const file of completed) {
           uploader.remove(file.id)
+        }
+
+        for (const file of uploader.files) {
+          if (file.status === "canceled") {
+            uploader.remove(file.id)
+          }
         }
 
         uploader.dismissRejection()

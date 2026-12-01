@@ -39,7 +39,7 @@ const send = async (event: SubmitEvent) => {
   sending.value = true;
 
   try {
-    const { canceled, completed, failed } = await uploader.upload();
+    const { completed, failed } = await uploader.upload();
 
     if (failed.length > 0) {
       problem.value = "Some attachments did not upload. Retry or remove them.";
@@ -67,8 +67,14 @@ const send = async (event: SubmitEvent) => {
 
     form.reset();
 
-    for (const file of [...completed, ...canceled]) {
+    for (const file of completed) {
       uploader.remove(file.id);
+    }
+
+    for (const file of uploader.files) {
+      if (file.status === "canceled") {
+        uploader.remove(file.id);
+      }
     }
 
     uploader.dismissRejection();

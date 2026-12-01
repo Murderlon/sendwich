@@ -341,7 +341,7 @@ const showSent = ({ attachments: sentFiles, number }: SentRequest) => {
 };
 
 const sendRequest = async () => {
-  const { canceled, completed, failed } = await uploads.upload();
+  const { completed, failed } = await uploads.upload();
 
   if (failed.length > 0) {
     showProblem("Some attachments did not upload. Retry or remove them.");
@@ -369,8 +369,14 @@ const sendRequest = async () => {
 
   form.reset();
 
-  for (const file of [...completed, ...canceled]) {
+  for (const file of completed) {
     uploads.remove(file.id);
+  }
+
+  for (const file of uploads.getSnapshot().files) {
+    if (file.status === "canceled") {
+      uploads.remove(file.id);
+    }
   }
 
   uploads.dismissRejection();
