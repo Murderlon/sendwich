@@ -41,7 +41,7 @@ const send = async (event: SubmitEvent) => {
   try {
     const { canceled, completed, failed } = await uploader.upload();
 
-    if (failed.length > 0 || canceled.length > 0) {
+    if (failed.length > 0) {
       problem.value = "Some attachments did not upload. Retry or remove them.";
 
       return;
@@ -67,7 +67,7 @@ const send = async (event: SubmitEvent) => {
 
     form.reset();
 
-    for (const file of completed) {
+    for (const file of [...completed, ...canceled]) {
       uploader.remove(file.id);
     }
 
@@ -174,11 +174,7 @@ const send = async (event: SubmitEvent) => {
               <input
                 :value="file.meta.caption ?? ''"
                 placeholder="What does this file show?"
-                :disabled="
-                  file.status !== 'idle' &&
-                  file.status !== 'failed' &&
-                  file.status !== 'canceled'
-                "
+                :disabled="!file.editable || file.status === 'complete'"
                 class="field"
                 @input="
                   uploader.setMeta(file.id, {

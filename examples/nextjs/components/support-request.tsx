@@ -36,7 +36,7 @@ export const SupportRequest = () => {
     startSending(async () => {
       const { canceled, completed, failed } = await uploader.upload();
 
-      if (failed.length > 0 || canceled.length > 0) {
+      if (failed.length > 0) {
         setProblem("Some attachments did not upload. Retry or remove them.");
 
         return;
@@ -58,7 +58,7 @@ export const SupportRequest = () => {
 
       form.reset();
 
-      for (const file of completed) {
+      for (const file of [...completed, ...canceled]) {
         uploader.remove(file.id);
       }
 
@@ -165,11 +165,7 @@ export const SupportRequest = () => {
                   <input
                     value={file.meta.caption ?? ""}
                     placeholder="What does this file show?"
-                    disabled={
-                      file.status !== "idle" &&
-                      file.status !== "failed" &&
-                      file.status !== "canceled"
-                    }
+                    disabled={!file.editable || file.status === "complete"}
                     className="field"
                     onChange={(event) => {
                       uploader.setMeta(file.id, {
