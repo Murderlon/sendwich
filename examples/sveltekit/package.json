@@ -10,7 +10,7 @@
     "dev": "vite dev",
     "build:app": "vite build",
     "start": "node build",
-    "typecheck": "svelte-kit sync && tsc --noEmit -p src"
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig ./src/tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
     "sendwich": "workspace:*"
@@ -21,7 +21,9 @@
     "@sveltejs/vite-plugin-svelte": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "svelte": "catalog:",
+    "svelte-check": "catalog:",
     "tailwindcss": "catalog:",
+    "typescript": "6.0.3",
     "vite": "catalog:"
   }
 }
