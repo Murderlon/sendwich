@@ -337,7 +337,7 @@ uploader.setMeta(file.id, { caption: "Sunset" });
 
 One bad caption refuses the whole batch with `bad_input`, and `error.data.issues` names each file and field to fix.
 
-Meta is sent once, when the file starts uploading: `s3Upload` sends it to the route, and `httpUpload` passes it to `fields`. `setMeta` ignores a file while it is queued or uploading, and a change to a completed file stays in the browser. With `autoUpload`, set meta in the `meta` option, or upload when the form is submitted.
+sendwich reads meta when a file starts uploading, and every attempt sends what it read: `s3Upload` sends it to the route, and `httpUpload` passes it to `fields`. `setMeta` ignores a file while it is queued or uploading, and a change to a completed file stays in the browser. With `autoUpload`, set meta in the `meta` option, or upload when the form is submitted.
 
 ### Resize images before upload
 
@@ -451,7 +451,7 @@ To show the user your API's own words, refuse with a JSON body of `{ deny }`. `h
 return Response.json({ deny: "Sign in to attach files." }, { status: 401 });
 ```
 
-Reword any refusal with `messages`, or turn any other error body into text with `errorMessage`, which takes precedence over `deny`:
+Reword the client's own rejections with `messages`. Turn any other error body into text with `errorMessage`, which takes precedence over `deny`:
 
 ```ts
 httpUpload({

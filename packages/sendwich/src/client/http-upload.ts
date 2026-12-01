@@ -186,7 +186,7 @@ const refusalWords = (
         threw.pipe(
           Option.map(
             (reason) =>
-              `The errorMessage option threw: ${reason}, so sendwich showed its own message. Fix errorMessage, or return undefined to keep sendwich' message.`
+              `The errorMessage option threw: ${reason}, so sendwich showed ${Option.isSome(denied(data)) ? "the endpoint's deny" : "its own message"}. Fix errorMessage, or return undefined to keep that message.`
           )
         )
       ),

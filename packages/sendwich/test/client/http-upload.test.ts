@@ -635,7 +635,7 @@ describe("a refused standalone upload", () => {
     },
     {
       detail:
-        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so sendwich showed its own message. Fix errorMessage, or return undefined to keep sendwich' message. It said: over quota",
+        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so sendwich showed its own message. Fix errorMessage, or return undefined to keep that message. It said: over quota",
       errorMessage: () => {
         throw new Error("the copy deck is missing");
       },
@@ -685,6 +685,18 @@ describe("a refused standalone upload", () => {
       message: "Sign in to attach files.",
       name: "shows deny when errorMessage answers nothing",
       options: { errorMessage: constUndefined },
+    },
+    {
+      body: { deny: "Sign in to attach files." },
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 401). The errorMessage option threw: the copy deck is missing, so sendwich showed the endpoint's deny. Fix errorMessage, or return undefined to keep that message. It said: Sign in to attach files.",
+      message: "Sign in to attach files.",
+      name: "names deny in detail when errorMessage throws",
+      options: {
+        errorMessage: () => {
+          throw new Error("the copy deck is missing");
+        },
+      },
     },
     {
       body: { deny: "", message: "no session cookie" },
