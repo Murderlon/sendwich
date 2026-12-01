@@ -25,10 +25,7 @@ interface User {
 
 export const saveAttachment = async (request: Request, user: User | null) => {
   if (user === null) {
-    return Response.json(
-      { message: "Sign in to attach files." },
-      { status: 401 }
-    );
+    return Response.json({ deny: "Sign in to attach files." }, { status: 401 });
   }
 
   const form = await request.formData();

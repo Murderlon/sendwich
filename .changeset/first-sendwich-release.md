@@ -9,3 +9,5 @@ A dropzone with `paste: true` stays in the tab order even with `noClick: true`: 
 Each file in the uploader carries `editable`: `false` while it is `queued` or `uploading`, when `setMeta` ignores an edit, and `true` otherwise. Bind it to a caption field's `disabled` instead of listing statuses.
 
 With a transform, `maxSize` limits both the picked file and the transformed one unless `source.maxSize` sets its own limit for the picked file. `fileCheck` in `sendwich/server` checks a file against the same `accept` and `maxSize` rules in your own route.
+
+When your own route refuses an `httpUpload` with a JSON body of `{ deny: "…" }`, the user sees that text. `errorMessage` still takes precedence.

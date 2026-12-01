@@ -145,6 +145,11 @@ const nullBody = new Set([204, 205, 304]);
 const responseOf = ({ headers, status, text }: Reply) =>
   new Response(nullBody.has(status) ? null : text, { headers, status });
 
+const denied = (data: Json | null): Option.Option<string> =>
+  Predicate.hasProperty(data, "deny") && isNonEmptyString(data.deny)
+    ? Option.some(data.deny)
+    : Option.none();
+
 const named = (data: Json | null): Option.Option<string> => {
   if (
     Predicate.hasProperty(data, "message") &&
@@ -160,13 +165,14 @@ const named = (data: Json | null): Option.Option<string> => {
 
 interface Wording {
   readonly appWorded: boolean;
+  readonly hinted: boolean;
   readonly threw: Option.Option<string>;
 }
 
 const refusalWords = (
   place: string,
   data: Json | null,
-  { appWorded, threw }: Wording
+  { appWorded, hinted, threw }: Wording
 ): RefusalWords => ({
   badInput: "Check the fields and the file the endpoint expects.",
   forbidden: appWorded ? undefined : credentialsHint,
@@ -180,12 +186,19 @@ const refusalWords = (
         threw.pipe(
           Option.map(
             (reason) =>
-              `The errorMessage option threw: ${reason}, so sendwich showed its own message. Fix errorMessage, or return undefined to keep sendwich' message.`
+              `The errorMessage option threw: ${reason}, so sendwich showed ${Option.isSome(denied(data)) ? "the endpoint's deny" : "its own message"}. Fix errorMessage, or return undefined to keep that message.`
           )
         )
       ),
+      ...(hinted && !appWorded && Option.isSome(named(data))
+        ? [
+            'To show the user a message of your own, answer { deny: "…" } or pass errorMessage.',
+          ]
+        : []),
       ...Option.toArray(
-        named(data).pipe(Option.map((text) => `It said: ${text}`))
+        Option.orElse(denied(data), () => named(data)).pipe(
+          Option.map((text) => `It said: ${text}`)
+        )
       ),
     ].join(" "),
   timeout: "Try again.",
@@ -216,16 +229,22 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
         Promise.resolve(errorMessage(responseOf(reply)))
       ).pipe(Effect.result);
 
-      const message = Result.getOrUndefined(custom);
-      const appWorded = Predicate.isString(message) && message !== "";
-
       const data = Option.getOrNull(jsonOf(reply.text));
+
+      const returned = Result.getOrUndefined(custom);
+
+      const message = isNonEmptyString(returned)
+        ? Option.some(returned)
+        : denied(data);
+
+      const appWorded = Option.isSome(message);
 
       const facts = refusalOf(
         reply.status,
         data,
         refusalWords(placeOf(url), data, {
           appWorded,
+          hinted: options.errorMessage === undefined,
           threw: Result.match(custom, {
             onFailure: ({ cause }) => Option.some(messageOf(cause)),
             onSuccess: () => Option.none(),
@@ -233,7 +252,7 @@ export const httpUpload = <Result = unknown, Meta = NoMeta, Input = undefined>(
         })
       );
 
-      return yield* failure(facts, appWorded ? message : undefined);
+      return yield* failure(facts, Option.getOrUndefined(message));
     });
 
   const headersFor = (context: Context<Meta, Input>) =>

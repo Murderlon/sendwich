@@ -469,7 +469,7 @@ if (file.status === "failed") {
 }
 ```
 
-Reword any refusal with `messages`, or turn your API's error body into text with `errorMessage`:
+To show the user your API's own words, refuse with a JSON body such as `{ "deny": "Sign in to attach files." }`. The status still sets `error.code`. Reword the client's own rejections with `messages`, or turn any other error body into text with `errorMessage`, which wins over `deny`:
 
 ```ts
 httpUpload({

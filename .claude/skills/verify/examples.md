@@ -57,7 +57,7 @@ $D --out "$OUT/<app>-no-subject" --fill 'input[name=subject]=   ' --click-after 
 - The avatar run prints `found #saved-avatar:` and the presigned URL. `curl -s -o /dev/null -w '%{http_code} %{content_type}' <url>` answers `200 image/webp`. The same object without a signature answers 403, and so does `curl -I`, because the URL is signed for `GET`.
 - The deny run prints `alert Sign in to upload an avatar.` and times out, and the server log gains no `saved avatar` line.
 - The request run prints `found #request-sent: Request #<n> sent with 2 attachments`, then `a.png · Front of the box` and `doc.pdf`. The server log has two `received` lines, the first with `caption="Front of the box"`, then `request #<n> Broken export attachments=2`.
-- The signed-out run prints `alert You are not allowed to upload this file.` and `found #request-problem: Some attachments did not upload. Retry or remove them.`, and the server log has no `received` line: `/api/attachments` answers 401 to a signed-out user.
+- The signed-out run prints `alert Sign in to attach files.` and `found #request-problem: Some attachments did not upload. Retry or remove them.`, and the server log has no `received` line: `/api/attachments` answers 401 `{ deny }` to a signed-out user.
 - The no-subject run uploads the file, prints `found #request-problem: Add a subject so we know what your request is about.`, and the server log has a `received` line and no `request` line. The subject is three spaces, so the browser's `required` check passes and the server refuses it.
 
 ### Fail an attachment

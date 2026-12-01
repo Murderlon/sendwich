@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { constUndefined } from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import { httpUpload } from "sendwich/client";
@@ -455,7 +456,7 @@ const refusals = [
       code: "bad_input",
       data: { message: "albumId is required" },
       detail:
-        "The upload endpoint https://api.example.com/photos refused the upload as bad input (status 400). Check the fields and the file the endpoint expects. It said: albumId is required",
+        'The upload endpoint https://api.example.com/photos refused the upload as bad input (status 400). Check the fields and the file the endpoint expects. To show the user a message of your own, answer { deny: "…" } or pass errorMessage. It said: albumId is required',
       message: "The upload was refused. Check the file and try again.",
       retryable: false,
     },
@@ -467,7 +468,7 @@ const refusals = [
       code: "bad_input",
       data: { error: "caption too long", field: "caption" },
       detail:
-        "The upload endpoint https://api.example.com/photos refused the upload as bad input (status 422). Check the fields and the file the endpoint expects. It said: caption too long",
+        'The upload endpoint https://api.example.com/photos refused the upload as bad input (status 422). Check the fields and the file the endpoint expects. To show the user a message of your own, answer { deny: "…" } or pass errorMessage. It said: caption too long',
       message: "The upload was refused. Check the file and try again.",
       retryable: false,
     },
@@ -546,7 +547,7 @@ const refusals = [
     error: {
       code: "server",
       detail:
-        "The upload endpoint https://api.example.com/photos answered 503. Try again later. It said: disk full",
+        'The upload endpoint https://api.example.com/photos answered 503. Try again later. To show the user a message of your own, answer { deny: "…" } or pass errorMessage. It said: disk full',
       message: "The upload did not go through. Try again later.",
       retryable: true,
     },
@@ -634,7 +635,7 @@ describe("a refused standalone upload", () => {
     },
     {
       detail:
-        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so sendwich showed its own message. Fix errorMessage, or return undefined to keep sendwich' message. It said: over quota",
+        "The upload endpoint https://api.example.com/photos refused the upload (status 403). Check that the headers option sends the credentials the endpoint expects. The errorMessage option threw: the copy deck is missing, so sendwich showed its own message. Fix errorMessage, or return undefined to keep that message. It said: over quota",
       errorMessage: () => {
         throw new Error("the copy deck is missing");
       },
@@ -653,6 +654,70 @@ describe("a refused standalone upload", () => {
       expect(outcome.failed[0]?.error).toStrictEqual({
         code: "forbidden",
         data: { error: "over quota" },
+        detail,
+        message,
+        retryable: false,
+      });
+    })
+  );
+
+  it.effect.each([
+    {
+      body: { deny: "Sign in to attach files." },
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 401). It said: Sign in to attach files.",
+      message: "Sign in to attach files.",
+      name: "shows the deny of a JSON refusal to the user",
+      options: {},
+    },
+    {
+      body: { deny: "Sign in to attach files." },
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 401). It said: Sign in to attach files.",
+      message: "Your session ended. Sign in again.",
+      name: "lets errorMessage word the refusal over deny",
+      options: { errorMessage: () => "Your session ended. Sign in again." },
+    },
+    {
+      body: { deny: "Sign in to attach files." },
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 401). It said: Sign in to attach files.",
+      message: "Sign in to attach files.",
+      name: "shows deny when errorMessage answers nothing",
+      options: { errorMessage: constUndefined },
+    },
+    {
+      body: { deny: "Sign in to attach files." },
+      detail:
+        "The upload endpoint https://api.example.com/photos refused the upload (status 401). The errorMessage option threw: the copy deck is missing, so sendwich showed the endpoint's deny. Fix errorMessage, or return undefined to keep that message. It said: Sign in to attach files.",
+      message: "Sign in to attach files.",
+      name: "names deny in detail when errorMessage throws",
+      options: {
+        errorMessage: () => {
+          throw new Error("the copy deck is missing");
+        },
+      },
+    },
+    {
+      body: { deny: "", message: "no session cookie" },
+      detail:
+        'The upload endpoint https://api.example.com/photos refused the upload (status 401). Check that the headers option sends the credentials the endpoint expects. To show the user a message of your own, answer { deny: "…" } or pass errorMessage. It said: no session cookie',
+      message: "You are not allowed to upload this file.",
+      name: "keeps its own message for an empty deny",
+      options: {},
+    },
+  ])("$name", ({ body, detail, message, options }) =>
+    Effect.gen(function* uploadDenied() {
+      serve(() => json(401, body));
+
+      const outcome = yield* run(
+        httpUpload({ ...options, url: endpoint }).upload,
+        [textFile("a.txt", "text/plain")]
+      );
+
+      expect(outcome.failed[0]?.error).toStrictEqual({
+        code: "forbidden",
+        data: body,
         detail,
         message,
         retryable: false,
