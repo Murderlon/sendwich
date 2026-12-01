@@ -1,6 +1,6 @@
 {
   "name": "sendwich",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Headless file uploads from the browser to your own backend, an S3 bucket or a tus server, with bindings for React, Vue and Svelte.",
   "keywords": [
     "dropzone",
