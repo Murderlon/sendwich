@@ -79,6 +79,7 @@ const profile = avatar.uploader({
   autoUpload: true,
   files: account.avatar === null ? [] : [account.avatar],
   preview: true,
+  source: { maxSize: "20MB" },
   transform: resizeImage({ format: "webp", maxHeight: 512, maxWidth: 512 }),
 });
 
