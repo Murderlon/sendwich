@@ -1,3 +1,7 @@
+export { fileCheck } from "./file-check.js";
+
+export type { FileRefusal, FileRules } from "./file-check.js";
+
 export { s3Handler } from "./s3-handler.js";
 
 export { UploadRefusedError } from "./upload-refused.js";

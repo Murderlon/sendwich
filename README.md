@@ -348,6 +348,8 @@ useUploader(photos, {
 });
 ```
 
+`maxSize` limits the file that gets uploaded, and `source.maxSize` limits the file the user picked. Without `source.maxSize`, the picked file must fit `maxSize` too.
+
 `sendwich/image` is its own entry, so apps that never resize ship no canvas code.
 
 ### Crop before the file is added
@@ -464,7 +466,13 @@ httpUpload({
 
 ## Security
 
-- **Check again on the server.** `accept`, `maxSize` and `maxFiles` in the browser only save a request. `s3Handler` checks them again for you. Your own API must too.
+- **Check again on the server.** `accept`, `maxSize` and `maxFiles` in the browser only save a request. `s3Handler` checks them again for you. Your own API must too. In a JavaScript route, `fileCheck(rules)` from `sendwich/server` matches each file the way the browser does:
+
+  ```ts
+  const check = fileCheck({ accept: ["image/*"], maxSize: "8MB" });
+  const refusal = check(file); // null, { reason: "type", accept } or { reason: "size", maxSize }
+  ```
+
 - **Bucket CORS.** Allow your origin, `PUT`, `POST` and `DELETE`, the `Content-Type` header, and expose `ETag`. Multipart fails without the `ETag`.
 - **Lifecycle rule.** Add `AbortIncompleteMultipartUpload` to the bucket. Closed tabs leave parts behind, and S3 bills for them.
 - **Make `onUploaded` safe to run twice.** Upsert on `object.key`.

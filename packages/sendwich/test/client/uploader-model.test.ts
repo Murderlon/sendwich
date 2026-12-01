@@ -408,8 +408,7 @@ const listedIn = (model: Model, maxFiles: 1 | 4) =>
         )
   );
 
-const restricted = ({ kind }: Added, transform: boolean) =>
-  kind === "ok" || (transform && kind === "size") ? null : kind;
+const restricted = ({ kind }: Added) => (kind === "ok" ? null : kind);
 
 const added = (
   model: Model,
@@ -419,7 +418,7 @@ const added = (
   const listed = listedIn(model, maxFiles);
 
   const refusal = (file: Added) =>
-    listed.has(file.name) ? "duplicate" : restricted(file, transform);
+    listed.has(file.name) ? "duplicate" : restricted(file);
 
   const passed = files.filter((file) => refusal(file) === null);
 
@@ -517,8 +516,7 @@ const listedAdd = (
   const next = added(model, kept, sequence);
 
   const superseded = new Set(
-    sequence.maxFiles === 1 &&
-      kept.some((file) => restricted(file, sequence.transform) === null)
+    sequence.maxFiles === 1 && kept.some((file) => restricted(file) === null)
       ? model.pending.flatMap((entry) =>
           entry.add < add.add ? [entry.add] : []
         )

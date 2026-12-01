@@ -497,6 +497,35 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
+    "checks a picked file against maxSize before its transform runs when source sets no maxSize",
+    () =>
+      Effect.sync(() => {
+        const transformed: string[] = [];
+
+        const uploader = gallery().uploader({
+          transform: (file) => {
+            transformed.push(file.name);
+
+            return pngFile("small.png");
+          },
+        });
+
+        uploader.add([
+          new File([new Uint8Array(2000)], "big.png", { type: "image/png" }),
+        ]);
+
+        expect(
+          uploader
+            .getSnapshot()
+            .rejections.map(({ message, reason }) => [reason, message])
+        ).toStrictEqual([
+          ["size", "big.png is too big. Pick a photo under 1 KB."],
+        ]);
+        expect(transformed).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
     "keeps reading uploading from the moment a transform ends until the batch sends the file, and reads idle again when onBeforeUpload refuses the batch",
     () =>
       Effect.gen(function* statusAcrossTransformEnd() {

@@ -1,3 +1,5 @@
+import { fileCheck } from "sendwich/server";
+
 import { db } from "./db";
 import type { Attachment } from "./db";
 import { attachmentRules } from "./rules";
@@ -15,15 +17,7 @@ export type RequestReply =
 const textOf = (value: FormDataEntryValue | null) =>
   value === null || value instanceof File ? "" : value.trim();
 
-const accepted = (claimed: string) => {
-  const type = (claimed.split(";", 1)[0] ?? "").trim().toLowerCase();
-
-  return attachmentRules.accept.some((rule) =>
-    rule.endsWith("/*")
-      ? type.startsWith(rule.slice(0, -1)) && !type.endsWith("+xml")
-      : type === rule
-  );
-};
+const checkAttachment = fileCheck(attachmentRules);
 
 interface User {
   readonly id: string;
@@ -47,14 +41,16 @@ export const saveAttachment = async (request: Request, user: User | null) => {
     );
   }
 
-  if (!accepted(file.type)) {
+  const refusal = checkAttachment(file);
+
+  if (refusal?.reason === "type") {
     return Response.json(
       { message: "Attach a PDF or an image." },
       { status: 415 }
     );
   }
 
-  if (file.size > attachmentRules.maxSize) {
+  if (refusal?.reason === "size") {
     return Response.json(
       { message: "Attach files of up to 25 MB." },
       { status: 413 }
