@@ -215,6 +215,24 @@ uploader.subscribe(({ files }) => render(files));
 
 In Vue and Svelte, keep `uploader` and `dz` whole. A destructured value stops updating.
 
+A server-rendered dropzone does nothing until the page hydrates. A file dropped before then opens in the browser tab instead of reaching the uploader. Disable the zone until it mounts, and style `[data-state="disabled"]` so it looks inactive:
+
+```vue
+<script setup>
+const mounted = ref(false);
+onMounted(() => (mounted.value = true));
+const dz = useDropzone(uploader, { disabled: () => !mounted.value });
+</script>
+```
+
+```svelte
+<script>
+  let mounted = $state(false);
+  $effect(() => { mounted = true; });
+  const dz = useDropzone(uploader, () => ({ disabled: !mounted }));
+</script>
+```
+
 ### Upload straight to S3
 
 Bytes go from the browser to your bucket. Your server only signs. Three small pieces:
@@ -459,6 +477,7 @@ httpUpload({
 - **Browsers:** current Chrome, Edge, Firefox and Safari. `tusUpload` resumes after a reload only on HTTPS or `localhost`, where `crypto.subtle` exists.
 - **Server:** `s3Handler` is a fetch handler. It runs on Node.js 22 and later, Bun, and serverless and edge runtimes. Express and `node:http` need a fetch adapter.
 - **Frameworks:** React 19, Vue 3.5 and Svelte 5.40 or later.
+- **SvelteKit:** a production build with `adapter-node` refuses request bodies over 512 KB, so `httpUpload` to a SvelteKit route fails on larger files with "This file is too large to upload." `vite dev` has no limit, so this shows up only after you build. Set `BODY_SIZE_LIMIT` a little above your `maxSize`, since the form adds a few bytes, such as `BODY_SIZE_LIMIT=10M` for `maxSize: "8MB"`. `s3Upload` sends no file bytes through your app and needs no change.
 - **TypeScript:** the types check with `skipLibCheck` off, `lib` ES2022 and DOM, and no `@types/node`.
 - **Modules:** ESM only.
 
