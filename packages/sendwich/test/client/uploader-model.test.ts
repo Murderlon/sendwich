@@ -684,6 +684,7 @@ const view = (snapshot: Snapshot) => ({
   files: snapshot.files.map((file) => ({
     attempts: file.status === "failed" ? file.attempts : null,
     code: file.status === "failed" ? file.error.code : null,
+    editable: file.editable,
     name: file.name,
     status: file.status,
   })),
@@ -705,6 +706,7 @@ const expected = (model: Model) => ({
   files: model.files.map((file) => ({
     attempts: file.status === "failed" ? file.tries : null,
     code: file.status === "failed" ? file.code : null,
+    editable: shown(file) !== "queued" && shown(file) !== "uploading",
     name: file.name,
     status: shown(file),
   })),
@@ -1178,9 +1180,7 @@ const runSequence = (sequence: Sequence) =>
         Effect.gen(function* performCommand() {
           const id = uploader
             .getSnapshot()
-            .files.find(
-              ({ status }) => status !== "queued" && status !== "uploading"
-            )?.id;
+            .files.find(({ editable }) => editable)?.id;
 
           if (via === "listener" && id !== undefined) {
             armed = action;

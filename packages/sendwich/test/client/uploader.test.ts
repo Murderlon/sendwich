@@ -1168,7 +1168,7 @@ describe("httpUpload(...).uploader", () => {
   );
 
   it.effect(
-    "ignores setMeta on a queued or uploading file and on an unknown id, and applies it to a failed or complete file, so the next upload() sends it",
+    "marks a queued or uploading file not editable and ignores setMeta on it and on an unknown id, and applies it to a failed or complete file, so the next upload() sends it",
     () =>
       Effect.gen(function* metaAtBatchStart() {
         const backend = receiver(() => "hold");
@@ -1212,18 +1212,26 @@ describe("httpUpload(...).uploader", () => {
         yield* run(() => again);
 
         expect({
-          busy: busy.files.map(({ status }) => status),
+          busy: busy.files.map(({ editable, status }) => [status, editable]),
           ignored: ignored === busy,
           meta: uploader
             .getSnapshot()
-            .files.map(({ meta, name, status }) => [name, status, meta]),
+            .files.map(({ editable, meta, name, status }) => [
+              name,
+              status,
+              editable,
+              meta,
+            ]),
           sent: backend.sent.map(({ fields, name }) => [name, fields]),
         }).toStrictEqual({
-          busy: ["uploading", "queued"],
+          busy: [
+            ["uploading", false],
+            ["queued", false],
+          ],
           ignored: true,
           meta: [
-            ["a.png", "complete", { caption: "Fixed" }],
-            ["b.png", "complete", { caption: "Edited" }],
+            ["a.png", "complete", true, { caption: "Fixed" }],
+            ["b.png", "complete", true, { caption: "Edited" }],
           ],
           sent: [
             ["a.png", {}],
@@ -1794,6 +1802,7 @@ describe("httpUpload(...).uploader", () => {
           paused: {
             files: [
               {
+                editable: true,
                 id,
                 meta: {},
                 name: "a.png",
@@ -2215,6 +2224,7 @@ describe("httpUpload(...).uploader", () => {
 });
 
 const savedFile = (id: string, name = `${id}.jpg`) => ({
+  editable: true,
   id,
   meta: { caption: `Saved ${id}` },
   name,
@@ -2309,6 +2319,7 @@ describe("a saved file added to an uploader", () => {
         expect([files, status]).toStrictEqual([
           [
             {
+              editable: true,
               id: "photo-1",
               meta: {},
               name: "photo-1.jpg",
