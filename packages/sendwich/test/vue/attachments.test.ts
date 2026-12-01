@@ -33,7 +33,8 @@ const Events = Schema.Array(Schema.String);
 const browser = {
   choose: (names: string[], timeout: number) =>
     Effect.promise(() => commands.chooseFiles(names, timeout)),
-  click: (target: Element) => Effect.promise(() => userEvent.click(target)),
+  click: (target: Element, options?: Parameters<typeof userEvent.click>[1]) =>
+    Effect.promise(() => userEvent.click(target, options)),
   events: Effect.promise(
     // @effect-diagnostics-next-line globalFetchInEffect:off -- the page reads the test server's event log with the browser's own fetch
     () => fetch("/test/events")
@@ -225,7 +226,7 @@ describe("the documented attachments example", () => {
           root.getAttribute("tabindex"),
           root.dataset.state,
           found("input").getAttribute("accept"),
-        ]).toStrictEqual([null, null, "idle", "application/pdf,image/png"]);
+        ]).toStrictEqual([null, "0", "idle", "application/pdf,image/png"]);
 
         dropOn(root, [png("one.png"), png("two.png"), text("notes.txt")]);
         yield* until(() => all("li").length === 2);
@@ -272,6 +273,34 @@ describe("useDropzone", () => {
       expect(pickers()).toBe(0);
       yield* Fiber.join(chooser);
     })
+  );
+
+  it.live(
+    "takes a paste after a click on the noClick root and opens the picker only from browse",
+    () =>
+      Effect.gen(function* pasteOnNoClickRoot() {
+        mounted(() => h(Attachments, { ticketId: "T-7" }));
+        const root = found("[data-state]");
+        const fromRoot = yield* choosing([], 1000);
+
+        yield* browser.click(root, { position: { x: 1, y: 1 } });
+        yield* browser.keyboard("{Enter}");
+        const focused = document.activeElement === root;
+
+        pasted(document.activeElement ?? document.body, [png("pasted.png")]);
+        yield* until(() => all("li").length === 1);
+        const rootChooser = yield* Fiber.join(fromRoot);
+        const fromBrowse = yield* choosing(["browsed.png"], 5000);
+
+        yield* browser.click(button("browse"));
+
+        expect([
+          focused,
+          rootChooser,
+          yield* Fiber.join(fromBrowse),
+        ]).toStrictEqual([true, null, { multiple: true }]);
+        yield* until(() => all("li").length === 2);
+      })
   );
 
   it.live("adds a paste only to the zone it was made in", () =>
@@ -355,6 +384,17 @@ describe("useDropzone", () => {
       yield* Effect.promise(nextTick);
       pasted(zone, [png("pasted.png")]);
       yield* until(() => found("#count").textContent === "2");
+
+      noClick.value = true;
+      yield* Effect.promise(nextTick);
+      const withPaste = zone.getAttribute("tabindex");
+
+      paste.value = false;
+      yield* Effect.promise(nextTick);
+      expect([withPaste, zone.getAttribute("tabindex")]).toStrictEqual([
+        "0",
+        null,
+      ]);
     })
   );
 

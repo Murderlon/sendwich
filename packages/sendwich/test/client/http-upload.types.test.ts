@@ -7,6 +7,7 @@ import type {
   SavedFile,
   SavedFileOf,
   UploadError,
+  UploadFile,
   UploadHandle,
   Uploader,
   UploadResult,
@@ -60,6 +61,21 @@ describe("httpUpload's handle", () => {
     >().toEqualTypeOf<
       CompletedFile<Photo, Caption> & { readonly file: File }
     >();
+  });
+
+  it("narrows editable to false for a queued or uploading file and to true for a file that is not in flight", () => {
+    type Editable<Status> = Extract<
+      UploadFile<Photo, Caption>,
+      { readonly status: Status }
+    >["editable"];
+
+    expectTypeOf<Editable<"uploading">>().toEqualTypeOf<false>();
+    expectTypeOf<
+      Editable<"canceled" | "paused" | "complete" | "failed">
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      Editable<"idle" | "preparing" | "queued">
+    >().toEqualTypeOf<boolean>();
   });
 
   it("names a saved file of a handle by the handle alone, whether or not it takes input", () => {

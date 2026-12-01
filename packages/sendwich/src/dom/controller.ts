@@ -33,6 +33,7 @@ const visuallyHidden = {
 
 export type RootAttributes =
   | { readonly "data-state": DropState }
+  | { readonly "data-state": DropState; readonly tabIndex: 0 }
   | {
       readonly "data-state": DropState;
       readonly role: "button";
@@ -190,6 +191,20 @@ const transferOf = (event: DragEventLike) =>
     ? event.dataTransfer
     : null;
 
+const rootOf = (
+  state: DropState,
+  noClick: boolean,
+  focusable: boolean
+): RootAttributes => {
+  if (!noClick) {
+    return { "data-state": state, role: "button", tabIndex: 0 };
+  }
+
+  return focusable
+    ? { "data-state": state, tabIndex: 0 }
+    : { "data-state": state };
+};
+
 export const createDropzone = (
   uploader: DropzoneUploader,
   options: DropzoneOptions = {}
@@ -224,6 +239,7 @@ export const createDropzone = (
     const { accept, multiple } = pickerOf(uploader);
     const state = stateOf();
     const noClick = options.noClick === true;
+    const focusable = !noClick || options.paste === true;
 
     const required =
       options.required === true && uploader.getSnapshot().files.length === 0;
@@ -231,6 +247,7 @@ export const createDropzone = (
     if (
       last?.state === state &&
       "role" in last.root === !noClick &&
+      "tabIndex" in last.root === focusable &&
       last.input.accept === accept &&
       last.input.multiple === multiple &&
       last.input.required === required
@@ -248,9 +265,7 @@ export const createDropzone = (
         tabIndex: -1,
         type: "file",
       },
-      root: noClick
-        ? { "data-state": state }
-        : { "data-state": state, role: "button", tabIndex: 0 },
+      root: rootOf(state, noClick, focusable),
       state,
     };
 

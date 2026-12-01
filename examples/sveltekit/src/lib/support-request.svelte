@@ -39,9 +39,9 @@
     problem = null
     sending = true
 
-    const { canceled, completed, failed } = await uploader.upload()
+    const { completed, failed } = await uploader.upload()
 
-    if (failed.length > 0 || canceled.length > 0) {
+    if (failed.length > 0) {
       problem = "Some attachments did not upload. Retry or remove them."
       sending = false
       cancel()
@@ -57,6 +57,12 @@
       if (result.type === "success") {
         for (const file of completed) {
           uploader.remove(file.id)
+        }
+
+        for (const file of uploader.files) {
+          if (file.status === "canceled") {
+            uploader.remove(file.id)
+          }
         }
 
         uploader.dismissRejection()
@@ -147,9 +153,7 @@
               <input
                 value={file.meta.caption ?? ""}
                 placeholder="What does this file show?"
-                disabled={file.status !== "idle" &&
-                  file.status !== "failed" &&
-                  file.status !== "canceled"}
+                disabled={!file.editable || file.status === "complete"}
                 class="field"
                 oninput={(event) =>
                   uploader.setMeta(file.id, { caption: event.currentTarget.value })}
