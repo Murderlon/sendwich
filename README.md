@@ -344,11 +344,11 @@ import { resizeImage } from "sendwich/image";
 
 useUploader(photos, {
   transform: resizeImage({ maxWidth: 2048, format: "webp", quality: 0.8 }),
-  source: { accept: ["image/*"], maxSize: "40MB" }, // limits on the picked file
+  source: { accept: ["image/*"], maxSize: "40MB" }, // limits before the transform runs
 });
 ```
 
-`maxSize` limits the file that gets uploaded, and `source.maxSize` limits the file the user picked. Without `source.maxSize`, the picked file must fit `maxSize` too.
+`maxSize` limits the file that gets uploaded. `source.maxSize` limits the file the transform receives, which is the picked file, or the file `onBeforeAdd` returns in its place. Without `source.maxSize`, that file must fit `maxSize` too.
 
 `sendwich/image` is its own entry, so apps that never resize ship no canvas code.
 
