@@ -13,6 +13,7 @@
     autoUpload: true,
     files: saved === null ? [] : [saved],
     preview: true,
+    source: { maxSize: "20MB" },
     transform,
   }))
 
