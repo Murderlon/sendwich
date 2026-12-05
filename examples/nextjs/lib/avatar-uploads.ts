@@ -24,21 +24,26 @@ export const avatars = s3Handler({
   bucket,
   name: "avatars",
   onUploaded: async ({ object, owner }) => {
-    const previous = db.avatars.get(owner);
-    process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
-    db.avatars.set(owner, object);
+    if (!db.appliedAvatars.has(object.key)) {
+      const previous = db.avatars.get(owner);
+      process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
+      db.appliedAvatars.add(object.key);
+      db.avatars.set(owner, object);
 
-    if (previous !== undefined && previous.key !== object.key) {
-      try {
-        await bucket.remove(previous.key);
-      } catch (error) {
-        process.stderr.write(
-          `saved avatar ${object.key}, and left ${previous.key} in the bucket: ${String(error)}\n`
-        );
+      if (previous !== undefined) {
+        try {
+          await bucket.remove(previous.key);
+        } catch (error) {
+          process.stderr.write(
+            `saved avatar ${object.key}, and left ${previous.key} in the bucket: ${String(error)}\n`
+          );
+        }
       }
     }
 
-    return { key: object.key, url: await bucket.url(object.key) };
+    const { key } = db.avatars.get(owner) ?? object;
+
+    return { key, url: await bucket.url(key) };
   },
   secret,
 });

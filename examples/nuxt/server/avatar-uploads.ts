@@ -12,6 +12,8 @@ export interface Session {
 
 const saved = new Map<string, StoredObject>();
 
+const applied = new Set<string>();
+
 export const avatars = s3Handler({
   ...avatarRules,
   authorize: (_batch, { user }: Session) => {
@@ -27,21 +29,26 @@ export const avatars = s3Handler({
   bucket,
   name: "avatars",
   onUploaded: async ({ object, owner }) => {
-    const previous = saved.get(owner);
-    process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
-    saved.set(owner, object);
+    if (!applied.has(object.key)) {
+      const previous = saved.get(owner);
+      process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
+      applied.add(object.key);
+      saved.set(owner, object);
 
-    if (previous !== undefined && previous.key !== object.key) {
-      try {
-        await bucket.remove(previous.key);
-      } catch (error) {
-        process.stderr.write(
-          `saved avatar ${object.key}, and left ${previous.key} in the bucket: ${String(error)}\n`
-        );
+      if (previous !== undefined) {
+        try {
+          await bucket.remove(previous.key);
+        } catch (error) {
+          process.stderr.write(
+            `saved avatar ${object.key}, and left ${previous.key} in the bucket: ${String(error)}\n`
+          );
+        }
       }
     }
 
-    return { key: object.key, url: await bucket.url(object.key) };
+    const { key } = saved.get(owner) ?? object;
+
+    return { key, url: await bucket.url(key) };
   },
   secret,
 });

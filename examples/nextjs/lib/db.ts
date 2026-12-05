@@ -18,6 +18,7 @@ export interface SupportRequest {
 
 interface Db {
   readonly avatars: Map<string, StoredObject>;
+  readonly appliedAvatars: Set<string>;
   readonly attachments: Map<string, Attachment>;
   readonly requests: SupportRequest[];
 }
@@ -27,6 +28,7 @@ declare global {
 }
 
 globalThis.sendwichDemoDb ??= {
+  appliedAvatars: new Set(),
   attachments: new Map(),
   avatars: new Map(),
   requests: [],

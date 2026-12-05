@@ -342,13 +342,17 @@ Saved files show up as `complete` on the first render, server render included, a
 
 ```ts
 onUploaded: async ({ object, owner }) => {
-  const previous = await db.users.swapAvatar(owner, object.key);
-  if (previous && previous !== object.key) {
+  // In one transaction: record object.key, and only if it is new,
+  // point the avatar at it and answer the key it replaced.
+  const previous = await db.avatars.replace(owner, object.key);
+  if (previous) {
     await bucket.remove(previous).catch(reportError); // the new avatar is already saved
   }
-  return { url: await bucket.url(object.key) };
+  return { url: await bucket.url(await db.avatars.current(owner)) };
 },
 ```
+
+`onUploaded` can run twice for one file, and another upload can finish in between. A second run for a key you already recorded must change nothing and remove nothing. Comparing the key with the current avatar is not enough: the repeat would point the avatar back at a file the other upload removed, and then remove the newer one.
 
 An error that `onUploaded` throws fails the upload in the browser. The record is saved by then, so catch a failed `remove` and report it.
 
@@ -537,7 +541,7 @@ httpUpload({
 
 - **Bucket CORS.** Allow your origin, `PUT`, `POST` and `DELETE`, the `Content-Type` header, and expose `ETag`. Multipart fails without the `ETag`.
 - **Lifecycle rule.** Add `AbortIncompleteMultipartUpload` to the bucket. Closed tabs leave parts behind, and S3 bills for them.
-- **Make `onUploaded` safe to run twice.** Upsert on `object.key`, and never remove the key you just saved.
+- **Make `onUploaded` safe to run twice.** Upsert on `object.key`. When the hook also removes a file, a repeated call for a key it already recorded must change nothing.
 - **Retry `httpUpload` only if your API deduplicates.** It makes 1 attempt by default, because a repeated `POST` can create a second record. Send `idempotencyKey` from `headers`, then set `retry: { attempts: 3 }`.
 - **Let the credentials delete.** `bucket.remove` needs `s3:DeleteObject` on the credentials you pass to `s3Bucket`.
 - **Clean up orphans.** A file uploaded and never saved stays in the bucket. sendwich does not list a bucket, so find those objects with your S3 client or your provider's inventory. Pass the keys your records do not know about to `bucket.remove` once they are older than a day, so a form the user has not submitted yet keeps its files.
