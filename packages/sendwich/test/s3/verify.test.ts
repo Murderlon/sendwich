@@ -149,6 +149,7 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
             etag: yield* etagAt(`verified/${name}`),
             key: `verified/${name}`,
             meta: undefined,
+            name,
             size,
             type: "text/plain",
           });

@@ -142,6 +142,7 @@ describe("verify", () => {
     >();
     expectTypeOf(attachments.verify).returns.resolves.toEqualTypeOf<{
       readonly key: string;
+      readonly name: string;
       readonly size: number;
       readonly type: string;
       readonly etag: string;

@@ -141,6 +141,7 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
             onUploaded: ({ object, owner }) =>
               bucket.url(object.key).then((signed) => ({
                 key: object.key,
+                name: object.name,
                 owner,
                 url: signed,
               })),
@@ -174,8 +175,12 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
 
           expect(outcome.failed).toStrictEqual([]);
           expect(
-            outcome.completed.map(({ result }) => [result.key, result.owner])
-          ).toStrictEqual([[`routed/${name}`, "user-1"]]);
+            outcome.completed.map(({ result }) => [
+              result.key,
+              result.name,
+              result.owner,
+            ])
+          ).toStrictEqual([[`routed/${name}`, name, "user-1"]]);
 
           const response = yield* Effect.promise(() =>
             // @effect-diagnostics-next-line globalFetchInEffect:off -- the browser integration test reads the stored object through platform fetch

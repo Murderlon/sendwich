@@ -77,6 +77,7 @@ export type Authorization<Meta = undefined> =
 
 export interface StoredObject {
   readonly key: string;
+  readonly name: string;
   readonly size: number;
   readonly type: string;
   readonly etag: string;
@@ -517,6 +518,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
     const grant: Grant = {
       expires: now + grantLifetime,
       key,
+      name: file.name,
       owner,
       partSize: partSizeOf(file.size),
       size: file.size,

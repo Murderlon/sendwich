@@ -1334,7 +1334,7 @@ const invalidToken = new UploadRefusedError(
 
 describe("s3Handler verify", () => {
   it.effect(
-    "answers the granted key, size and type, and the ETag S3 answered, once S3 holds that object",
+    "answers the granted key, the file name the browser sent, the size and type, and the ETag S3 answered, once S3 holds that object",
     () =>
       Effect.gen(function* verifyUpload() {
         const handler = avatars();
@@ -1346,6 +1346,7 @@ describe("s3Handler verify", () => {
           etag: pngEtag,
           key: "avatars/user-1/me.png",
           meta: undefined,
+          name: "me.png",
           size: 10,
           type: "image/png",
         });
@@ -1536,8 +1537,69 @@ const forged = (grant: string) => {
   return `${Buffer.from(edited).toString("base64url")}.${signature}`;
 };
 
+const avatarsScope = JSON.stringify([
+  "avatars",
+  `${bucketOptions.endpoint}/`,
+  ["image/*"],
+  1_000_000,
+]);
+
+const sealedAs = Effect.fnUntraced(function* sealedAs(
+  claims: Readonly<Record<string, Schema.Json>>
+) {
+  const payload = Buffer.from(
+    yield* Schema.encodeEffect(claimsJson)(claims).pipe(Effect.orDie)
+  ).toString("base64url");
+
+  const key = yield* Effect.promise(() =>
+    crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { hash: "SHA-256", name: "HMAC" },
+      false,
+      ["sign"]
+    )
+  );
+
+  const signature = yield* Effect.promise(() =>
+    crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(`sendwich-grant-v1\n${avatarsScope}\n${payload}`)
+    )
+  );
+
+  return `${payload}.${Buffer.from(signature).toString("base64url")}`;
+});
+
 describe("s3Handler grants", () => {
   const accept = ["image/webp", "image/png"];
+
+  it.effect(
+    "refuses a grant sealed before grants carried the file name, so the file uploads again",
+    () =>
+      Effect.gen(function* unnamedGrant() {
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
+
+        const claims = yield* Schema.decodeUnknownEffect(claimsJson)(
+          Buffer.from(grant.split(".")[0] ?? "", "base64url").toString()
+        ).pipe(Effect.orDie);
+
+        const { name: _name, ...unnamedClaims } = claims;
+        const resealed = yield* sealedAs(claims);
+        const unnamed = yield* sealedAs(unnamedClaims);
+
+        expect([
+          resealed === grant,
+          yield* post(handler, {
+            grant: unnamed,
+            operation: "putObject",
+            type: "sign",
+          }),
+        ]).toStrictEqual([true, invalidGrant]);
+      })
+  );
 
   it.effect.each([
     {
@@ -1686,6 +1748,7 @@ describe("s3Handler complete", () => {
         const handler = confirming(({ object, owner, request }, locals) => ({
           etag: object.etag,
           key: object.key,
+          name: object.name,
           owner,
           requestId: request.headers.get("x-request-id"),
           size: object.size,
@@ -1706,6 +1769,7 @@ describe("s3Handler complete", () => {
             data: {
               etag: pngEtag,
               key: "avatars/user-1/me.png",
+              name: "me.png",
               owner: "user-1",
               requestId: "complete-1",
               size: 10,
@@ -1883,6 +1947,22 @@ describe("s3Handler file paths and meta", () => {
           "avatars/user-1/trip/day-1/me.png",
           "avatars/user-1/loose/me.png",
         ]);
+      })
+  );
+
+  it.effect(
+    "answers the file's own name from verify for a file dropped in a folder, not its relativePath",
+    () =>
+      Effect.gen(function* nameInFolder() {
+        const handler = avatars();
+        const token = yield* grantOf(handler, inFolder("trip/day-1/me.png"));
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(handler, token)).toMatchObject({
+          key: "avatars/user-1/me.png",
+          name: "me.png",
+        });
       })
   );
 
@@ -2253,6 +2333,7 @@ describe("s3Handler file paths and meta", () => {
           etag: pngEtag,
           key: "rated/4/me.png",
           meta: { rating: 4 },
+          name: "me.png",
           size: 10,
           type: "image/png",
         });

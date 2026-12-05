@@ -69,6 +69,7 @@ export const storedUpload = Effect.fnUntraced(function* storedUpload(
   return {
     etag,
     key: grant.key,
+    name: grant.name,
     size: grant.size,
     type: grant.type,
   } satisfies StoredObject;
