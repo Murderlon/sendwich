@@ -24,8 +24,13 @@ export const avatars = s3Handler({
   bucket,
   name: "avatars",
   onUploaded: async ({ object, owner }) => {
+    const previous = db.avatars.get(owner);
     process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
     db.avatars.set(owner, object);
+
+    if (previous !== undefined && previous.key !== object.key) {
+      await bucket.remove(previous.key);
+    }
 
     return { key: object.key, url: await bucket.url(object.key) };
   },

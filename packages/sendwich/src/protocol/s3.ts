@@ -15,6 +15,8 @@ const methods = {
   uploadPart: "PUT",
 } satisfies Record<S3Request["operation"], RequestLine["method"]>;
 
+export const deleteRequest: RequestLine = { method: "DELETE", query: {} };
+
 export interface S3Operation {
   readonly operation: S3Request["operation"];
   readonly uploadId?: string;

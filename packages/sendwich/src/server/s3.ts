@@ -2,7 +2,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { tagOf } from "#protocol";
+import { deleteRequest, tagOf } from "#protocol";
 
 import type { Grant } from "./grant.js";
 
@@ -54,6 +54,51 @@ export const createUpload = Effect.fnUntraced(function* createUpload(
 
   return uploadId.value;
 });
+
+export interface NotRemoved {
+  readonly key: string;
+  readonly reason: string;
+  readonly cause: unknown;
+}
+
+export const deleteObject = Effect.fnUntraced(function* deleteObject(
+  url: URL,
+  key: string
+) {
+  return yield* Effect.tryPromise({
+    catch: (cause) =>
+      s3Failure(cause, `S3 at ${url.origin} could not be reached`),
+    try: () =>
+      // @effect-diagnostics-next-line globalFetchInEffect:off -- remove deletes each object itself, through the platform fetch, so the app needs no second S3 client
+      fetch(url, { method: deleteRequest.method }).then((response) =>
+        response.text().then((text) => ({ status: response.status, text }))
+      ),
+  }).pipe(
+    Effect.match({
+      onFailure: ({ cause, detail }): Option.Option<NotRemoved> =>
+        Option.some({ cause, key, reason: detail }),
+      onSuccess: ({ status, text }): Option.Option<NotRemoved> => {
+        if (status >= 200 && status <= 299) {
+          return Option.none();
+        }
+
+        const said = [status, ...Option.toArray(tagOf("Code", text))];
+
+        return Option.some({
+          cause: text,
+          key,
+          reason: `S3 answered ${said.join(" ")}`,
+        });
+      },
+    })
+  );
+});
+
+export const notRemoved = (failures: readonly NotRemoved[], total: number) =>
+  s3Failure(
+    failures.map(({ cause }) => cause),
+    `sendwich s3Bucket could not remove ${failures.length} of ${total} objects: ${failures.map(({ key, reason }) => `${key} (${reason})`).join(", ")}. Check the endpoint and credentials passed to s3Bucket, and that the credentials may delete objects with s3:DeleteObject. Removing the same keys again is safe, because a key S3 no longer holds counts as removed.`
+  );
 
 export const headObject = Effect.fnUntraced(function* headObject(
   url: URL,

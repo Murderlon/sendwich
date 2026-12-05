@@ -863,3 +863,49 @@ describe("verify's errors", () => {
       })
   );
 });
+
+const refusedRemoving = (reply: Effect.Effect<void>) =>
+  reply.pipe(
+    Effect.andThen(
+      Effect.promise(() => bucket.remove("avatars/user-1/me.png")).pipe(
+        Effect.exit
+      )
+    ),
+    Effect.map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
+    )
+  );
+
+describe("remove's errors", () => {
+  it.live.each([
+    [
+      "S3 refuses the key",
+      answering(
+        () =>
+          new Response("<Error><Code>AccessDenied</Code></Error>", {
+            status: 403,
+          })
+      ),
+    ],
+    ["S3 cannot be reached", unreachable],
+  ] as const)(
+    "name no URL, status, option, key or code when %s, and the detail says what happened",
+    ([, reply]) =>
+      Effect.gen(function* removeRefused() {
+        const error = yield* refusedRemoving(reply);
+
+        expect(
+          error instanceof Error &&
+            Predicate.hasProperty(error, "detail") &&
+            Predicate.isString(error.detail)
+            ? [
+                error.name,
+                leaksOf(error),
+                error.message.includes("me.png"),
+                error.detail.includes("avatars/user-1/me.png"),
+              ]
+            : error
+        ).toStrictEqual(["S3Failure", [], false, true]);
+      })
+  );
+});

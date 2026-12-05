@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type {
@@ -21,7 +22,7 @@ import type {
   EndpointRequest,
   StartRequest,
 } from "../../src/protocol/types.js";
-import { advance, fakeTime } from "../client/fixtures.js";
+import { advance, fakeTime, gate, quiet } from "../client/fixtures.js";
 
 type Claim = StartRequest["files"][number];
 
@@ -2358,7 +2359,7 @@ describe("s3Bucket", () => {
 
   it("shows only its methods, so logging the bucket prints no credential", () => {
     expect([Reflect.ownKeys(bucket), JSON.stringify(bucket)]).toStrictEqual([
-      ["url"],
+      ["remove", "url"],
       "{}",
     ]);
   });
@@ -2377,6 +2378,129 @@ describe("s3Bucket", () => {
             'sendwich s3Bucket: credentials returned keys that are not valid: Expected a value with a length of at least 1\n  at ["accessKeyId"]. Return { accessKeyId, secretAccessKey, sessionToken? } with non-empty strings.'
           )
         );
+      })
+  );
+});
+
+const removing = (reply: (url: URL) => Promise<Response> | Response) => {
+  const seen: string[] = [];
+
+  vi.stubGlobal("fetch", (input: URL, init: RequestInit) => {
+    const url = new URL(input);
+
+    seen.push(
+      `${init.method ?? "GET"} ${url.pathname} ${url.searchParams.get("X-Amz-SignedHeaders") ?? ""}`
+    );
+
+    return Promise.resolve(reply(url));
+  });
+
+  return seen;
+};
+
+const noContent = () => new Response(null, { status: 204 });
+
+const removal = (keys: string | readonly string[]) =>
+  settled(() => bucket.remove(keys));
+
+describe("s3Bucket remove", () => {
+  it.effect.each([
+    {
+      keys: "avatars/user-1/me.png",
+      sent: ["DELETE /avatars/user-1/me.png host"],
+      set: "one key",
+    },
+    {
+      keys: ["avatars/user-1/a.png", "avatars/user-1/b.png"],
+      sent: [
+        "DELETE /avatars/user-1/a.png host",
+        "DELETE /avatars/user-1/b.png host",
+      ],
+      set: "an array of keys",
+    },
+    { keys: [], sent: [], set: "an empty array" },
+  ])(
+    "sends one presigned DELETE per key for $set, and resolves once S3 answers",
+    ({ keys, sent }) =>
+      Effect.gen(function* removeKeys() {
+        const seen = removing(noContent);
+
+        expect([yield* removal(keys), seen.toSorted()]).toStrictEqual([
+          undefined,
+          sent,
+        ]);
+      })
+  );
+
+  it.effect(
+    "deletes at most 8 objects at once, and resolves once every key is deleted",
+    () =>
+      Effect.gen(function* boundedRemoval() {
+        const held = gate<Response>();
+        const seen = removing(() => held.promise);
+        const keys = Array.from({ length: 20 }, (_, index) => `many/${index}`);
+        const removed = yield* Effect.forkChild(removal(keys));
+
+        yield* quiet;
+
+        const sentWhileHeld = seen.length;
+
+        held.open(noContent());
+
+        expect([
+          sentWhileHeld,
+          yield* Fiber.join(removed),
+          seen.length,
+        ]).toStrictEqual([8, undefined, 20]);
+      })
+  );
+
+  it.effect.each([
+    { bad: "avatars/../secrets", name: "a key with a .. segment" },
+    { bad: "", name: "an empty key" },
+  ])(
+    "throws a TypeError for $name and sends no DELETE, not even for the valid keys",
+    ({ bad }) =>
+      Effect.gen(function* badKey() {
+        const seen = removing(noContent);
+
+        expect([
+          yield* removal(["avatars/user-1/me.png", bad]),
+          seen,
+        ]).toStrictEqual([
+          new TypeError(
+            `sendwich s3Bucket: remove got the key ${JSON.stringify(bad)}. Pass a non-empty object key of well-formed Unicode without . or .. segments, or an array of them, such as the keys verify answered.`
+          ),
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "tries every key when S3 refuses some, then rejects with an Error whose detail names the keys it did not remove",
+    () =>
+      Effect.gen(function* partlyRefused() {
+        const seen = removing((url) => {
+          if (url.pathname === "/a.png") {
+            return new Response("<Error><Code>AccessDenied</Code></Error>", {
+              status: 403,
+            });
+          }
+
+          return url.pathname === "/c.png"
+            ? Promise.reject(new TypeError("fetch failed"))
+            : noContent();
+        });
+
+        const failure = yield* removal(["a.png", "b.png", "c.png"]);
+
+        expect([seen.toSorted(), failure]).toMatchObject([
+          ["DELETE /a.png host", "DELETE /b.png host", "DELETE /c.png host"],
+          {
+            detail: `sendwich s3Bucket could not remove 2 of 3 objects: a.png (S3 answered 403 AccessDenied), c.png (S3 at ${bucketOptions.endpoint} could not be reached). Check the endpoint and credentials passed to s3Bucket, and that the credentials may delete objects with s3:DeleteObject. Removing the same keys again is safe, because a key S3 no longer holds counts as removed.`,
+            message: "The file storage is not available. Try again later.",
+          },
+        ]);
       })
   );
 });

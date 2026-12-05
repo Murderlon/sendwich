@@ -1,11 +1,13 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { objectUrl, presign } from "#protocol";
+import { deleteRequest, objectUrl, presign } from "#protocol";
 
 import { registerBucket } from "./bucket-access.js";
+import { deleteObject, notRemoved } from "./s3.js";
 import { keySchema } from "./schemas.js";
 
 export interface S3Keys {
@@ -26,11 +28,16 @@ export interface ReadOptions {
 
 export interface S3Bucket {
   readonly url: (key: string, options?: ReadOptions) => Promise<string>;
+  readonly remove: (keys: string | readonly string[]) => Promise<void>;
 }
 
 const readLifetime = 60 * 60;
 
 const maxReadLifetime = 7 * 24 * 60 * 60;
+
+const removeLifetime = 60;
+
+const removeConcurrency = 8;
 
 const s3Keys = Schema.Struct({
   accessKeyId: Schema.NonEmptyString,
@@ -135,7 +142,46 @@ export const s3Bucket = (options: S3BucketOptions): S3Bucket => {
     return url.href;
   });
 
+  const removed = Effect.fnUntraced(function* removed(
+    keys: string | readonly string[]
+  ) {
+    const named: string[] = [];
+
+    for (const key of Predicate.isString(keys) ? [keys] : keys) {
+      const checked = decodeKey(key);
+
+      if (Result.isFailure(checked)) {
+        return yield* misuse(
+          `remove got the key ${JSON.stringify(key)}. Pass a non-empty object key of well-formed Unicode without . or .. segments, or an array of them, such as the keys verify answered.`
+        );
+      }
+
+      named.push(checked.success);
+    }
+
+    const signing = yield* signingKey;
+
+    const outcomes = yield* Effect.all(
+      named.map((key) =>
+        presign(signing, {
+          ...deleteRequest,
+          expiresIn: removeLifetime,
+          url: objectUrl(endpoint, key),
+        }).pipe(Effect.flatMap((url) => deleteObject(url, key)))
+      ),
+      { concurrency: removeConcurrency }
+    );
+
+    const failures = outcomes.flatMap(Option.toArray);
+
+    return yield* failures.length === 0
+      ? Effect.void
+      : Effect.die(notRemoved(failures, named.length));
+  });
+
   const bucket: S3Bucket = Object.freeze({
+    remove: (keys: string | readonly string[]) =>
+      Effect.runPromise(removed(keys)),
     url: (key: string, reading?: ReadOptions) =>
       Effect.runPromise(signedUrl(key, reading)),
   });

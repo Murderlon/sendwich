@@ -127,7 +127,7 @@ afterEach(() => {
 });
 
 describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
-  "s3Handler verify and url on MinIO",
+  "s3Handler verify and s3Bucket url and remove on MinIO",
   () => {
     it.live.each([
       { multipart: false, name: "single.txt", size: 23 },
@@ -207,6 +207,44 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
           expect(first).toMatch(/^".+"$/u);
           expect(afterSwap).not.toBe(first);
           expect(afterRestore).toBe(first);
+        }),
+      30_000
+    );
+
+    it.live(
+      "removes stored objects, resolves for a key MinIO never held, and resolves again when the same keys are removed twice",
+      () =>
+        Effect.gen(function* removeStored() {
+          mount();
+
+          const results = yield* uploaded(notes("removed.txt", 23));
+          const kept = yield* uploaded(notes("kept.txt", 23));
+          const keys = [...results, ...kept].map((result) => result?.key ?? "");
+
+          const statuses = Effect.all(
+            keys.map((key) =>
+              Effect.promise(() => bucket.url(key)).pipe(
+                Effect.flatMap((url) => fetched(url)),
+                Effect.map(({ status }) => status)
+              )
+            )
+          );
+
+          const before = yield* statuses;
+          const removal = ["verified/removed.txt", "verified/never-held.txt"];
+
+          yield* Effect.promise(() => bucket.remove(removal));
+
+          const after = yield* statuses;
+
+          yield* Effect.promise(() => bucket.remove(removal));
+
+          expect([keys, before, after, yield* statuses]).toStrictEqual([
+            ["verified/removed.txt", "verified/kept.txt"],
+            [200, 200],
+            [404, 200],
+            [404, 200],
+          ]);
         }),
       30_000
     );
