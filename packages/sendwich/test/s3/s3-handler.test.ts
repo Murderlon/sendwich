@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 
 import { openResponse } from "../../src/client/s3-replies.js";
 import type {
@@ -15,14 +15,14 @@ const minio = "http://localhost:9002/sendwich";
 
 const handler = s3Handler({
   authorize: () => ({ key: (file) => `server/${file.name}`, owner: "user-1" }),
-  bucket: {
+  bucket: s3Bucket({
     credentials: {
       accessKeyId: "sendwichminio",
       secretAccessKey: "sendwichminiosecret",
     },
     endpoint: minio,
     region: "us-east-1",
-  },
+  }),
   name: "server",
   secret: "a test secret that is at least 32 bytes long",
 });

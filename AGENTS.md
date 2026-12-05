@@ -25,7 +25,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 | --- | --- | --- |
 | `#protocol` | Private. What every end must agree on: restriction matching, size parsing, S3 request shapes, part layout, SigV4 | nothing |
 | `sendwich/client` | `httpUpload`, `s3Upload`, `tusUpload`, `signWithCredentials`, the uploader store and per-file lifecycle | `#protocol` |
-| `sendwich/server` | `s3Handler`, `verify`, `url` | `#protocol` |
+| `sendwich/server` | `s3Bucket` (`url`, `remove`), `s3Handler`, `verify` | `#protocol` |
 | `sendwich/dom` | Dropzone, file input and paste bindings | `sendwich/client` |
 | `sendwich/image` | Transforms users pass in; nothing imports it, so apps without images ship no canvas code | `sendwich/client`, types only |
 | `sendwich/react`, `sendwich/vue`, `sendwich/svelte` | Bindings over the uploader store | `sendwich/client`, `sendwich/dom`, their framework |
@@ -35,6 +35,7 @@ The gate before calling a change ready is `pnpm check && pnpm test && pnpm build
 - **Handle**: what `httpUpload(options)` returns: `upload(files)` for one batch, `uploader()` for a stateful store.
 - **Uploader**: the stateful store a binding renders; its file state is the `UploadFile` union, keyed on `status`.
 - **Input** is per batch, **meta** is per file.
+- **Bucket**: what `s3Bucket(options)` returns: the one place that holds a bucket's endpoint, region and credentials. Routes take it as `bucket`, and server code calls its `url` and `remove`. It shows only those methods, so logging it prints no credential.
 - **Grant**: the signed, 24-hour authorization `s3Handler` issues per file. Every later request for that file carries it, and the route presigns and confirms only within it.
 
 ## Sign-off

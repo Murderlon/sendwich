@@ -1,18 +1,18 @@
 import * as Schema from "effect/Schema";
 import type { S3RouteResult } from "sendwich/client";
 import type { ClaimedFile, S3Handler, VerifiedUpload } from "sendwich/server";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Locals {
   readonly user: string;
 }
 
-const bucket = {
+const bucket = s3Bucket({
   credentials: { accessKeyId: "a", secretAccessKey: "b" },
   endpoint: "https://photos.s3.us-east-1.amazonaws.com",
   region: "us-east-1",
-};
+});
 
 describe("s3Handler", () => {
   it("reads the context from an annotated parameter and the data from the hook, and types meta as undefined without a meta schema", () => {
@@ -142,6 +142,7 @@ describe("verify", () => {
     >();
     expectTypeOf(attachments.verify).returns.resolves.toEqualTypeOf<{
       readonly key: string;
+      readonly name: string;
       readonly size: number;
       readonly type: string;
       readonly etag: string;

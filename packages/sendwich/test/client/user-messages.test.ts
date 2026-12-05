@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { httpUpload, s3Upload, tusUpload } from "sendwich/client";
 import type { UploadError, UploadHandle, UploadResult } from "sendwich/client";
-import { s3Handler, UploadRefusedError } from "sendwich/server";
+import { s3Bucket, s3Handler, UploadRefusedError } from "sendwich/server";
 import { vi } from "vitest";
 
 import {
@@ -22,14 +22,14 @@ const endpoint = "https://api.example.com/photos";
 
 const app = "https://app.example.com/api/uploads";
 
-const bucket = {
+const bucket = s3Bucket({
   credentials: {
     accessKeyId: "AKIAIOSFODNN7EXAMPLE",
     secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
   },
   endpoint: "https://photos.s3.us-east-1.amazonaws.com",
   region: "us-east-1",
-};
+});
 
 const secret = "a test secret that is at least 32 bytes long";
 
@@ -860,6 +860,52 @@ describe("verify's errors", () => {
           ["a token S3 holds another object for", "conflict", [], false, true],
           ["a token S3 cannot be reached for", "S3Failure", [], false, true],
         ]);
+      })
+  );
+});
+
+const refusedRemoving = (reply: Effect.Effect<void>) =>
+  reply.pipe(
+    Effect.andThen(
+      Effect.promise(() => bucket.remove("avatars/user-1/me.png")).pipe(
+        Effect.exit
+      )
+    ),
+    Effect.map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
+    )
+  );
+
+describe("remove's errors", () => {
+  it.live.each([
+    [
+      "S3 refuses the key",
+      answering(
+        () =>
+          new Response("<Error><Code>AccessDenied</Code></Error>", {
+            status: 403,
+          })
+      ),
+    ],
+    ["S3 cannot be reached", unreachable],
+  ] as const)(
+    "name no URL, status, option, key or code when %s, and the detail says what happened",
+    ([, reply]) =>
+      Effect.gen(function* removeRefused() {
+        const error = yield* refusedRemoving(reply);
+
+        expect(
+          error instanceof Error &&
+            Predicate.hasProperty(error, "detail") &&
+            Predicate.isString(error.detail)
+            ? [
+                error.name,
+                leaksOf(error),
+                error.message.includes("me.png"),
+                error.detail.includes("avatars/user-1/me.png"),
+              ]
+            : error
+        ).toStrictEqual(["S3Failure", [], false, true]);
       })
   );
 });

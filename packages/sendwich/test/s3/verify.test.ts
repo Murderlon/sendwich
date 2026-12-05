@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { s3Upload } from "sendwich/client";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import { run } from "../client/fixtures.js";
@@ -12,20 +12,22 @@ const minio = "http://localhost:9002/sendwich";
 
 const app = "https://app.example.com/api/uploads/notes";
 
+const bucket = s3Bucket({
+  credentials: {
+    accessKeyId: "sendwichminio",
+    secretAccessKey: "sendwichminiosecret",
+  },
+  endpoint: minio,
+  region: "us-east-1",
+});
+
 const route = s3Handler({
   accept: ["text/plain"],
   authorize: () => ({
     key: (file) => `verified/${file.name}`,
     owner: "user-1",
   }),
-  bucket: {
-    credentials: {
-      accessKeyId: "sendwichminio",
-      secretAccessKey: "sendwichminiosecret",
-    },
-    endpoint: minio,
-    region: "us-east-1",
-  },
+  bucket,
   name: "notes",
   secret: "a test secret that is at least 32 bytes long",
 });
@@ -125,7 +127,7 @@ afterEach(() => {
 });
 
 describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
-  "s3Handler verify and url on MinIO",
+  "s3Handler verify and s3Bucket url and remove on MinIO",
   () => {
     it.live.each([
       { multipart: false, name: "single.txt", size: 23 },
@@ -147,13 +149,14 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
             etag: yield* etagAt(`verified/${name}`),
             key: `verified/${name}`,
             meta: undefined,
+            name,
             size,
             type: "text/plain",
           });
           const unsigned = yield* fetched(`${minio}/verified/${name}`);
 
           const signed = yield* fetched(
-            yield* Effect.promise(() => route.url(`verified/${name}`))
+            yield* Effect.promise(() => bucket.url(`verified/${name}`))
           );
 
           expect([unsigned.status, signed]).toStrictEqual([
@@ -192,7 +195,7 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
           const afterSwap = yield* verifiedEtag;
 
           const pinned = yield* fetched(
-            yield* Effect.promise(() => route.url("verified/swapped.txt")),
+            yield* Effect.promise(() => bucket.url("verified/swapped.txt")),
             { "if-match": first }
           );
 
@@ -205,6 +208,74 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
           expect(first).toMatch(/^".+"$/u);
           expect(afterSwap).not.toBe(first);
           expect(afterRestore).toBe(first);
+        }),
+      30_000
+    );
+
+    it.live(
+      "removes stored objects, resolves for a key MinIO never held, and resolves again when the same keys are removed twice",
+      () =>
+        Effect.gen(function* removeStored() {
+          mount();
+
+          const results = yield* uploaded(notes("removed.txt", 23));
+          const kept = yield* uploaded(notes("kept.txt", 23));
+          const keys = [...results, ...kept].map((result) => result?.key ?? "");
+
+          const statuses = Effect.all(
+            keys.map((key) =>
+              Effect.promise(() => bucket.url(key)).pipe(
+                Effect.flatMap((url) => fetched(url)),
+                Effect.map(({ status }) => status)
+              )
+            )
+          );
+
+          const before = yield* statuses;
+          const removal = ["verified/removed.txt", "verified/never-held.txt"];
+
+          yield* Effect.promise(() => bucket.remove(removal));
+
+          const after = yield* statuses;
+
+          yield* Effect.promise(() => bucket.remove(removal));
+
+          expect([keys, before, after, yield* statuses]).toStrictEqual([
+            ["verified/removed.txt", "verified/kept.txt"],
+            [200, 200],
+            [404, 200],
+            [404, 200],
+          ]);
+        }),
+      30_000
+    );
+
+    it.live(
+      "signs a GET whose answer carries the Content-Disposition that download names",
+      () =>
+        Effect.gen(function* namedDownload() {
+          mount();
+
+          const [result] = yield* uploaded(notes("download.txt", 23));
+
+          const url = yield* Effect.promise(() =>
+            bucket.url(result?.key ?? "", {
+              download: 'résumé "final".txt',
+            })
+          );
+
+          const answered = yield* Effect.promise(() =>
+            // @effect-diagnostics-next-line globalFetchInEffect:off -- this integration test reads the download headers MinIO answers through the platform fetch
+            platformFetch(url).then((response) => [
+              response.status,
+              response.headers.get("content-disposition"),
+            ])
+          );
+
+          expect(answered).toStrictEqual([
+            200,
+            `attachment; filename="r_sum_ _final_.txt"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22.txt`,
+          ]);
         }),
       30_000
     );

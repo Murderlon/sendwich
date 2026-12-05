@@ -16,7 +16,14 @@ export {
 
 export type { FileRejection, Restrictions } from "./restrictions.js";
 
-export { contentTypeOf, partSizeOf, partsOf, requestOf, tagOf } from "./s3.js";
+export {
+  contentTypeOf,
+  deleteRequest,
+  partSizeOf,
+  partsOf,
+  requestOf,
+  tagOf,
+} from "./s3.js";
 
 export type { Part, RequestLine } from "./s3.js";
 

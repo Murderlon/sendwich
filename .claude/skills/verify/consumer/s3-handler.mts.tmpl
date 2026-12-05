@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
 import { s3Upload } from "sendwich/client";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -13,6 +13,7 @@ const { positionals, values } = parseArgs({
     endpoint: { type: "string" },
     multipart: { default: false, type: "boolean" },
     region: { default: "us-east-1", type: "string" },
+    remove: { default: false, type: "boolean" },
     "secret-access-key": { type: "string" },
     verify: { default: false, type: "boolean" },
   },
@@ -25,7 +26,7 @@ if (
   positionals.length === 0
 ) {
   throw new Error(
-    "Usage: s3-handler.mts --endpoint <bucket-url> --access-key-id <key> --secret-access-key <secret> [--region <region>] [--multipart] [--deny] [--verify] <files...>"
+    "Usage: s3-handler.mts --endpoint <bucket-url> --access-key-id <key> --secret-access-key <secret> [--region <region>] [--multipart] [--deny] [--verify] [--remove] <files...>"
   );
 }
 
@@ -39,14 +40,14 @@ const options = {
           owner: "verify-user",
         };
   },
-  bucket: {
+  bucket: s3Bucket({
     credentials: {
       accessKeyId: values["access-key-id"],
       secretAccessKey: values["secret-access-key"],
     },
     endpoint: values.endpoint,
     region: values.region,
-  },
+  }),
   name: "verify-handler",
   secret: "verify secret that is at least 32 bytes long",
 };
@@ -54,8 +55,8 @@ const options = {
 const confirming = s3Handler({
   ...options,
   onUploaded: ({ object, owner }) => {
-    console.log(`uploaded ${object.key} ${object.size} ${object.type} ${owner}`);
-    return { key: object.key, owner };
+    console.log(`uploaded ${object.key} ${object.name} ${object.size} ${object.type} ${owner}`);
+    return { key: object.key, name: object.name, owner };
   },
 });
 
@@ -93,9 +94,26 @@ const uploadOptions = {
   onProgress: ({ percent }: { readonly percent: number }) => console.log(`progress ${percent}%`),
 };
 
-const stored = async (key: string) => {
-  const response = await platformFetch(await route.url(key));
+const stored = async (key: string, name: string) => {
+  const response = await platformFetch(await options.bucket.url(key));
   console.log(`stored ${key} ${response.status} ${response.headers.get("content-type")}`);
+
+  const download = await platformFetch(await options.bucket.url(key, { download: name }));
+  console.log(`download ${key} ${download.status} ${download.headers.get("content-disposition")}`);
+};
+
+const removed = async (keys: readonly string[]) => {
+  if (!values.remove) {
+    return;
+  }
+
+  await options.bucket.remove(keys);
+  await options.bucket.remove(keys);
+
+  for (const key of keys) {
+    const response = await platformFetch(await options.bucket.url(key));
+    console.log(`removed ${key} ${response.status}`);
+  }
 };
 
 const report = async () => {
@@ -113,9 +131,11 @@ const report = async () => {
       }
 
       const upload = await verifying.verify(done.token, { owner: "verify-user" });
-      console.log(`verified ${upload.key} ${upload.size} ${upload.type}`);
-      await stored(upload.key);
+      console.log(`verified ${upload.key} ${upload.name} ${upload.size} ${upload.type}`);
+      await stored(upload.key, upload.name);
     }
+
+    await removed(result.completed.map(({ result: done }) => done.key));
 
     return result;
   }
@@ -128,8 +148,10 @@ const report = async () => {
   console.log(JSON.stringify(result, null, 2));
 
   for (const { result: done } of result.completed) {
-    await stored(done.key);
+    await stored(done.key, done.name);
   }
+
+  await removed(result.completed.map(({ result: done }) => done.key));
 
   return result;
 };

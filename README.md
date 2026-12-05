@@ -22,6 +22,7 @@ Drag, drop, paste or pick. sendwich gives you previews, image resizing, progress
   - [Attach uploads to a form](#attach-uploads-to-a-form)
   - [Edit a record that already has files](#edit-a-record-that-already-has-files)
   - [Show a private file](#show-a-private-file)
+  - [Replace and delete files](#replace-and-delete-files)
   - [Captions and other per-file data](#captions-and-other-per-file-data)
   - [Resize images before upload](#resize-images-before-upload)
   - [Crop before the file is added](#crop-before-the-file-is-added)
@@ -180,7 +181,9 @@ A file that `upload()` did not send, such as one in a batch that `onBeforeUpload
 
 **Input and meta.** Input belongs to a batch, such as an album id. Meta belongs to one file, such as a caption. An `s3Handler` route parses both with your schema, and the client takes their types from the route.
 
-**Grant.** For S3, the route gives each file a signed grant that lasts 24 hours. The grant fixes the file's key, owner, size and type. Every later request for that file carries it, and the route signs nothing outside it. Without `onUploaded`, the grant is the `token` you pass to `verify`.
+**Bucket.** `s3Bucket({ endpoint, region, credentials })` from `sendwich/server` holds the bucket's settings once. Every `s3Handler` route that stores in the bucket takes it, and your server code reads and deletes files through its `url` and `remove`.
+
+**Grant.** For S3, the route gives each file a signed grant that lasts 24 hours. The grant fixes the file's key, name, owner, size and type. Every later request for that file carries it, and the route signs nothing outside it. Without `onUploaded`, the grant is the `token` you pass to `verify`.
 
 ## Examples
 
@@ -226,7 +229,7 @@ In Vue and Svelte, keep `uploader` and `dz` whole. A destructured value stops up
 
 ### Upload straight to S3
 
-Bytes go from the browser to your bucket. Your server only signs. Three small pieces:
+Bytes go from the browser to your bucket. Your server only signs. Four small pieces:
 
 ```ts
 // rules.ts: shared by both sides
@@ -238,6 +241,13 @@ export const avatarRules = {
 ```
 
 ```ts
+// server: s3.ts
+import { s3Bucket } from "sendwich/server";
+
+export const bucket = s3Bucket({ endpoint, region, credentials });
+```
+
+```ts
 // server: avatar-uploads.ts
 import { s3Handler } from "sendwich/server";
 
@@ -245,7 +255,7 @@ export const avatars = s3Handler({
   ...avatarRules,
   name: "avatars",
   secret: process.env.SENDWICH_SECRET, // openssl rand -base64 32
-  bucket: { endpoint, region, credentials },
+  bucket,
   authorize: async () => {
     const user = await currentUser();
     if (!user) return { deny: "Sign in to upload an avatar." };
@@ -254,9 +264,9 @@ export const avatars = s3Handler({
       key: () => `avatars/${user.id}/${crypto.randomUUID()}`,
     };
   },
-  onUploaded: async ({ object, owner, url }) => {
+  onUploaded: async ({ object, owner }) => {
     await db.users.update(owner, { avatar: object.key });
-    return { url: await url(object.key) }; // the browser gets this back
+    return { url: await bucket.url(object.key) }; // the browser gets this back
   },
 });
 
@@ -291,10 +301,14 @@ form.append("attachment", file.result.token);
 
 // server, in the form's handler
 const upload = await attachments.verify(token, { owner: user.id });
-await db.posts.insert({ authorId: user.id, fileKey: upload.key });
+await db.posts.insert({
+  authorId: user.id,
+  fileKey: upload.key,
+  fileName: upload.name,
+});
 ```
 
-Never save a key the browser sends you. `verify` gives you the real one.
+Never save a key the browser sends you. `verify` gives you the real one. `upload.name` is the file name the browser sent. Show it to people, and never use it as a path.
 
 ### Edit a record that already has files
 
@@ -315,11 +329,40 @@ Saved files show up as `complete` on the first render, server render included, a
 ### Show a private file
 
 ```tsx
-<img src={await avatars.url(user.avatar)} alt="" />                // 1 hour
-<a href={await avatars.url(key, { expiresIn: 86_400 })}>Download</a> // 1 day
+<img src={await bucket.url(user.avatar)} alt="" />                // 1 hour
+<a href={await bucket.url(key, { expiresIn: 86_400 })}>Open</a>     // 1 day
+<a href={await bucket.url(key, { download: upload.name })}>Download</a>
 ```
 
-`url` presigns a `GET` and sends no request. Check that the reader may see the file first.
+`url` presigns a `GET` and sends no request. With `download`, the browser saves the file under that name instead of showing it. Check that the reader may see the file first.
+
+### Replace and delete files
+
+`bucket.remove` deletes one key or an array of keys. To replace a file, save the new key, then remove the old one:
+
+```ts
+onUploaded: async ({ object, owner }) => {
+  // In one transaction: record object.key, and only if it is new,
+  // point the avatar at it and answer the key it replaced.
+  const previous = await db.avatars.replace(owner, object.key);
+  if (previous) {
+    await bucket.remove(previous).catch(reportError); // the new avatar is already saved
+  }
+  return { url: await bucket.url(await db.avatars.current(owner)) };
+},
+```
+
+`onUploaded` can run twice for one file, and another upload can finish in between. A second run for a key you already recorded must change nothing and remove nothing. Comparing the key with the current avatar is not enough: the repeat would point the avatar back at a file the other upload removed, and then remove the newer one.
+
+An error that `onUploaded` throws fails the upload in the browser. The record is saved by then, so catch a failed `remove` and report it.
+
+When a form save drops attachments, check that the user may delete them, then remove their keys:
+
+```ts
+await bucket.remove(removedKeys);
+```
+
+A key the bucket no longer holds counts as removed, so calling `remove` again with the same keys is safe. When some keys fail, `remove` still tries the rest, then rejects with an error whose `detail` names the keys it did not remove.
 
 ### Captions and other per-file data
 
@@ -498,9 +541,10 @@ httpUpload({
 
 - **Bucket CORS.** Allow your origin, `PUT`, `POST` and `DELETE`, the `Content-Type` header, and expose `ETag`. Multipart fails without the `ETag`.
 - **Lifecycle rule.** Add `AbortIncompleteMultipartUpload` to the bucket. Closed tabs leave parts behind, and S3 bills for them.
-- **Make `onUploaded` safe to run twice.** Upsert on `object.key`.
+- **Make `onUploaded` safe to run twice.** Upsert on `object.key`. When the hook also removes a file, a repeated call for a key it already recorded must change nothing.
 - **Retry `httpUpload` only if your API deduplicates.** It makes 1 attempt by default, because a repeated `POST` can create a second record. Send `idempotencyKey` from `headers`, then set `retry: { attempts: 3 }`.
-- **Clean up orphans.** A file uploaded and never saved stays in the bucket. Delete objects your records do not know about once they are older than a day, so a form the user has not submitted yet keeps its files.
+- **Let the credentials delete.** `bucket.remove` needs `s3:DeleteObject` on the credentials you pass to `s3Bucket`.
+- **Clean up orphans.** A file uploaded and never saved stays in the bucket. sendwich does not list a bucket, so find those objects with your S3 client or your provider's inventory. Pass the keys your records do not know about to `bucket.remove` once they are older than a day, so a form the user has not submitted yet keeps its files.
 
 The route signs each file's exact size and type, and stores types that run script in a browser, such as HTML and SVG, as downloads unless `accept` names them.
 

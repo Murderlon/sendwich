@@ -2,14 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type {
+  ReadOptions,
   S3HandlerOptions,
   StandardSchemaV1,
   Uploaded,
 } from "sendwich/server";
-import { s3Handler, UploadRefusedError } from "sendwich/server";
+import { s3Bucket, s3Handler, UploadRefusedError } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import {
@@ -21,11 +23,11 @@ import type {
   EndpointRequest,
   StartRequest,
 } from "../../src/protocol/types.js";
-import { advance, fakeTime } from "../client/fixtures.js";
+import { advance, fakeTime, gate, quiet } from "../client/fixtures.js";
 
 type Claim = StartRequest["files"][number];
 
-const bucket = {
+const bucketOptions = {
   credentials: {
     accessKeyId: "AKIAIOSFODNN7EXAMPLE",
     secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
@@ -33,6 +35,8 @@ const bucket = {
   endpoint: "https://photos.s3.us-east-1.amazonaws.com",
   region: "us-east-1",
 };
+
+const bucket = s3Bucket(bucketOptions);
 
 const secret = "a test secret that is at least 32 bytes long";
 
@@ -739,7 +743,7 @@ describe("s3Handler sign", () => {
         expect(status).toBe(200);
         expect(signed.headers).toStrictEqual({ "content-type": "image/png" });
         expect(`${url.origin}${url.pathname}`).toBe(
-          `${bucket.endpoint}/avatars/user-1/me.png`
+          `${bucketOptions.endpoint}/avatars/user-1/me.png`
         );
         expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
           "content-length;content-type;host"
@@ -956,7 +960,7 @@ describe("s3Handler open", () => {
 
       expect(failure).toMatchObject({
         detail:
-          "sendwich s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
+          "sendwich s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check the credentials passed to s3Bucket, and that they may write to the bucket.",
         message: "The file storage is not available. Try again later.",
       });
     })
@@ -1190,14 +1194,14 @@ describe("s3Handler options", () => {
         let calls = 0;
 
         const handler = avatars({
-          bucket: {
-            ...bucket,
+          bucket: s3Bucket({
+            ...bucketOptions,
             credentials: () => {
               calls += 1;
 
               return calls === 1 ? first : second;
             },
-          },
+          }),
         });
 
         const grant = yield* grantOf(handler);
@@ -1263,6 +1267,15 @@ describe("s3Handler options", () => {
         'sendwich s3Handler options are not valid: name is missing. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
       name: "no name",
     },
+    {
+      make: () =>
+        // SAFETY: the test passes the plain bucket settings a JavaScript caller could pass without s3Bucket.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges a bucket the types reject
+        avatars({ bucket: bucketOptions as never }),
+      message:
+        "sendwich s3Handler options are not valid: bucket is not a bucket that s3Bucket made. Wrap the bucket settings in s3Bucket, as in bucket: s3Bucket({ endpoint, region, credentials }), and pass that bucket to every route that stores in it.",
+      name: "plain bucket settings",
+    },
   ])("throws a TypeError for $name", ({ make, message }) => {
     expect(make).toThrow(new TypeError(message));
   });
@@ -1321,7 +1334,7 @@ const invalidToken = new UploadRefusedError(
 
 describe("s3Handler verify", () => {
   it.effect(
-    "answers the granted key, size and type, and the ETag S3 answered, once S3 holds that object",
+    "answers the granted key, the file name the browser sent, the size and type, and the ETag S3 answered, once S3 holds that object",
     () =>
       Effect.gen(function* verifyUpload() {
         const handler = avatars();
@@ -1333,6 +1346,7 @@ describe("s3Handler verify", () => {
           etag: pngEtag,
           key: "avatars/user-1/me.png",
           meta: undefined,
+          name: "me.png",
           size: 10,
           type: "image/png",
         });
@@ -1455,7 +1469,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
-            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check the credentials passed to s3Bucket, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
           message: "The file storage is not available. Try again later.",
         });
       })
@@ -1474,7 +1488,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
-            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.",
+            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check the endpoint passed to s3Bucket, and that a proxy in front of the bucket passes the ETag header through.",
           message: "The file storage is not available. Try again later.",
         });
       })
@@ -1523,8 +1537,69 @@ const forged = (grant: string) => {
   return `${Buffer.from(edited).toString("base64url")}.${signature}`;
 };
 
+const avatarsScope = JSON.stringify([
+  "avatars",
+  `${bucketOptions.endpoint}/`,
+  ["image/*"],
+  1_000_000,
+]);
+
+const sealedAs = Effect.fnUntraced(function* sealedAs(
+  claims: Readonly<Record<string, Schema.Json>>
+) {
+  const payload = Buffer.from(
+    yield* Schema.encodeEffect(claimsJson)(claims).pipe(Effect.orDie)
+  ).toString("base64url");
+
+  const key = yield* Effect.promise(() =>
+    crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { hash: "SHA-256", name: "HMAC" },
+      false,
+      ["sign"]
+    )
+  );
+
+  const signature = yield* Effect.promise(() =>
+    crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(`sendwich-grant-v1\n${avatarsScope}\n${payload}`)
+    )
+  );
+
+  return `${payload}.${Buffer.from(signature).toString("base64url")}`;
+});
+
 describe("s3Handler grants", () => {
   const accept = ["image/webp", "image/png"];
+
+  it.effect(
+    "refuses a grant sealed before grants carried the file name, so the file uploads again",
+    () =>
+      Effect.gen(function* unnamedGrant() {
+        const handler = avatars();
+        const grant = yield* grantOf(handler);
+
+        const claims = yield* Schema.decodeUnknownEffect(claimsJson)(
+          Buffer.from(grant.split(".")[0] ?? "", "base64url").toString()
+        ).pipe(Effect.orDie);
+
+        const { name: _name, ...unnamedClaims } = claims;
+        const resealed = yield* sealedAs(claims);
+        const unnamed = yield* sealedAs(unnamedClaims);
+
+        expect([
+          resealed === grant,
+          yield* post(handler, {
+            grant: unnamed,
+            operation: "putObject",
+            type: "sign",
+          }),
+        ]).toStrictEqual([true, invalidGrant]);
+      })
+  );
 
   it.effect.each([
     {
@@ -1534,7 +1609,10 @@ describe("s3Handler grants", () => {
     {
       name: "another bucket",
       overrides: {
-        bucket: { ...bucket, endpoint: "https://other.s3.amazonaws.com" },
+        bucket: s3Bucket({
+          ...bucketOptions,
+          endpoint: "https://other.s3.amazonaws.com",
+        }),
       },
     },
     { name: "another accept list", overrides: { accept: ["image/png"] } },
@@ -1670,6 +1748,7 @@ describe("s3Handler complete", () => {
         const handler = confirming(({ object, owner, request }, locals) => ({
           etag: object.etag,
           key: object.key,
+          name: object.name,
           owner,
           requestId: request.headers.get("x-request-id"),
           size: object.size,
@@ -1690,6 +1769,7 @@ describe("s3Handler complete", () => {
             data: {
               etag: pngEtag,
               key: "avatars/user-1/me.png",
+              name: "me.png",
               owner: "user-1",
               requestId: "complete-1",
               size: 10,
@@ -1794,15 +1874,13 @@ describe("s3Handler complete", () => {
   );
 });
 
-const readUrl = (
-  key: string,
-  reading?: { readonly expiresIn?: number | undefined }
-) =>
-  Effect.promise(() => avatars().url(key, reading)).pipe(
+const readUrl = (key: string, reading?: ReadOptions) =>
+  Effect.promise(() => bucket.url(key, reading)).pipe(
     Effect.map((url) => {
       const signed = new URL(url);
 
       return {
+        disposition: signed.searchParams.get("response-content-disposition"),
         expires: signed.searchParams.get("X-Amz-Expires"),
         object: `${signed.origin}${signed.pathname}`,
         signedHeaders: signed.searchParams.get("X-Amz-SignedHeaders"),
@@ -1810,8 +1888,8 @@ const readUrl = (
     })
   );
 
-const unreadable = (key: string, reading?: { readonly expiresIn?: number }) =>
-  settled(() => avatars().url(key, reading));
+const unreadable = (key: string, reading?: ReadOptions) =>
+  settled(() => bucket.url(key, reading));
 
 const keysOf = (json: Schema.Json) =>
   Effect.fromOption(startResponse(json)).pipe(
@@ -1869,6 +1947,22 @@ describe("s3Handler file paths and meta", () => {
           "avatars/user-1/trip/day-1/me.png",
           "avatars/user-1/loose/me.png",
         ]);
+      })
+  );
+
+  it.effect(
+    "answers the file's own name from verify for a file dropped in a folder, not its relativePath",
+    () =>
+      Effect.gen(function* nameInFolder() {
+        const handler = avatars();
+        const token = yield* grantOf(handler, inFolder("trip/day-1/me.png"));
+
+        s3Replies(pngObject);
+
+        expect(yield* verified(handler, token)).toMatchObject({
+          key: "avatars/user-1/me.png",
+          name: "me.png",
+        });
       })
   );
 
@@ -2239,6 +2333,7 @@ describe("s3Handler file paths and meta", () => {
           etag: pngEtag,
           key: "rated/4/me.png",
           meta: { rating: 4 },
+          name: "me.png",
           size: 10,
           type: "image/png",
         });
@@ -2277,7 +2372,7 @@ describe("s3Handler file paths and meta", () => {
   );
 });
 
-describe("s3Handler url", () => {
+describe("s3Bucket url", () => {
   it.effect.each([
     { expires: "3600", reading: undefined, set: "no options" },
     {
@@ -2287,14 +2382,15 @@ describe("s3Handler url", () => {
     },
     { expires: "604800", reading: { expiresIn: 604_800 }, set: "a week" },
   ])(
-    "presigns a GET of the key in the route's bucket for $expires seconds with $set, and sends no request",
+    "presigns a GET of the key in the bucket for $expires seconds with $set, and sends no request",
     ({ expires, reading }) =>
       Effect.gen(function* signedRead() {
         s3Replies(pngObject);
 
         expect(yield* readUrl("avatars/user-1/me.png", reading)).toStrictEqual({
+          disposition: null,
           expires,
-          object: `${bucket.endpoint}/avatars/user-1/me.png`,
+          object: `${bucketOptions.endpoint}/avatars/user-1/me.png`,
           signedHeaders: "host",
         });
         expect(s3Calls).toStrictEqual([]);
@@ -2307,19 +2403,249 @@ describe("s3Handler url", () => {
       Effect.gen(function* badLifetime() {
         expect(yield* unreadable("a.png", { expiresIn })).toStrictEqual(
           new TypeError(
-            `sendwich s3Handler: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
+            `sendwich s3Bucket: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
           )
         );
       })
+  );
+
+  it.effect.each([
+    {
+      disposition: `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+      download: "report.pdf",
+      name: "a plain name",
+    },
+    {
+      disposition: `attachment; filename="r_sum_ _final_ 100_.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22%20100%25.pdf`,
+      download: 'résumé "final" 100%.pdf',
+      name: "accents, quotes and a percent sign",
+    },
+    {
+      disposition: `attachment; filename="_.txt"; filename*=UTF-8''%F0%9F%93%84.txt`,
+      download: "📄.txt",
+      name: "an emoji",
+    },
+    {
+      disposition: `attachment; filename=".._etc_passwd__X: y"; filename*=UTF-8''.._etc_passwd__X%3A%20y`,
+      download: "../etc\\passwd\r\nX: y",
+      name: "path separators and a line break",
+    },
+    {
+      disposition: `attachment; filename="it's (1)*.txt"; filename*=UTF-8''it%27s%20%281%29%2A.txt`,
+      download: "it's (1)*.txt",
+      name: "the characters RFC 5987 escapes",
+    },
+  ])(
+    "signs a Content-Disposition that saves the file under download for $name",
+    ({ disposition, download }) =>
+      Effect.gen(function* namedDownload() {
+        expect(
+          yield* readUrl("avatars/user-1/me.png", { download })
+        ).toStrictEqual({
+          disposition,
+          expires: "3600",
+          object: `${bucketOptions.endpoint}/avatars/user-1/me.png`,
+          signedHeaders: "host",
+        });
+      })
+  );
+
+  it.effect.each([
+    {
+      download: "",
+      message:
+        'download is "", and url takes the file name the browser saves the file under, as non-empty, well-formed Unicode text such as "report.pdf".\n  at ["download"]',
+      name: "an empty name",
+    },
+    {
+      download: "\uD800.pdf",
+      message:
+        'download is "\\ud800.pdf", and url takes the file name the browser saves the file under, as non-empty, well-formed Unicode text such as "report.pdf".\n  at ["download"]',
+      name: "a name with a lone surrogate",
+    },
+  ])("throws a TypeError for a download of $name", ({ download, message }) =>
+    Effect.gen(function* badDownload() {
+      expect(yield* unreadable("a.png", { download })).toStrictEqual(
+        new TypeError(
+          `sendwich s3Bucket: url options are not valid: ${message}`
+        )
+      );
+    })
   );
 
   it.effect("throws a TypeError for a key with a .. segment", () =>
     Effect.gen(function* badKey() {
       expect(yield* unreadable("avatars/../secrets")).toStrictEqual(
         new TypeError(
-          'sendwich s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
+          'sendwich s3Bucket: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
         )
       );
     })
+  );
+});
+
+describe("s3Bucket", () => {
+  it.each([
+    {
+      message:
+        'sendwich s3Bucket options are not valid: Expected a valid URL string\n  at ["endpoint"]',
+      name: "an endpoint that is not a URL",
+      options: { ...bucketOptions, endpoint: "photos" },
+    },
+    {
+      message:
+        'sendwich s3Bucket options are not valid: Expected a value with a length of at least 1\n  at ["region"]',
+      name: "an empty region",
+      options: { ...bucketOptions, region: "" },
+    },
+  ])("throws a TypeError for $name", ({ message, options }) => {
+    expect(() => s3Bucket(options)).toThrow(new TypeError(message));
+  });
+
+  it("shows only its methods, so logging the bucket prints no credential", () => {
+    expect([Reflect.ownKeys(bucket), JSON.stringify(bucket)]).toStrictEqual([
+      ["remove", "url"],
+      "{}",
+    ]);
+  });
+
+  it.effect(
+    "throws a TypeError when the credentials function returns keys that are not valid",
+    () =>
+      Effect.gen(function* badKeys() {
+        const keyless = s3Bucket({
+          ...bucketOptions,
+          credentials: () => ({ accessKeyId: "", secretAccessKey: "s" }),
+        });
+
+        expect(yield* settled(() => keyless.url("a.png"))).toStrictEqual(
+          new TypeError(
+            'sendwich s3Bucket: credentials returned keys that are not valid: Expected a value with a length of at least 1\n  at ["accessKeyId"]. Return { accessKeyId, secretAccessKey, sessionToken? } with non-empty strings.'
+          )
+        );
+      })
+  );
+});
+
+const removing = (reply: (url: URL) => Promise<Response> | Response) => {
+  const seen: string[] = [];
+
+  vi.stubGlobal("fetch", (input: URL, init: RequestInit) => {
+    const url = new URL(input);
+
+    seen.push(
+      `${init.method ?? "GET"} ${url.pathname} ${url.searchParams.get("X-Amz-SignedHeaders") ?? ""}`
+    );
+
+    return Promise.resolve(reply(url));
+  });
+
+  return seen;
+};
+
+const noContent = () => new Response(null, { status: 204 });
+
+const removal = (keys: string | readonly string[]) =>
+  settled(() => bucket.remove(keys));
+
+describe("s3Bucket remove", () => {
+  it.effect.each([
+    {
+      keys: "avatars/user-1/me.png",
+      sent: ["DELETE /avatars/user-1/me.png host"],
+      set: "one key",
+    },
+    {
+      keys: ["avatars/user-1/a.png", "avatars/user-1/b.png"],
+      sent: [
+        "DELETE /avatars/user-1/a.png host",
+        "DELETE /avatars/user-1/b.png host",
+      ],
+      set: "an array of keys",
+    },
+    { keys: [], sent: [], set: "an empty array" },
+  ])(
+    "sends one presigned DELETE per key for $set, and resolves once S3 answers",
+    ({ keys, sent }) =>
+      Effect.gen(function* removeKeys() {
+        const seen = removing(noContent);
+
+        expect([yield* removal(keys), seen.toSorted()]).toStrictEqual([
+          undefined,
+          sent,
+        ]);
+      })
+  );
+
+  it.effect(
+    "deletes at most 8 objects at once, and resolves once every key is deleted",
+    () =>
+      Effect.gen(function* boundedRemoval() {
+        const held = gate<Response>();
+        const seen = removing(() => held.promise);
+        const keys = Array.from({ length: 20 }, (_, index) => `many/${index}`);
+        const removed = yield* Effect.forkChild(removal(keys));
+
+        yield* quiet;
+
+        const sentWhileHeld = seen.length;
+
+        held.open(noContent());
+
+        expect([
+          sentWhileHeld,
+          yield* Fiber.join(removed),
+          seen.length,
+        ]).toStrictEqual([8, undefined, 20]);
+      })
+  );
+
+  it.effect.each([
+    { bad: "avatars/../secrets", name: "a key with a .. segment" },
+    { bad: "", name: "an empty key" },
+  ])(
+    "throws a TypeError for $name and sends no DELETE, not even for the valid keys",
+    ({ bad }) =>
+      Effect.gen(function* badKey() {
+        const seen = removing(noContent);
+
+        expect([
+          yield* removal(["avatars/user-1/me.png", bad]),
+          seen,
+        ]).toStrictEqual([
+          new TypeError(
+            `sendwich s3Bucket: remove got the key ${JSON.stringify(bad)}. Pass a non-empty object key of well-formed Unicode without . or .. segments, or an array of them, such as the keys verify answered.`
+          ),
+          [],
+        ]);
+      })
+  );
+
+  it.effect(
+    "tries every key when S3 refuses some, then rejects with an Error whose detail names the keys it did not remove",
+    () =>
+      Effect.gen(function* partlyRefused() {
+        const seen = removing((url) => {
+          if (url.pathname === "/a.png") {
+            return new Response("<Error><Code>AccessDenied</Code></Error>", {
+              status: 403,
+            });
+          }
+
+          return url.pathname === "/c.png"
+            ? Promise.reject(new TypeError("fetch failed"))
+            : noContent();
+        });
+
+        const failure = yield* removal(["a.png", "b.png", "c.png"]);
+
+        expect([seen.toSorted(), failure]).toMatchObject([
+          ["DELETE /a.png host", "DELETE /b.png host", "DELETE /c.png host"],
+          {
+            detail: `sendwich s3Bucket could not remove 2 of 3 objects: a.png (S3 answered 403 AccessDenied), c.png (S3 at ${bucketOptions.endpoint} could not be reached). Check the endpoint and credentials passed to s3Bucket, and that the credentials may delete objects with s3:DeleteObject. Removing the same keys again is safe, because a key S3 no longer holds counts as removed.`,
+            message: "The file storage is not available. Try again later.",
+          },
+        ]);
+      })
   );
 });

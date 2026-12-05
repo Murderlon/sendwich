@@ -11,6 +11,8 @@ export interface Session {
 
 const saved = new Map<string, StoredObject>();
 
+const applied = new Set<string>();
+
 export const avatars = s3Handler({
   ...avatarRules,
   authorize: (_batch, { user }: Session) => {
@@ -25,11 +27,27 @@ export const avatars = s3Handler({
   },
   bucket,
   name: "avatars",
-  onUploaded: async ({ object, owner, url }) => {
-    process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
-    saved.set(owner, object);
+  onUploaded: async ({ object, owner }) => {
+    if (!applied.has(object.key)) {
+      const previous = saved.get(owner);
+      process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
+      applied.add(object.key);
+      saved.set(owner, object);
 
-    return { key: object.key, url: await url(object.key) };
+      if (previous !== undefined) {
+        try {
+          await bucket.remove(previous.key);
+        } catch (error) {
+          process.stderr.write(
+            `saved avatar ${object.key}, and left ${previous.key} in the bucket: ${String(error)}\n`
+          );
+        }
+      }
+    }
+
+    const { key } = saved.get(owner) ?? object;
+
+    return { key, url: await bucket.url(key) };
   },
   secret,
 });
@@ -43,7 +61,7 @@ export const savedAvatar = async (
     return null;
   }
 
-  const url = await avatars.url(object.key);
+  const url = await bucket.url(object.key);
 
   return {
     id: object.key,

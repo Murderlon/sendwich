@@ -10,7 +10,7 @@ import type {
   SavedFileOf,
   UploadHandle,
 } from "sendwich/client";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 import { describe, expectTypeOf, it } from "vitest";
 
 interface Caption {
@@ -21,11 +21,11 @@ const url = "https://photos.s3.us-east-1.amazonaws.com/a.png?X-Amz-Signature=s";
 
 const routeOptions = {
   authorize: () => ({ key: () => "a", owner: "user-1" }),
-  bucket: {
+  bucket: s3Bucket({
     credentials: { accessKeyId: "a", secretAccessKey: "b" },
     endpoint: "https://photos.s3.us-east-1.amazonaws.com",
     region: "us-east-1",
-  },
+  }),
   name: "albums",
   secret: "a test secret that is at least 32 bytes long",
 };
@@ -33,8 +33,8 @@ const routeOptions = {
 const albums = s3Handler({
   ...routeOptions,
   input: Schema.toStandardSchemaV1(Schema.Struct({ albumId: Schema.String })),
-  onUploaded: ({ object, url: readUrl }) =>
-    readUrl(object.key).then((signed) => ({ url: signed })),
+  onUploaded: ({ object }) =>
+    routeOptions.bucket.url(object.key).then((signed) => ({ url: signed })),
 });
 
 const numbered = s3Handler({
