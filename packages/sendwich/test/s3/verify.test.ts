@@ -248,5 +248,35 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
         }),
       30_000
     );
+
+    it.live(
+      "signs a GET whose answer carries the Content-Disposition that download names",
+      () =>
+        Effect.gen(function* namedDownload() {
+          mount();
+
+          const [result] = yield* uploaded(notes("download.txt", 23));
+
+          const url = yield* Effect.promise(() =>
+            bucket.url(result?.key ?? "", {
+              download: 'résumé "final".txt',
+            })
+          );
+
+          const answered = yield* Effect.promise(() =>
+            // @effect-diagnostics-next-line globalFetchInEffect:off -- this integration test reads the download headers MinIO answers through the platform fetch
+            platformFetch(url).then((response) => [
+              response.status,
+              response.headers.get("content-disposition"),
+            ])
+          );
+
+          expect(answered).toStrictEqual([
+            200,
+            `attachment; filename="r_sum_ _final_.txt"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22.txt`,
+          ]);
+        }),
+      30_000
+    );
   }
 );

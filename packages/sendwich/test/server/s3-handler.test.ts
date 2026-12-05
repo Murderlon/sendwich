@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type {
+  ReadOptions,
   S3HandlerOptions,
   StandardSchemaV1,
   Uploaded,
@@ -1809,15 +1810,13 @@ describe("s3Handler complete", () => {
   );
 });
 
-const readUrl = (
-  key: string,
-  reading?: { readonly expiresIn?: number | undefined }
-) =>
+const readUrl = (key: string, reading?: ReadOptions) =>
   Effect.promise(() => bucket.url(key, reading)).pipe(
     Effect.map((url) => {
       const signed = new URL(url);
 
       return {
+        disposition: signed.searchParams.get("response-content-disposition"),
         expires: signed.searchParams.get("X-Amz-Expires"),
         object: `${signed.origin}${signed.pathname}`,
         signedHeaders: signed.searchParams.get("X-Amz-SignedHeaders"),
@@ -1825,7 +1824,7 @@ const readUrl = (
     })
   );
 
-const unreadable = (key: string, reading?: { readonly expiresIn?: number }) =>
+const unreadable = (key: string, reading?: ReadOptions) =>
   settled(() => bucket.url(key, reading));
 
 const keysOf = (json: Schema.Json) =>
@@ -2308,6 +2307,7 @@ describe("s3Bucket url", () => {
         s3Replies(pngObject);
 
         expect(yield* readUrl("avatars/user-1/me.png", reading)).toStrictEqual({
+          disposition: null,
           expires,
           object: `${bucketOptions.endpoint}/avatars/user-1/me.png`,
           signedHeaders: "host",
@@ -2326,6 +2326,70 @@ describe("s3Bucket url", () => {
           )
         );
       })
+  );
+
+  it.effect.each([
+    {
+      disposition: `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+      download: "report.pdf",
+      name: "a plain name",
+    },
+    {
+      disposition: `attachment; filename="r_sum_ _final_ 100_.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22%20100%25.pdf`,
+      download: 'résumé "final" 100%.pdf',
+      name: "accents, quotes and a percent sign",
+    },
+    {
+      disposition: `attachment; filename="_.txt"; filename*=UTF-8''%F0%9F%93%84.txt`,
+      download: "📄.txt",
+      name: "an emoji",
+    },
+    {
+      disposition: `attachment; filename=".._etc_passwd__X: y"; filename*=UTF-8''.._etc_passwd__X%3A%20y`,
+      download: "../etc\\passwd\r\nX: y",
+      name: "path separators and a line break",
+    },
+    {
+      disposition: `attachment; filename="it's (1)*.txt"; filename*=UTF-8''it%27s%20%281%29%2A.txt`,
+      download: "it's (1)*.txt",
+      name: "the characters RFC 5987 escapes",
+    },
+  ])(
+    "signs a Content-Disposition that saves the file under download for $name",
+    ({ disposition, download }) =>
+      Effect.gen(function* namedDownload() {
+        expect(
+          yield* readUrl("avatars/user-1/me.png", { download })
+        ).toStrictEqual({
+          disposition,
+          expires: "3600",
+          object: `${bucketOptions.endpoint}/avatars/user-1/me.png`,
+          signedHeaders: "host",
+        });
+      })
+  );
+
+  it.effect.each([
+    {
+      download: "",
+      message:
+        'download is "", and url takes the file name the browser saves the file under, as non-empty, well-formed Unicode text such as "report.pdf".\n  at ["download"]',
+      name: "an empty name",
+    },
+    {
+      download: "\uD800.pdf",
+      message:
+        'download is "\\ud800.pdf", and url takes the file name the browser saves the file under, as non-empty, well-formed Unicode text such as "report.pdf".\n  at ["download"]',
+      name: "a name with a lone surrogate",
+    },
+  ])("throws a TypeError for a download of $name", ({ download, message }) =>
+    Effect.gen(function* badDownload() {
+      expect(yield* unreadable("a.png", { download })).toStrictEqual(
+        new TypeError(
+          `sendwich s3Bucket: url options are not valid: ${message}`
+        )
+      );
+    })
   );
 
   it.effect("throws a TypeError for a key with a .. segment", () =>

@@ -4,7 +4,7 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { deleteRequest, objectUrl, presign } from "#protocol";
+import { deleteRequest, objectUrl, presign, wellFormed } from "#protocol";
 
 import { registerBucket } from "./bucket-access.js";
 import { deleteObject, notRemoved } from "./s3.js";
@@ -24,6 +24,7 @@ export interface S3BucketOptions {
 
 export interface ReadOptions {
   readonly expiresIn?: number | undefined;
+  readonly download?: string | undefined;
 }
 
 export interface S3Bucket {
@@ -60,8 +61,19 @@ const decodeOptions = Schema.decodeUnknownResult(
 
 const decodeKey = Schema.decodeUnknownResult(keySchema);
 
+const wellFormedName = wellFormed("download");
+
 const decodeReadOptions = Schema.decodeUnknownResult(
   Schema.Struct({
+    download: Schema.optional(
+      Schema.String.check(
+        Schema.makeFilter(
+          (name: string) =>
+            (name !== "" && Result.isSuccess(wellFormedName(name))) ||
+            `download is ${JSON.stringify(name.slice(0, 80))}, and url takes the file name the browser saves the file under, as non-empty, well-formed Unicode text such as "report.pdf".`
+        )
+      )
+    ),
     expiresIn: Schema.optional(
       Schema.Finite.check(
         Schema.makeFilter(
@@ -75,6 +87,19 @@ const decodeReadOptions = Schema.decodeUnknownResult(
     ),
   })
 );
+
+const percentEncoded = (text: string) =>
+  encodeURIComponent(text).replaceAll(
+    /['()*]/gu,
+    (char) => `%${char.codePointAt(0)?.toString(16).toUpperCase() ?? ""}`
+  );
+
+const contentDisposition = (name: string) => {
+  const safe = name.replaceAll(/[\p{Cc}/\\]/gu, "_");
+  const fallback = safe.replaceAll(/[^\u0020-\u007E]|["%]/gu, "_");
+
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${percentEncoded(safe)}`;
+};
 
 const misuse = (message: string) =>
   Effect.die(new TypeError(`sendwich s3Bucket: ${message}`));
@@ -133,9 +158,14 @@ export const s3Bucket = (options: S3BucketOptions): S3Bucket => {
       );
     }
 
+    const { download, expiresIn = readLifetime } = read.success;
+
     const url = yield* presign(yield* signingKey, {
-      expiresIn: read.success.expiresIn ?? readLifetime,
+      expiresIn,
       method: "GET",
+      ...(download !== undefined && {
+        query: { "response-content-disposition": contentDisposition(download) },
+      }),
       url: objectUrl(endpoint, named.success),
     });
 
