@@ -960,7 +960,7 @@ describe("s3Handler open", () => {
 
       expect(failure).toMatchObject({
         detail:
-          "sendwich s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check bucket.credentials, and that they may write to the bucket.",
+          "sendwich s3Handler could not create the multipart upload of avatars/user-1/me.png: S3 answered 403 AccessDenied. Check the credentials passed to s3Bucket, and that they may write to the bucket.",
         message: "The file storage is not available. Try again later.",
       });
     })
@@ -1469,7 +1469,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
-            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check bucket.credentials, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
+            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 403. Check the credentials passed to s3Bucket, and that they may read the bucket with s3:GetObject, plus s3:ListBucket so that a missing object answers 404 rather than 403.",
           message: "The file storage is not available. Try again later.",
         });
       })
@@ -1488,7 +1488,7 @@ describe("s3Handler verify", () => {
 
         expect(yield* verified(handler, token)).toMatchObject({
           detail:
-            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check bucket.endpoint, and that a proxy in front of the bucket passes the ETag header through.",
+            "sendwich s3Handler could not check the object at avatars/user-1/me.png: S3 answered 200 with no ETag. Check the endpoint passed to s3Bucket, and that a proxy in front of the bucket passes the ETag header through.",
           message: "The file storage is not available. Try again later.",
         });
       })

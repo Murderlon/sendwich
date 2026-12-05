@@ -536,7 +536,7 @@ httpUpload({
 - **Make `onUploaded` safe to run twice.** Upsert on `object.key`, and never remove the key you just saved.
 - **Retry `httpUpload` only if your API deduplicates.** It makes 1 attempt by default, because a repeated `POST` can create a second record. Send `idempotencyKey` from `headers`, then set `retry: { attempts: 3 }`.
 - **Let the credentials delete.** `bucket.remove` needs `s3:DeleteObject` on the credentials you pass to `s3Bucket`.
-- **Clean up orphans.** A file uploaded and never saved stays in the bucket. Remove objects your records do not know about with `bucket.remove` once they are older than a day, so a form the user has not submitted yet keeps its files.
+- **Clean up orphans.** A file uploaded and never saved stays in the bucket. sendwich does not list a bucket, so find those objects with your S3 client or your provider's inventory. Pass the keys your records do not know about to `bucket.remove` once they are older than a day, so a form the user has not submitted yet keeps its files.
 
 The route signs each file's exact size and type, and stores types that run script in a browser, such as HTML and SVG, as downloads unless `accept` names them.
 
