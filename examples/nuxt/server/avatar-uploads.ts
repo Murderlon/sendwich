@@ -32,7 +32,13 @@ export const avatars = s3Handler({
     saved.set(owner, object);
 
     if (previous !== undefined && previous.key !== object.key) {
-      await bucket.remove(previous.key);
+      try {
+        await bucket.remove(previous.key);
+      } catch (error) {
+        process.stderr.write(
+          `saved avatar ${object.key}, and left ${previous.key} in the bucket: ${String(error)}\n`
+        );
+      }
     }
 
     return { key: object.key, url: await bucket.url(object.key) };

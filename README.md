@@ -343,10 +343,14 @@ Saved files show up as `complete` on the first render, server render included, a
 ```ts
 onUploaded: async ({ object, owner }) => {
   const previous = await db.users.swapAvatar(owner, object.key);
-  if (previous && previous !== object.key) await bucket.remove(previous);
+  if (previous && previous !== object.key) {
+    await bucket.remove(previous).catch(reportError); // the new avatar is already saved
+  }
   return { url: await bucket.url(object.key) };
 },
 ```
+
+An error that `onUploaded` throws fails the upload in the browser. The record is saved by then, so catch a failed `remove` and report it.
 
 When a form save drops attachments, check that the user may delete them, then remove their keys:
 
