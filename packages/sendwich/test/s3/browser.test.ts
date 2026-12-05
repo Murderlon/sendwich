@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { s3Upload, signWithCredentials } from "sendwich/client";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import { objectUrl, presign } from "../../src/protocol/sigv4.js";
@@ -122,22 +122,24 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
       "uploads $name through an s3Handler route with the type the grant signed, confirms it in onUploaded, and reads it back through the URL the hook answered",
       ({ multipart, name, size }) =>
         Effect.gen(function* uploadThroughRoute() {
+          const bucket = s3Bucket({
+            credentials: {
+              accessKeyId: credentials.accessKeyId,
+              secretAccessKey: credentials.secretAccessKey,
+            },
+            endpoint,
+            region: "us-east-1",
+          });
+
           const route = s3Handler({
             authorize: () => ({
               key: (file) => `routed/${file.name}`,
               owner: "user-1",
             }),
-            bucket: {
-              credentials: {
-                accessKeyId: credentials.accessKeyId,
-                secretAccessKey: credentials.secretAccessKey,
-              },
-              endpoint,
-              region: "us-east-1",
-            },
+            bucket,
             name: "routed",
-            onUploaded: ({ object, owner, url }) =>
-              url(object.key).then((signed) => ({
+            onUploaded: ({ object, owner }) =>
+              bucket.url(object.key).then((signed) => ({
                 key: object.key,
                 owner,
                 url: signed,

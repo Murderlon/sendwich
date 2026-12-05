@@ -1,10 +1,19 @@
 import type { Authorization } from "sendwich/server";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 import { vi } from "vitest";
 
 export const app = "https://app.example.com/api/uploads";
 
 export const bucket = "https://photos.s3.us-east-1.amazonaws.com";
+
+const photos = s3Bucket({
+  credentials: {
+    accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+    secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+  },
+  endpoint: bucket,
+  region: "us-east-1",
+});
 
 export interface Seen {
   readonly credentials: string;
@@ -19,14 +28,7 @@ export const routeOptions = <Meta = undefined>(
   authorize: () => Authorization<Meta>
 ) => ({
   authorize,
-  bucket: {
-    credentials: {
-      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-      secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-    },
-    endpoint: bucket,
-    region: "us-east-1",
-  },
+  bucket: photos,
   maxSize: "20MiB" as const,
   name: "avatars",
   secret: "a test secret that is at least 32 bytes long",

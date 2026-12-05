@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
 import { s3Upload } from "sendwich/client";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -39,14 +39,14 @@ const options = {
           owner: "verify-user",
         };
   },
-  bucket: {
+  bucket: s3Bucket({
     credentials: {
       accessKeyId: values["access-key-id"],
       secretAccessKey: values["secret-access-key"],
     },
     endpoint: values.endpoint,
     region: values.region,
-  },
+  }),
   name: "verify-handler",
   secret: "verify secret that is at least 32 bytes long",
 };
@@ -94,7 +94,7 @@ const uploadOptions = {
 };
 
 const stored = async (key: string) => {
-  const response = await platformFetch(await route.url(key));
+  const response = await platformFetch(await options.bucket.url(key));
   console.log(`stored ${key} ${response.status} ${response.headers.get("content-type")}`);
 };
 

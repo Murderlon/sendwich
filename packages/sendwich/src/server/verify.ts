@@ -4,21 +4,16 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { SigningKey } from "#protocol";
 import { objectUrl, presign } from "#protocol";
 
+import type { BucketAccess } from "./bucket-access.js";
 import type { Grant } from "./grant.js";
 import { openGrant } from "./grant.js";
 import type { StoredObject, VerifiedUpload } from "./s3-handler.js";
 import { headObject } from "./s3.js";
 import type { UploadRefusedError } from "./upload-refused.js";
 
-interface Bucket {
-  readonly endpoint: URL;
-  readonly signingKey: Effect.Effect<SigningKey>;
-}
-
-interface Verifier<Meta> extends Bucket {
+interface Verifier<Meta> extends BucketAccess {
   readonly secret: string;
   readonly scope: string;
   readonly meta: (
@@ -43,7 +38,7 @@ export const unverified = (code: UploadRefusedError["code"], detail: string) =>
   new Unverified({ code, detail });
 
 export const storedUpload = Effect.fnUntraced(function* storedUpload(
-  { endpoint, signingKey }: Bucket,
+  { endpoint, signingKey }: BucketAccess,
   grant: Grant
 ) {
   const stored = yield* headObject(

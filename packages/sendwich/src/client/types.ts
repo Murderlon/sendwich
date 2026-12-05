@@ -332,7 +332,6 @@ export interface S3Route<
   Data = unknown,
   Meta = unknown,
 > extends RouteTypes<Input, Data, Meta> {
-  readonly url: (key: string) => Promise<string>;
   readonly verify: (
     token: string,
     check: { readonly owner: string }

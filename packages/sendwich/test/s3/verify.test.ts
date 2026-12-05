@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { s3Upload } from "sendwich/client";
-import { s3Handler } from "sendwich/server";
+import { s3Bucket, s3Handler } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import { run } from "../client/fixtures.js";
@@ -12,20 +12,22 @@ const minio = "http://localhost:9002/sendwich";
 
 const app = "https://app.example.com/api/uploads/notes";
 
+const bucket = s3Bucket({
+  credentials: {
+    accessKeyId: "sendwichminio",
+    secretAccessKey: "sendwichminiosecret",
+  },
+  endpoint: minio,
+  region: "us-east-1",
+});
+
 const route = s3Handler({
   accept: ["text/plain"],
   authorize: () => ({
     key: (file) => `verified/${file.name}`,
     owner: "user-1",
   }),
-  bucket: {
-    credentials: {
-      accessKeyId: "sendwichminio",
-      secretAccessKey: "sendwichminiosecret",
-    },
-    endpoint: minio,
-    region: "us-east-1",
-  },
+  bucket,
   name: "notes",
   secret: "a test secret that is at least 32 bytes long",
 });
@@ -153,7 +155,7 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
           const unsigned = yield* fetched(`${minio}/verified/${name}`);
 
           const signed = yield* fetched(
-            yield* Effect.promise(() => route.url(`verified/${name}`))
+            yield* Effect.promise(() => bucket.url(`verified/${name}`))
           );
 
           expect([unsigned.status, signed]).toStrictEqual([
@@ -192,7 +194,7 @@ describe.skipIf(process.env.SENDWICH_MINIO !== "1")(
           const afterSwap = yield* verifiedEtag;
 
           const pinned = yield* fetched(
-            yield* Effect.promise(() => route.url("verified/swapped.txt")),
+            yield* Effect.promise(() => bucket.url("verified/swapped.txt")),
             { "if-match": first }
           );
 

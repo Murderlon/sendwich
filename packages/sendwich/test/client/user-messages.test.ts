@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { httpUpload, s3Upload, tusUpload } from "sendwich/client";
 import type { UploadError, UploadHandle, UploadResult } from "sendwich/client";
-import { s3Handler, UploadRefusedError } from "sendwich/server";
+import { s3Bucket, s3Handler, UploadRefusedError } from "sendwich/server";
 import { vi } from "vitest";
 
 import {
@@ -22,14 +22,14 @@ const endpoint = "https://api.example.com/photos";
 
 const app = "https://app.example.com/api/uploads";
 
-const bucket = {
+const bucket = s3Bucket({
   credentials: {
     accessKeyId: "AKIAIOSFODNN7EXAMPLE",
     secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
   },
   endpoint: "https://photos.s3.us-east-1.amazonaws.com",
   region: "us-east-1",
-};
+});
 
 const secret = "a test secret that is at least 32 bytes long";
 

@@ -23,11 +23,11 @@ export const avatars = s3Handler({
   },
   bucket,
   name: "avatars",
-  onUploaded: async ({ object, owner, url }) => {
+  onUploaded: async ({ object, owner }) => {
     process.stdout.write(`saved avatar ${object.key} for ${owner}\n`);
     db.avatars.set(owner, object);
 
-    return { key: object.key, url: await url(object.key) };
+    return { key: object.key, url: await bucket.url(object.key) };
   },
   secret,
 });
@@ -41,7 +41,7 @@ export const savedAvatar = async (
     return null;
   }
 
-  const url = await avatars.url(object.key);
+  const url = await bucket.url(object.key);
 
   return {
     id: object.key,

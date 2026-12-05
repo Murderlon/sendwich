@@ -34,8 +34,10 @@ import type {
   StartRequest,
 } from "#protocol/types";
 
+import { bucketAccess } from "./bucket-access.js";
 import type { Grant } from "./grant.js";
 import { GrantRefused, openGrant, sealGrant } from "./grant.js";
+import type { S3Bucket } from "./s3-bucket.js";
 import { createUpload } from "./s3.js";
 import {
   acceptSchema,
@@ -53,18 +55,6 @@ import type {
 } from "./standard-schema.js";
 import { UploadRefusedError } from "./upload-refused.js";
 import { storedUpload, unverified, verifyUpload } from "./verify.js";
-
-export interface S3Keys {
-  readonly accessKeyId: string;
-  readonly secretAccessKey: string;
-  readonly sessionToken?: string | undefined;
-}
-
-export interface S3Bucket {
-  readonly endpoint: string;
-  readonly region: string;
-  readonly credentials: S3Keys | (() => S3Keys | Promise<S3Keys>);
-}
 
 export interface ClaimedFile<Meta = undefined> extends FileClaim {
   readonly relativePath: string | null;
@@ -85,11 +75,6 @@ export type Authorization<Meta = undefined> =
     }
   | { readonly deny: string; readonly key?: never; readonly owner?: never };
 
-type ReadUrl = (
-  key: string,
-  options?: { readonly expiresIn?: number | undefined }
-) => Promise<string>;
-
 export interface StoredObject {
   readonly key: string;
   readonly size: number;
@@ -105,7 +90,6 @@ export interface Uploaded<Meta = undefined> {
   readonly object: StoredObject;
   readonly owner: string;
   readonly request: Request;
-  readonly url: ReadUrl;
   readonly meta: Meta;
 }
 
@@ -151,7 +135,6 @@ export interface S3Handler<
     token: string,
     check: { readonly owner: string }
   ) => Promise<VerifiedUpload<Meta>>;
-  readonly url: ReadUrl;
 }
 
 const minimumSecretBytes = 32;
@@ -159,18 +142,6 @@ const minimumSecretBytes = 32;
 const grantLifetime = 24 * 60 * 60 * 1000;
 
 const urlLifetime = 15 * 60;
-
-const readLifetime = 60 * 60;
-
-const maxReadLifetime = 7 * 24 * 60 * 60;
-
-const s3Keys = Schema.Struct({
-  accessKeyId: Schema.NonEmptyString,
-  secretAccessKey: Schema.NonEmptyString,
-  sessionToken: Schema.optional(Schema.NonEmptyString),
-});
-
-const decodeKeys = Schema.decodeUnknownEffect(s3Keys);
 
 const maxObjectSize = 5 * 1024 ** 4;
 
@@ -195,14 +166,6 @@ const decodeOptions = Schema.decodeUnknownResult(
     accept: Schema.optionalKey(acceptSchema),
     authorize: Schema.declare(Predicate.isFunction, {
       expected: "a function",
-    }),
-    bucket: Schema.Struct({
-      credentials: Schema.Union([
-        s3Keys,
-        Schema.declare(Predicate.isFunction, { expected: "a function" }),
-      ]),
-      endpoint: Schema.URLFromString,
-      region: Schema.NonEmptyString,
     }),
     input: Schema.optionalKey(standardSchema),
     maxFiles: Schema.optionalKey(
@@ -256,22 +219,6 @@ const decodeAuthorization = Schema.decodeUnknownResult(
 );
 
 const decodeKey = Schema.decodeUnknownResult(keySchema);
-
-const decodeReadOptions = Schema.decodeUnknownResult(
-  Schema.Struct({
-    expiresIn: Schema.optional(
-      Schema.Finite.check(
-        Schema.makeFilter(
-          (seconds: number) =>
-            (Number.isInteger(seconds) &&
-              seconds >= 1 &&
-              seconds <= maxReadLifetime) ||
-            `expiresIn is ${seconds}, and url takes a whole number of seconds from 1 to ${maxReadLifetime} (7 days), such as 3600 for an hour.`
-        )
-      )
-    ),
-  })
-);
 
 class Refusal extends Data.TaggedError("Refusal")<{
   readonly status: number;
@@ -490,71 +437,24 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
     )
   );
 
-  const { bucket, secret } = parsed;
+  const bucket = Option.getOrThrowWith(
+    bucketAccess(options.bucket),
+    () =>
+      new TypeError(
+        "sendwich s3Handler options are not valid: bucket is not a bucket that s3Bucket made. Wrap the bucket settings in s3Bucket, as in bucket: s3Bucket({ endpoint, region, credentials }), and pass that bucket to every route that stores in it."
+      )
+  );
+
+  const { endpoint, signingKey } = bucket;
+  const { secret } = parsed;
   const restrictions = restrictionsOf(parsed);
 
   const scope = JSON.stringify([
     parsed.name,
-    bucket.endpoint.href,
+    endpoint.href,
     restrictions.accept.toSorted(Order.String),
     parsed.maxSize ?? null,
   ]);
-
-  const { credentials } = options.bucket;
-
-  const signingKey = Effect.gen(function* signingKey() {
-    const keys = Predicate.isFunction(credentials)
-      ? yield* Effect.promise(() => Promise.resolve(credentials())).pipe(
-          Effect.flatMap(decodeKeys),
-          Effect.catchTag("SchemaError", ({ message }) =>
-            misuse(
-              `bucket.credentials returned keys that are not valid: ${message}. Return { accessKeyId, secretAccessKey, sessionToken? } with non-empty strings.`
-            )
-          )
-        )
-      : credentials;
-
-    return {
-      accessKeyId: keys.accessKeyId,
-      region: bucket.region,
-      secretAccessKey: keys.secretAccessKey,
-      ...(keys.sessionToken !== undefined && {
-        sessionToken: keys.sessionToken,
-      }),
-    };
-  });
-
-  const signedUrl = Effect.fnUntraced(function* signedUrl(
-    key: string,
-    reading: { readonly expiresIn?: number | undefined } = {}
-  ) {
-    const named = decodeKey(key);
-
-    if (Result.isFailure(named)) {
-      return yield* misuse(
-        `url got the key ${JSON.stringify(key)}. Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.`
-      );
-    }
-
-    const read = decodeReadOptions(reading);
-
-    if (Result.isFailure(read)) {
-      return yield* misuse(
-        `url options are not valid: ${read.failure.message}`
-      );
-    }
-
-    const url = yield* presign(yield* signingKey, {
-      expiresIn: read.success.expiresIn ?? readLifetime,
-      method: "GET",
-      url: objectUrl(bucket.endpoint, named.success),
-    });
-
-    return url.href;
-  });
-
-  const readUrl: ReadUrl = (key, reading) =>
-    Effect.runPromise(signedUrl(key, reading));
 
   const claimedOf = Effect.fnUntraced(function* claimedOf({
     meta,
@@ -741,7 +641,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
       ...requestOf({ operation: "createMultipartUpload" }),
       expiresIn: yield* urlLifetimeFor(grant),
       headers: { "content-type": grant.type },
-      url: objectUrl(bucket.endpoint, grant.key),
+      url: objectUrl(endpoint, grant.key),
     });
 
     const uploadId = yield* createUpload(url, grant);
@@ -785,7 +685,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
       ...requestOf(message),
       expiresIn: yield* urlLifetimeFor(grant),
       headers,
-      url: objectUrl(bucket.endpoint, grant.key),
+      url: objectUrl(endpoint, grant.key),
     });
 
     return {
@@ -823,10 +723,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
       )
     );
 
-    const object = yield* storedUpload(
-      { endpoint: bucket.endpoint, signingKey },
-      grant
-    ).pipe(
+    const object = yield* storedUpload(bucket, grant).pipe(
       Effect.mapError(({ code }) =>
         refuse(
           409,
@@ -840,10 +737,7 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
 
     const data = yield* Effect.promise(() =>
       Promise.resolve(
-        onUploaded(
-          { meta, object, owner: grant.owner, request, url: readUrl },
-          context
-        )
+        onUploaded({ meta, object, owner: grant.owner, request }, context)
       )
     );
 
@@ -928,12 +822,11 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
     );
 
   return Object.assign(route, {
-    url: readUrl,
     verify: (token: string, check: { readonly owner: string }) =>
       Effect.runPromise(
         verifyUpload(
           {
-            endpoint: bucket.endpoint,
+            ...bucket,
             meta: (sealed) =>
               parsedWith(options.meta, sealed, () =>
                 unverified(
@@ -943,7 +836,6 @@ export function s3Handler<Input, Context, Data, Sent, Meta, SentMeta>(
               ),
             scope,
             secret,
-            signingKey,
           },
           token,
           check

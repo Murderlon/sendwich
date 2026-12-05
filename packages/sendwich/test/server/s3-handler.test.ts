@@ -9,7 +9,7 @@ import type {
   StandardSchemaV1,
   Uploaded,
 } from "sendwich/server";
-import { s3Handler, UploadRefusedError } from "sendwich/server";
+import { s3Bucket, s3Handler, UploadRefusedError } from "sendwich/server";
 import { afterEach, vi } from "vitest";
 
 import {
@@ -25,7 +25,7 @@ import { advance, fakeTime } from "../client/fixtures.js";
 
 type Claim = StartRequest["files"][number];
 
-const bucket = {
+const bucketOptions = {
   credentials: {
     accessKeyId: "AKIAIOSFODNN7EXAMPLE",
     secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
@@ -33,6 +33,8 @@ const bucket = {
   endpoint: "https://photos.s3.us-east-1.amazonaws.com",
   region: "us-east-1",
 };
+
+const bucket = s3Bucket(bucketOptions);
 
 const secret = "a test secret that is at least 32 bytes long";
 
@@ -739,7 +741,7 @@ describe("s3Handler sign", () => {
         expect(status).toBe(200);
         expect(signed.headers).toStrictEqual({ "content-type": "image/png" });
         expect(`${url.origin}${url.pathname}`).toBe(
-          `${bucket.endpoint}/avatars/user-1/me.png`
+          `${bucketOptions.endpoint}/avatars/user-1/me.png`
         );
         expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
           "content-length;content-type;host"
@@ -1190,14 +1192,14 @@ describe("s3Handler options", () => {
         let calls = 0;
 
         const handler = avatars({
-          bucket: {
-            ...bucket,
+          bucket: s3Bucket({
+            ...bucketOptions,
             credentials: () => {
               calls += 1;
 
               return calls === 1 ? first : second;
             },
-          },
+          }),
         });
 
         const grant = yield* grantOf(handler);
@@ -1262,6 +1264,15 @@ describe("s3Handler options", () => {
       message:
         'sendwich s3Handler options are not valid: name is missing. Give each route its own name, such as "avatars", so that a grant from one route never runs the onUploaded or verify of another.\n  at ["name"]',
       name: "no name",
+    },
+    {
+      make: () =>
+        // SAFETY: the test passes the plain bucket settings a JavaScript caller could pass without s3Bucket.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the test forges a bucket the types reject
+        avatars({ bucket: bucketOptions as never }),
+      message:
+        "sendwich s3Handler options are not valid: bucket is not a bucket that s3Bucket made. Wrap the bucket settings in s3Bucket, as in bucket: s3Bucket({ endpoint, region, credentials }), and pass that bucket to every route that stores in it.",
+      name: "plain bucket settings",
     },
   ])("throws a TypeError for $name", ({ make, message }) => {
     expect(make).toThrow(new TypeError(message));
@@ -1534,7 +1545,10 @@ describe("s3Handler grants", () => {
     {
       name: "another bucket",
       overrides: {
-        bucket: { ...bucket, endpoint: "https://other.s3.amazonaws.com" },
+        bucket: s3Bucket({
+          ...bucketOptions,
+          endpoint: "https://other.s3.amazonaws.com",
+        }),
       },
     },
     { name: "another accept list", overrides: { accept: ["image/png"] } },
@@ -1798,7 +1812,7 @@ const readUrl = (
   key: string,
   reading?: { readonly expiresIn?: number | undefined }
 ) =>
-  Effect.promise(() => avatars().url(key, reading)).pipe(
+  Effect.promise(() => bucket.url(key, reading)).pipe(
     Effect.map((url) => {
       const signed = new URL(url);
 
@@ -1811,7 +1825,7 @@ const readUrl = (
   );
 
 const unreadable = (key: string, reading?: { readonly expiresIn?: number }) =>
-  settled(() => avatars().url(key, reading));
+  settled(() => bucket.url(key, reading));
 
 const keysOf = (json: Schema.Json) =>
   Effect.fromOption(startResponse(json)).pipe(
@@ -2277,7 +2291,7 @@ describe("s3Handler file paths and meta", () => {
   );
 });
 
-describe("s3Handler url", () => {
+describe("s3Bucket url", () => {
   it.effect.each([
     { expires: "3600", reading: undefined, set: "no options" },
     {
@@ -2287,14 +2301,14 @@ describe("s3Handler url", () => {
     },
     { expires: "604800", reading: { expiresIn: 604_800 }, set: "a week" },
   ])(
-    "presigns a GET of the key in the route's bucket for $expires seconds with $set, and sends no request",
+    "presigns a GET of the key in the bucket for $expires seconds with $set, and sends no request",
     ({ expires, reading }) =>
       Effect.gen(function* signedRead() {
         s3Replies(pngObject);
 
         expect(yield* readUrl("avatars/user-1/me.png", reading)).toStrictEqual({
           expires,
-          object: `${bucket.endpoint}/avatars/user-1/me.png`,
+          object: `${bucketOptions.endpoint}/avatars/user-1/me.png`,
           signedHeaders: "host",
         });
         expect(s3Calls).toStrictEqual([]);
@@ -2307,7 +2321,7 @@ describe("s3Handler url", () => {
       Effect.gen(function* badLifetime() {
         expect(yield* unreadable("a.png", { expiresIn })).toStrictEqual(
           new TypeError(
-            `sendwich s3Handler: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
+            `sendwich s3Bucket: url options are not valid: expiresIn is ${expiresIn}, and url takes a whole number of seconds from 1 to 604800 (7 days), such as 3600 for an hour.\n  at ["expiresIn"]`
           )
         );
       })
@@ -2317,9 +2331,52 @@ describe("s3Handler url", () => {
     Effect.gen(function* badKey() {
       expect(yield* unreadable("avatars/../secrets")).toStrictEqual(
         new TypeError(
-          'sendwich s3Handler: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
+          'sendwich s3Bucket: url got the key "avatars/../secrets". Pass a non-empty object key of well-formed Unicode without . or .. segments, such as the key verify answered.'
         )
       );
     })
+  );
+});
+
+describe("s3Bucket", () => {
+  it.each([
+    {
+      message:
+        'sendwich s3Bucket options are not valid: Expected a valid URL string\n  at ["endpoint"]',
+      name: "an endpoint that is not a URL",
+      options: { ...bucketOptions, endpoint: "photos" },
+    },
+    {
+      message:
+        'sendwich s3Bucket options are not valid: Expected a value with a length of at least 1\n  at ["region"]',
+      name: "an empty region",
+      options: { ...bucketOptions, region: "" },
+    },
+  ])("throws a TypeError for $name", ({ message, options }) => {
+    expect(() => s3Bucket(options)).toThrow(new TypeError(message));
+  });
+
+  it("shows only its methods, so logging the bucket prints no credential", () => {
+    expect([Reflect.ownKeys(bucket), JSON.stringify(bucket)]).toStrictEqual([
+      ["url"],
+      "{}",
+    ]);
+  });
+
+  it.effect(
+    "throws a TypeError when the credentials function returns keys that are not valid",
+    () =>
+      Effect.gen(function* badKeys() {
+        const keyless = s3Bucket({
+          ...bucketOptions,
+          credentials: () => ({ accessKeyId: "", secretAccessKey: "s" }),
+        });
+
+        expect(yield* settled(() => keyless.url("a.png"))).toStrictEqual(
+          new TypeError(
+            'sendwich s3Bucket: credentials returned keys that are not valid: Expected a value with a length of at least 1\n  at ["accessKeyId"]. Return { accessKeyId, secretAccessKey, sessionToken? } with non-empty strings.'
+          )
+        );
+      })
   );
 });
